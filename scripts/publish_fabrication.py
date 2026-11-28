@@ -22,7 +22,8 @@ try:
   if line.startswith('NEPTUNE_INGESTION_TOKEN='):
    values=shlex.split(line.split('=',1)[1],comments=True)
    ingestion=values[0] if values else None
- if config['method']=='POST' and config['path'].startswith('/api/fabrication/ingest?') and ingestion:
+ upload=config['path'].startswith('/api/fabrication/ingest?') and config['method']=='POST'
+ if upload and ingestion:
   auth={'X-Api-Key':ingestion}
  else:
   if not token:raise ValueError('Application credential unavailable')
