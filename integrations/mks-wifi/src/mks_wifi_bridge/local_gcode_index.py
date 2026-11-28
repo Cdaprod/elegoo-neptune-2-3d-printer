@@ -31,6 +31,32 @@ METADATA_PATTERNS = {
 }
 
 
+def printer_declaration(path):
+    """Bounded source declarations, never filename/slicer-name compatibility inference."""
+    with Path(path).open("rb") as source:
+        header = source.read(128 * 1024)
+        source.seek(max(0, source.seek(0, 2) - 128 * 1024))
+        text = (header + b"\n" + source.read(128 * 1024)).decode("utf-8", errors="replace")
+    fields = {}
+    for key in ("printer_model", "printer_settings_id"):
+        match = re.search(r"^;\s*" + key + r"\s*[=:]\s*([^\r\n]{1,160})", text, re.I | re.M)
+        if match:
+            fields[key] = match[1].strip()
+    model = re.sub(r"[^a-z0-9]", "", fields.get("printer_model", "").lower())
+    profile = fields.get("printer_settings_id", "").upper()
+    other = model not in {"", "custom", "generic", "unknown", "neptune2", "elegooneptune2"}
+    other = other or (
+        "NEPTUNE" not in profile and bool(re.search(r"PRUSA|MK3S|MK4|BAMBU|ENDER.?[235]", profile))
+    )
+    return {
+        **fields,
+        "evidence": "embedded_gcode_declaration",
+        "compatibility": "declared_other_printer" if other else "requires_runtime_validation",
+        "target": "Elegoo Neptune 2",
+        "physical_compatibility_verified": False,
+    }
+
+
 def _header_metadata(data: bytes) -> dict[str, str | float]:
     text = data[:MAX_METADATA_HEADER_BYTES].decode("utf-8", errors="ignore")
     metadata: dict[str, str | float] = {}

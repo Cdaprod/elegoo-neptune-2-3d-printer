@@ -588,3 +588,31 @@ representation used about 9.6 MB of geometry and two draw calls including the gr
 A short 1.5-second interaction measured approximately 32 FPS at native pixel ratio;
 this is target-hardware evidence, not a sustained thermal benchmark. Private native
 before/after HMI images and raw measurements stay in commissioning storage.
+
+## Visible provenance and explicit reconciliation
+
+The inspector reuses canonical provenance, source observations, verified file
+relationships, 3MF body/plate mappings, representations and execution identity.
+Original aliases and locations remain visible after byte deduplication. Archive
+intake, filesystem birth/modification/metadata-change dates and observed Git
+context retain distinct labels. Filesystem birth is not design creation; an
+observed repository HEAD does not prove that particular bytes were committed.
+
+Model views choose registration chronology or latest observed file modification.
+Unknown source dates sort last with stable identity tie-breaks. Print history uses
+recorded execution dates. The legacy unprinted collection means no recorded
+executions, with unknown earlier history; it never certifies never-printed status.
+
+Renaming, identity confirmation, representation association, design-origin
+declarations and scoped authority approval remain separate operator actions.
+Origin statements are audited operator declarations, not deductions from filenames,
+paths or transport. Shared artifact bytes never copy one model's authorship to
+another. Original files remain unchanged. Administrative observations enrich the
+existing table through the authenticated registry API; external producers retain
+the scoped ingestion/receipt boundary.
+
+Embedded G-code printer_model/printer_settings_id evidence appears in provenance.
+Declared foreign profiles are rejected before Print Bay delivery even when their
+envelope fits. Filename/slicer-name hints do not establish a target printer.
+Unspecified or Neptune declarations still require runtime profile checks and
+operator acknowledgment; declarations do not prove physical travel limits.

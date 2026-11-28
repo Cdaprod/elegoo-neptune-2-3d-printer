@@ -1593,6 +1593,14 @@ def create_app(
                         "Stage unavailable or delivery outcome uncertain; inspect before retry"
                     )
                 path = await asyncio.to_thread(fabrication_archive.verified, row["sha256"])
+                from .local_gcode_index import printer_declaration
+
+                declaration = await asyncio.to_thread(printer_declaration, path)
+                if declaration["compatibility"] == "declared_other_printer":
+                    raise ValueError(
+                        "G-code declares another printer profile; validate "
+                        "compatibility before delivery"
+                    )
                 geometry = await asyncio.to_thread(fabrication_archive.previews.geometry, path.name)
                 limits = [float(volume[key]) for key in ("width", "depth", "height")]
                 bounds = geometry["bounds"]

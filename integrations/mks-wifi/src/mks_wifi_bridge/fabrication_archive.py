@@ -473,7 +473,7 @@ class FabricationArchive:
                 if item["bytes_available"]
                 else "unavailable",
                 "delivery": stages[-1][0] if stages else "not_staged",
-                "execution": item.get("state", "not_started"),
+                "execution": item.get("state") or "no_recorded_executions",
                 "quality": quality[0] if quality else "unassessed",
                 "identity": item.get("identity_evidence")
                 or ("verified_sha256" if sha else "discovered_not_archived"),

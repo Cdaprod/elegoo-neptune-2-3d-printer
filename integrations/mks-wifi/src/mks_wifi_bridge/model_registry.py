@@ -50,6 +50,10 @@ class ModelRegistry:
                 CREATE TABLE IF NOT EXISTS fabrication_baselines(id TEXT PRIMARY
                 KEY,revision_id TEXT
                 REFERENCES model_revisions(id),manifest TEXT NOT NULL,approved_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS source_file_observations(
+                    discovery_id TEXT NOT NULL,sha256 TEXT REFERENCES fabrication_artifacts(sha256),
+                    source_host TEXT NOT NULL,path TEXT NOT NULL,metadata TEXT NOT NULL,
+                    PRIMARY KEY(discovery_id,sha256));
                 CREATE TABLE IF NOT EXISTS registry_audit(id TEXT PRIMARY KEY,action TEXT NOT
                 NULL,payload TEXT NOT NULL,created_at TEXT NOT NULL);
             """)
@@ -96,6 +100,90 @@ class ModelRegistry:
                 db.execute("INSERT OR IGNORE INTO model_contexts VALUES(?,?)", (identity, context))
             self.audit(db, "create_model", {"model_id": identity})
         return {"id": identity, "name": name}
+
+    def rename(self, model_id, name):
+        name = self.text(name)
+        with self.archive.db() as db:
+            if not db.execute("UPDATE models SET name=? WHERE id=?", (name, model_id)).rowcount:
+                raise ValueError("Unknown model")
+            self.audit(db, "rename_model", {"model_id": model_id, "name": name})
+        return {"id": model_id, "name": name}
+
+    def resolve_identity(self, model_id, confirmation):
+        if confirmation != "RESOLVE " + model_id:
+            raise ValueError("Explicit model identity confirmation required")
+        with self.archive.db() as db:
+            if not db.execute("SELECT 1 FROM models WHERE id=?", (model_id,)).fetchone():
+                raise ValueError("Unknown model")
+            db.execute(
+                "INSERT OR REPLACE INTO model_identity_status VALUES(?,?,?)",
+                (model_id, "operator_declared", "Explicit operator identity confirmation"),
+            )
+            self.audit(db, "resolve_identity", {"model_id": model_id})
+        return {"id": model_id, "state": "operator_declared", "authority_approved": False}
+
+    def declare_origin(self, model_id, classification, evidence):
+        if classification not in {"unclassified", "self_designed", "third_party"}:
+            raise ValueError("Unknown design origin classification")
+        evidence = self.text(evidence, 2000)
+        with self.archive.db() as db:
+            if not db.execute("SELECT 1 FROM models WHERE id=?", (model_id,)).fetchone():
+                raise ValueError("Unknown model")
+            self.audit(
+                db,
+                "declare_model_origin",
+                {
+                    "model_id": model_id,
+                    "classification": classification,
+                    "evidence": evidence,
+                    "source": "operator_declaration",
+                },
+            )
+        return {"classification": classification, "source": "operator_declaration"}
+
+    def observe_sources(self, observations):
+        if not isinstance(observations, list) or not 1 <= len(observations) <= 50:
+            raise ValueError("Supply 1–50 source observations")
+        import hashlib
+
+        with self.archive.db() as db:
+            for item in observations:
+                if (
+                    not isinstance(item, dict)
+                    or not {"sha256", "path", "source_host", "size_bytes"} <= item.keys()
+                    or type(item["size_bytes"]) is not int
+                ):
+                    raise ValueError("Malformed source observation")
+                sha = self.digest(item["sha256"])
+                path, host = self.text(item["path"], 2048), self.text(item["source_host"], 100)
+                row = db.execute(
+                    "SELECT size FROM fabrication_artifacts WHERE sha256=?", (sha,)
+                ).fetchone()
+                if row is None or row[0] != item["size_bytes"]:
+                    raise ValueError("Observation must reference an existing exact artifact")
+                for key in ("mtime_ns", "ctime_ns", "birthtime_ns"):
+                    if item.get(key) is not None and (
+                        type(item[key]) is not int or not 0 <= item[key] <= 2**63 - 1
+                    ):
+                        raise ValueError("Invalid source timestamp")
+                identity = hashlib.sha256((host + "\0" + path).encode()).hexdigest()
+                old = db.execute(
+                    "SELECT metadata FROM source_file_observations WHERE "
+                    "discovery_id=? AND sha256=?",
+                    (identity, sha),
+                ).fetchone()
+                metadata = {
+                    **(json.loads(old[0]) if old else {}),
+                    **item,
+                    "observation_kind": "filesystem_evidence",
+                    "observed_at": now(),
+                }
+                db.execute(
+                    "INSERT OR REPLACE INTO source_file_observations VALUES(?,?,?,?,?)",
+                    (identity, sha, host, path, json.dumps(metadata)),
+                )
+            self.audit(db, "observe_sources", {"count": len(observations)})
+        return {"observed": len(observations), "original_files_modified": False}
 
     def revision(self, model_id, label, parents=()):
         label = self.text(label)
@@ -396,17 +484,26 @@ class ModelRegistry:
             self.audit(db, "approve_baseline", {"id": identity})
         return {"id": identity, "manifest": payload}
 
-    def library(self, before=None, limit=200, q=""):
+    def library(self, before=None, limit=200, q="", date_basis="archive"):
+        if date_basis not in {"archive", "source_modified"}:
+            raise ValueError("Unknown chronology basis")
+        timestamp = "source_modified_at" if date_basis == "source_modified" else "created_at"
         cursor = self.cursor(before)
         with self.archive.db() as db:
             models = [
                 dict(row)
                 for row in db.execute(
                     "SELECT m.*,COALESCE(s.state,'operator_declared') AS identity_state "
-                    "FROM models m LEFT JOIN model_identity_status s ON s.model_id=m.id "
+                    "FROM (SELECT base.*,COALESCE((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', "
+                    "MAX(json_extract(o.metadata,'$.mtime_ns'))/1000000000.0,'unixepoch') "
+                    "FROM model_revisions mr JOIN model_representations mp ON mp.revision_id=mr.id "
+                    "JOIN source_file_observations o ON o.sha256=mp.sha256 "
+                    "WHERE mr.model_id=base.id AND mp.active=1),'') AS "
+                    "source_modified_at FROM models base) m "
+                    "LEFT JOIN model_identity_status s ON s.model_id=m.id "
                     "WHERE instr(lower(name),lower(?))>0 "
-                    + ("AND (m.created_at,m.id)<(?,?) " if cursor else "")
-                    + "ORDER BY m.created_at DESC,m.id DESC LIMIT ?",
+                    + (f"AND (m.{timestamp},m.id)<(?,?) " if cursor else "")
+                    + f"ORDER BY m.{timestamp} DESC,m.id DESC LIMIT ?",
                     (q, *(cursor or []), min(201, max(1, limit))),
                 )
             ]
@@ -577,6 +674,123 @@ class ModelRegistry:
                 result["metadata"]["source_3mf"] = parents[0]
             else:
                 result["metadata"].pop("source_3mf", None)
+        identities = [sha, *parents]
+        placeholders = ",".join("?" for _ in identities)
+        with self.archive.db() as db:
+            result["provenance"] = [
+                dict(row)
+                for row in db.execute(
+                    f"SELECT * FROM artifact_provenance WHERE sha256 IN "
+                    f"({placeholders}) ORDER BY first_seen,source_uri",
+                    identities,
+                )
+            ]
+            result["source_observations"] = [
+                {**dict(row), "metadata": json.loads(row["metadata"])}
+                for row in db.execute(
+                    f"SELECT * FROM source_file_observations WHERE sha256 IN "
+                    f"({placeholders}) ORDER BY source_host,path",
+                    identities,
+                )
+            ]
+            result["relationships"] = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT r.*,a.filename AS parent_filename,b.filename AS "
+                    "child_filename FROM artifact_relationships r "
+                    "JOIN fabrication_artifacts a ON a.sha256=r.parent_sha256 "
+                    "JOIN fabrication_artifacts b ON b.sha256=r.child_sha256 "
+                    "WHERE r.parent_sha256=? OR r.child_sha256=?",
+                    (sha, sha),
+                )
+            ]
+            result["model_representations"] = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT m.id AS model_id,m.name,r.id AS revision_id,r.label,p.role "
+                    "FROM model_representations p JOIN model_revisions r ON r.id=p.revision_id "
+                    "JOIN models m ON m.id=r.model_id WHERE p.sha256=? AND p.active=1",
+                    (sha,),
+                )
+            ]
+            result["source_bodies"] = (
+                [
+                    dict(row)
+                    for row in db.execute(
+                        "SELECT source_sha256,resource,object_id,model_id,revision_id "
+                        "FROM slicer_bodies WHERE mesh_sha256=?",
+                        (sha,),
+                    )
+                ]
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='slicer_bodies'").fetchone()
+                else []
+            )
+            result["executions"] = (
+                [
+                    dict(row)
+                    for row in db.execute(
+                        "SELECT p.id,p.state,p.started_at,p.ended_at FROM print_sessions p "
+                        "JOIN execution_identity e ON e.execution_id=p.id WHERE "
+                        "e.sha256=? ORDER BY p.started_at DESC",
+                        (sha,),
+                    )
+                ]
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='print_sessions'").fetchone()
+                else []
+            )
+            result["history_evidence"] = (
+                "recorded_executions"
+                if result["executions"]
+                else "no_recorded_executions_history_unknown"
+            )
+            result["associated_plates"] = []
+            for body in result["source_bodies"]:
+                project = db.execute(
+                    "SELECT manifest FROM slicer_projects WHERE sha256=?", (body["source_sha256"],)
+                ).fetchone()
+                if not project:
+                    continue
+                manifest = json.loads(project[0])
+                observed = next(
+                    (
+                        item
+                        for item in manifest["bodies"]
+                        if item["resource"] == body["resource"]
+                        and str(item["object_id"]) == str(body["object_id"])
+                    ),
+                    {},
+                )
+                roots = {str(item["object_id"]) for item in observed.get("instances", [])}
+                for plate in manifest.get("plates", []):
+                    if roots & {str(item.get("object_id")) for item in plate.get("instances", [])}:
+                        result["associated_plates"].append(
+                            {
+                                "source_sha256": body["source_sha256"],
+                                "id": plate["id"],
+                                "name": plate["name"],
+                            }
+                        )
+            result["related_representations"] = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT DISTINCT "
+                    "other.sha256,other.role,a.filename,r.label,m.name AS model_name "
+                    "FROM model_representations selected JOIN "
+                    "model_representations other ON other.revision_id=selected.revision_id "
+                    "JOIN model_revisions r ON r.id=other.revision_id JOIN "
+                    "models m ON m.id=r.model_id "
+                    "JOIN fabrication_artifacts a ON a.sha256=other.sha256 "
+                    "WHERE selected.sha256=? AND selected.active=1 AND "
+                    "other.active=1 AND other.sha256!=?",
+                    (sha, sha),
+                )
+            ]
+            result["design_origin"] = "unclassified"
+            result["derivation"] = "generated_derivative" if parents else "original_bytes"
+        if result.get("artifact_kind") == "execution_gcode" and result.get("archived"):
+            from .local_gcode_index import printer_declaration
+
+            result["printer_declaration"] = printer_declaration(self.archive.verified(sha))
         return result
 
     def hydrate(self, sha):
@@ -639,8 +853,17 @@ class ModelRegistry:
                     "SELECT context FROM model_contexts WHERE model_id=?", (identity,)
                 )
             ]
+        with self.archive.db() as db:
+            declared = db.execute(
+                "SELECT payload,created_at FROM registry_audit WHERE action='declare_model_origin' "
+                "AND json_extract(payload,'$.model_id')=? ORDER BY created_at DESC,id DESC LIMIT 1",
+                (identity,),
+            ).fetchone()
         return {
             "model": dict(row),
+            "design_origin": {**json.loads(declared[0]), "declared_at": declared[1]}
+            if declared
+            else {"classification": "unclassified"},
             "contexts": contexts,
             "revisions": [self.manifest(item["id"]) for item in revisions],
         }
@@ -733,8 +956,18 @@ def install(app, read_auth, write_auth, archive):
         )
 
     @app.get("/api/model-registry/models", dependencies=[Depends(read_auth)])
-    def models(before: str | None = None, limit: int = 200, q: str = ""):
-        return page(registry.library, "created_at", "id", before, limit, q)
+    def models(
+        before: str | None = None, limit: int = 200, q: str = "", date_basis: str = "archive"
+    ):
+        return page(
+            registry.library,
+            "source_modified_at" if date_basis == "source_modified" else "created_at",
+            "id",
+            before,
+            limit,
+            q,
+            date_basis=date_basis,
+        )
 
     @app.get("/api/model-registry/models/{identity}", dependencies=[Depends(read_auth)])
     def model(identity: str):
@@ -764,6 +997,10 @@ def install(app, read_auth, write_auth, archive):
             operation = data.pop("operation", None)
             operations = {
                 "create_model": registry.create,
+                "rename_model": registry.rename,
+                "resolve_identity": registry.resolve_identity,
+                "declare_origin": registry.declare_origin,
+                "observe_sources": registry.observe_sources,
                 "create_revision": registry.revision,
                 "representation": registry.representation,
                 "authority": registry.authority,
