@@ -175,7 +175,7 @@ def test_printer_sd_discovery_never_matches_filename_and_size(tmp_path):
     row = store.collection("discovered")["items"][0]
     assert row["sha256"] is None
     assert row["lifecycle"]["identity"] == "discovered_not_archived"
-    assert row["lifecycle"]["execution"] == "not_started"
+    assert row["lifecycle"]["execution"] == "no_recorded_executions"
     store.observe_discovery(
         [{**entry, "verified_sha256": sha, "identity_evidence": "verified_content_snapshot"}]
     )
@@ -308,6 +308,16 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
     assert len(uploads) == 1 and uploads[0][1] == source.read_bytes()
     assert calls == ["/api/connection", "/api/printerprofiles"]
     assert client.post(endpoint, json=confirmation).status_code == 409
+    assert len(uploads) == 1
+    foreign = tmp_path / "Neptune-compatible-name.gcode"
+    foreign.write_bytes(b"; printer_model = MK3S\nG90\nM82\nG1 X0 Y0 Z0.2\nG1 X10 Y10 E1\n")
+    foreign_sha = store.ingest(foreign)
+    foreign_stage = client.post(f"/api/fabrication/artifacts/{foreign_sha}/stage").json()
+    blocked = client.post(
+        f"/api/fabrication/staging/{foreign_stage['id']}/deliver",
+        json={"confirmation": "DELIVER " + foreign_stage["id"], "compatibility_acknowledged": True},
+    )
+    assert blocked.status_code == 409 and "another printer" in blocked.json()["detail"]
     assert len(uploads) == 1
 
 

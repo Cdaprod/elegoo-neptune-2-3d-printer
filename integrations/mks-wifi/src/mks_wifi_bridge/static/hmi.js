@@ -116,10 +116,42 @@
    if(inspectorViewer)inspectorViewer.setView(view);
    else if(geometrySource(inspected?.source)&&inspected.file.source_present!==false) $("inspector-image").src=modelUrl(inspected.file,view);
  }));
+ function evidenceDate(value,nanoseconds=false){
+  if(value===undefined||value===null||value==='')return 'Unavailable';
+  const date=new Date(nanoseconds?Number(value)/1e6:value);return Number.isFinite(date.getTime())?date.toISOString():'Unavailable';
+ }
+ async function populateProvenance(file,epoch){
+  $('artifact-provenance').hidden=!file.sha256;$('artifact-provenance').open=false;
+  text('artifact-origin-summary',file.sha256?'Reading origin evidence…':'Metadata only · original bytes and origin unverified');
+  text('artifact-design-origin','Design origin: unclassified');text('artifact-authority','Design authority: unresolved');
+  const host=$('artifact-provenance-content');host.replaceChildren();if(!file.sha256)return;
+  try{
+   const item=await api('/api/model-registry/artifacts/'+file.sha256+'/metadata',{signal:inspectorRequest.signal});if(epoch!==inspectorEpoch)return;
+   text('artifact-origin-summary',(item.derivation==='generated_derivative'?'Generated derivative':'Archived original')+' · source evidence available');
+   const add=(label,value)=>{const p=document.createElement('p'),strong=document.createElement('strong');strong.textContent=label+': ';p.append(strong,document.createTextNode(String(value)));host.append(p);};
+   const readable=value=>{try{return decodeURIComponent(value);}catch{return String(value);}};
+   add('Exact artifact',item.filename+' · SHA-256 '+item.sha256);add('Archived',evidenceDate(item.ingested_at));
+   add('Print history',item.executions?.length?item.executions.length+' recorded attempts':'No recorded executions · earlier history unknown');
+   for(const source of item.provenance||[])add('Original / intake',source.filename+' · '+source.provider+' · '+readable(source.source_uri));
+   for(const source of item.source_observations||[]){const meta=source.metadata||{};add('Source location',source.source_host+' · '+source.path);
+    if(meta.submission_adapter)add('Publication adapter',meta.submission_adapter+' · intake tags do not establish designer or slicer identity');add('File modified',evidenceDate(meta.mtime_ns,true));add('Created on source filesystem',evidenceDate(meta.birthtime_ns,true));add('Filesystem metadata changed',evidenceDate(meta.ctime_ns,true));
+    const git=meta.git_context;if(git)add('Observed Git context',JSON.stringify(Object.fromEntries(Object.entries(git).filter(([key])=>['root','repository','repository_root','head','commit','branch','dirty','available'].includes(key))))+' · not proof these bytes were committed');
+   }
+   if(!item.source_observations?.length)add('Original filesystem dates','Unavailable · archive time is not an engineering creation date');
+   for(const body of item.source_bodies||[])add('Extracted body',body.resource+' #'+body.object_id+' · parent 3MF '+body.source_sha256.slice(0,12));
+   for(const plate of item.associated_plates||[])add('Build plate',plate.name+' #'+plate.id+' · '+plate.source_sha256.slice(0,12));
+   for(const rel of item.relationships||[])add('Verified file relationship',rel.parent_filename+' '+rel.relationship.replaceAll('_',' ')+' '+rel.child_filename);
+   for(const rep of item.related_representations||[])add('Revision representation',rep.filename+' · '+rep.role+' · '+rep.model_name+' (identity reviewed separately)');
+   for(const candidate of item.model_representations||[])add('Model / revision',candidate.name+' · '+candidate.label+' · '+candidate.role);
+   for(const parent of item.metadata?.source_3mf_candidates||[]){const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+parent+'/original';link.textContent='Download original parent 3MF · '+parent.slice(0,12);link.style.display='block';host.append(link);}
+   const declaration=item.printer_declaration;if(declaration)add('Printer declaration',(declaration.printer_model||declaration.printer_settings_id||'Unspecified')+' · '+declaration.compatibility.replaceAll('_',' ')+' · execution requires runtime validation');
+  }catch(error){if(epoch===inspectorEpoch&&error.name!=='AbortError')text('artifact-origin-summary','Origin evidence unavailable: '+error.message);}
+ }
  async function openInspector(file,source){
    closeInspector();
    const epoch=++inspectorEpoch;
    inspectorRequest=new AbortController();
+   populateProvenance(file,epoch);
    inspected={file,source};
    text("inspector-title",file.display_name||file.filename||file.name);$("manage-model").hidden=!!file.engineering;
    text('lifecycle-details',file.identity_state==='candidate'?'Candidate body observation · logical identity and authority unapproved':file.lifecycle?Object.entries(file.lifecycle).filter(([key,value])=>typeof value==='string').map(([key,value])=>key.replaceAll('_',' ')+': '+value.replaceAll('_',' ')).join(' · '):'Discovery and byte availability do not establish print outcome.');
@@ -149,7 +181,7 @@
    if(!hasGeometry(file,source)){text('inspector-status','Metadata only · no reconstructed model');text('inspector-details','Directory or history observation · original bytes not acquired');}
    $("print-again").hidden=!(file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||""));
    $("print-again").textContent=file.started_at?"Print again · stage copy":"Stage archived artifact";
-   if(file.archive)text("inspector-details",[file.state||"Unprinted",file.started_at||file.ingested_at,file.ended_at||"Outcome not recorded",file.source||"Archived bytes"].join(" · "));
+   if(file.archive)text("inspector-details",[file.state||"No recorded executions",file.started_at||file.ingested_at,file.ended_at||"Outcome not recorded",file.source||"Archived bytes"].join(" · "));
    $("factory-select-file").hidden=!["printer","printer_native"].includes(source);
    $("factory-select-file").disabled=!(factoryUsb.available&&factoryUsb.selection_enabled);
    $("retrieve-sd").hidden=source!=="printer_native"||!file.retrievable;
@@ -230,13 +262,13 @@
    const name=document.createElement("strong");name.textContent=file.display_name||file.filename||file.name;
    const info=document.createElement("small");
    const meta=file.metadata||file.print_metadata||file.local_metadata?.metadata||{};
-   info.textContent=file.archive?[file.archive_collection==="discovered"?"History unknown":file.started_at?"Reported "+(file.state||"unknown"):"No recorded executions",file.started_at||file.ingested_at,file.bytes_available?"Archived original":"Bytes unavailable"].join(" · "):(source==="native_cache"?"Verified SD cache · SHA-256 "+file.sha256.slice(0,10):source==="local"?"OctoPrint / local G-code":"Printer SD · "+(file.retrievable?"retrievable bytes":"bytes unavailable"))+
+   info.textContent=file.archive?[file.archive_collection==="discovered"?"History unknown":file.started_at?"Reported "+(file.state||"unknown"):"No recorded executions",file.started_at?'Started '+file.started_at:file.ingested_at?'Archived '+file.ingested_at:'Date unavailable',file.bytes_available?"Archived original":"Bytes unavailable"].join(" · "):(source==="native_cache"?"Verified SD cache · SHA-256 "+file.sha256.slice(0,10):source==="local"?"OctoPrint / local G-code":"Printer SD · "+(file.retrievable?"retrievable bytes":"bytes unavailable"))+
      (meta.estimated_print_time?" · "+meta.estimated_print_time:"")+
      (Number.isFinite(file.size_bytes??file.size)?" · "+Number(file.size_bytes??file.size).toLocaleString()+" B":"")+
      (file.source_present===false?" · cached/offline":"");
    if(file.archive_collection)info.textContent=file.archive_collection==='history'?(file.state||'Unknown'):file.archive_collection==='discovered'?'Metadata only':file.bytes_available?'Archived':'Source only';
    if(file.is_plate)info.textContent=file.body_count+' bodies · '+file.plate_count+' plates · Archived original';
-   else if(file.model_id)info.textContent=(file.identity_state==='candidate'?'Candidate body · ':'')+(file.approved?'Scoped authority approved':'Authority unresolved');
+   else if(file.model_id)info.textContent=(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
    else if(file.artifact_kind)info.textContent=file.artifact_kind.replaceAll('_',' ')+' · '+(file.bytes_available?'Archived':'Not archived');
    button.append(image,name,info);
    setPreviewImage(image,file,source);
@@ -271,7 +303,7 @@
  async function populateRegistry(file){
   const epoch=++registryEpoch;
   try{const data=await api('/api/model-registry/models');if(epoch!==registryEpoch)return;
-   $('registry-model').replaceChildren(...data.items.map(model=>{const option=document.createElement('option');option.value=model.id;option.textContent=model.name;return option;}));
+   $('registry-model').replaceChildren(Object.assign(document.createElement('option'),{value:'',textContent:'Select logical model'}),...data.items.map(model=>{const option=document.createElement('option');option.value=model.id;option.textContent=model.name;return option;}));
    if(file.model_id)$('registry-model').value=file.model_id;
    const role=/\.(gcode|gco|gc|g)$/i.test(file.filename||'')?'executable_gcode':/\.3mf$/i.test(file.filename||'')?'slicer_configuration':/\.(stl|step|stp|obj)$/i.test(file.filename||'')?'manufacturing_geometry':'native_design';$('registry-role').value=role;
    for(const id of ['registry-attach','registry-candidate','registry-approve'])$(id).disabled=!file.sha256;
@@ -280,12 +312,14 @@
   }catch(error){text('registry-detail',error.message);}
  }
  async function loadRegistryRevisions(file){
-  const identity=$('registry-model').value;if(!identity){text('registry-detail','Create a logical model to reconcile this artifact. No model identity is inferred from its filename.');return;}
+  const identity=$('registry-model').value;for(const id of ['registry-rename','registry-resolve','registry-origin'])$(id).disabled=!identity;if(!identity){$('registry-revision').replaceChildren();$('registry-authorities').replaceChildren();text('registry-detail','Create a logical model to reconcile this artifact. No model identity is inferred from its filename.');return;}
   const epoch=++registryEpoch;
   try{const data=await api('/api/model-registry/models/'+identity);if(epoch!==registryEpoch)return;
    $('registry-revision').replaceChildren(...data.revisions.map(item=>{const option=document.createElement('option');option.value=item.revision.id;option.textContent=item.revision.label;return option;}));
    if(file.revision_id)$('registry-revision').value=file.revision_id;
+   text('artifact-design-origin','Design origin: '+(data.design_origin?.classification||'unclassified').replaceAll('_',' ')+(data.design_origin?.source?' · operator declaration: '+data.design_origin.evidence:''));
    const show=()=>{const selected=data.revisions.find(item=>item.revision.id===$('registry-revision').value);$('registry-authorities').replaceChildren();if(!selected)return;
+    text('artifact-authority','Approved authority scopes: '+(selected.authorities.filter(a=>a.state==='approved').map(a=>a.role).join(', ')||'Unresolved'));
     text('registry-detail','Revision '+selected.revision.id+' · '+selected.representations.length+' representations · '+selected.components.length+' components · '+selected.parents.length+' parent revisions. '+(file.locations||[]).map(item=>item.path).join(' · '));
     for(const authority of selected.authorities){const row=document.createElement('p');row.textContent=authority.role+' · '+authority.state+' · '+authority.sha256.slice(0,12);if(authority.state!=='superseded'){const button=document.createElement('button');button.textContent='Retire declaration';button.onclick=async()=>{try{await registryAction('retire_authority',{identity:authority.id});await loadRegistryRevisions(file);}catch(error){text('registry-detail',error.message);}};row.append(button);}$('registry-authorities').append(row);}
    };$('registry-revision').onchange=show;show();
@@ -303,6 +337,9 @@
   await loadRegistryRevisions(inspected.file);
  }
  for(const [id,value] of [['registry-attach',null],['registry-candidate',false],['registry-approve',true]])$(id).addEventListener('click',()=>representCurrent(value).catch(error=>text('registry-detail',error.message)));
+ $('registry-rename').onclick=async()=>{const model_id=$('registry-model').value;if(!model_id)return;const name=prompt('Human-readable model name (original files stay unchanged):');if(!name)return;try{await registryAction('rename_model',{model_id,name});if(inspected?.file?.model_id===model_id){inspected.file.display_name=name;text('inspector-title',name);const label=document.querySelector('.model.selected strong');if(label)label.textContent=name;}if(inspected?.file)await populateRegistry({...inspected.file,model_id});}catch(error){text('registry-detail',error.message);}};
+ $('registry-resolve').onclick=async()=>{const model_id=$('registry-model').value;if(!model_id||!confirm('Confirm this logical model identity? This does not approve authority or merge other models.'))return;try{await registryAction('resolve_identity',{model_id,confirmation:'RESOLVE '+model_id});text('registry-detail','Identity confirmed by operator; authority remains separately scoped');}catch(error){text('registry-detail',error.message);}};
+ $('registry-origin').onclick=async()=>{const model_id=$('registry-model').value;if(!model_id)return;const classification=prompt('Design origin: self_designed, third_party, or unclassified','unclassified');if(!classification)return;const evidence=prompt('Evidence or explicit operator statement (no filename inference):');if(!evidence)return;try{await registryAction('declare_origin',{model_id,classification,evidence});await loadRegistryRevisions(inspected.file);}catch(error){text('registry-detail',error.message);}};
  $('registry-detach').onclick=async()=>{if(!inspected?.file?.sha256)return;try{await registryAction('representation',{revision_id:$('registry-revision').value,sha:inspected.file.sha256,role:$('registry-role').value,active:false});await loadRegistryRevisions(inspected.file);}catch(error){text('registry-detail',error.message);}};
  $('registry-hydrate').onclick=async()=>{const file=inspected?.file;if(!file?.sha256||!confirm('Archive a verified copy of this exact source? The original is unchanged; no staging or printing.'))return;try{await api('/api/model-registry/artifacts/'+file.sha256+'/hydrate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'ARCHIVE '+file.sha256})});text('registry-detail','Original bytes archived and verified. Source unchanged.');}catch(error){text('registry-detail',error.message);}};
  $('registry-component').onclick=async()=>{const component=prompt('Exact component revision ID (from its model revision):');if(!component)return;const label=prompt('Component role or label:');if(!label)return;try{await registryAction('component',{assembly:$('registry-revision').value,component,label});await loadRegistryRevisions(inspected.file);}catch(error){text('registry-detail',error.message);}};
@@ -311,7 +348,7 @@
  $('registry-manifest').onclick=async()=>{try{const data=await api('/api/model-registry/revisions/'+$('registry-revision').value+'/manifest');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=data.revision.id+'.model.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){text('registry-detail',error.message);}};
  $('registry-manifest-import').onclick=()=>$('registry-manifest-file').click();
  $('registry-manifest-file').onchange=async()=>{const file=$('registry-manifest-file').files[0];if(!file)return;try{if(file.size>65536)throw Error('Manifest exceeds declaration limit');const result=await registryAction('import_manifest',{manifest:JSON.parse(await file.text()),approve:false});await populateRegistry({...inspected.file,model_id:result.model_id,revision_id:result.revision_id});text('registry-detail','Declarations imported as candidates; no authority approved or original file changed');}catch(error){text('registry-detail',error.message);}finally{$('registry-manifest-file').value='';}};
- const registryPages={models:{before:null,previous:[]},unassigned:{before:null,previous:[]}};
+ const registryPages={models:{before:null,previous:[]},models_source:{before:null,previous:[]},unassigned:{before:null,previous:[]}};
  const registryPager=document.createElement('span');registryPager.hidden=true;registryPager.style.cssText='display:none;gap:3px';
  const registryPrevious=document.createElement('button'),registryNext=document.createElement('button');
  for(const [button,label,text] of [[registryPrevious,'Previous registry page','←'],[registryNext,'Next registry page','→']]){button.textContent=text;button.setAttribute('aria-label',label);registryPager.append(button);}
@@ -337,7 +374,7 @@
  }
  async function renderChronology(host){
   host.dataset.layout='chronology';host.replaceChildren();const pending=[];
-  for(const [kind,title] of [['history','Print history'],['unprinted','Unprinted'],['discovered','SD discovery']]){
+  for(const [kind,title] of [['history','Print history'],['unprinted','No recorded executions'],['discovered','SD discovery']]){
    const lane=document.createElement('section');lane.className='archive-lane';lane.dataset.collection=kind;
    const heading=document.createElement('h3');heading.textContent=title;
    const track=document.createElement('div');track.className='archive-track';track.setAttribute('aria-label',title+' chronological previews');track.addEventListener('scroll',()=>{archivePages[kind].scroll=track.scrollLeft;},{passive:true});
@@ -351,20 +388,20 @@
   if(state.loading)return;state.loading=true;const host=$("models");const requestedProvider=$("storage-provider").value,requestedFilter=$("model-filter").value;
   try{
    const collection=$('storage-provider').value;registryPager.style.display=registryPages[collection]?'inline-flex':'none';$('archive-files').hidden=!!registryPages[collection];
-   $('new-model').hidden=!['models','unassigned'].includes(collection);
-   if(['models','unassigned'].includes(collection)){
+   $('new-model').hidden=!['models','models_source','unassigned'].includes(collection);
+   if(['models','models_source','unassigned'].includes(collection)){
     delete host.dataset.layout;host.replaceChildren();
     const pagination=registryPages[collection];
-    const query=new URLSearchParams({limit:'24',q:requestedFilter});if(collection==='unassigned')query.set('unassigned','true');if(pagination.before)query.set('before',pagination.before);
-    const result=await api('/api/model-registry/'+(collection==='models'?'models':'artifacts')+'?'+query);
+    const query=new URLSearchParams({limit:'24',q:requestedFilter});if(collection==='models_source')query.set('date_basis','source_modified');if(collection==='unassigned')query.set('unassigned','true');if(pagination.before)query.set('before',pagination.before);
+    const result=await api('/api/model-registry/'+(collection!=='unassigned'?'models':'artifacts')+'?'+query);
     registryPrevious.disabled=!pagination.previous.length;registryNext.disabled=!result.next;
     registryPrevious.onclick=()=>{pagination.before=pagination.previous.pop();loadFiles();};registryNext.onclick=()=>{pagination.previous.push(pagination.before);pagination.before=result.next;loadFiles();};
     for(const row of result.items){
-     const file=collection==='models'?{...row.preview,model_id:row.id,identity_state:row.identity_state,display_name:row.name,filename:row.preview?.filename||row.name,sha256:row.preview?.sha256}:row;
+     const file=collection!=='unassigned'?{...row.preview,source_modified_at:row.source_modified_at,registered_at:row.created_at,model_id:row.id,identity_state:row.identity_state,display_name:row.name,filename:row.preview?.filename||row.name,sha256:row.preview?.sha256}:row;
      const stl=/\.stl$/i.test(file.filename||'');const gcode=/\.(gcode|gco|gc|g)$/i.test(file.filename||'')&&file.archived===1;
      host.append(card({...file,archive:true,engineering:stl,source_present:stl||gcode,bytes_available:!!file.archived,geometry_available:stl||gcode},'archive'));
     }
-    if(!result.items.length)host.textContent=collection==='models'?'No declared models yet. Review unassigned files and create a logical model.':'No fingerprinted engineering inventory loaded. Source files remain untouched.';
+    if(!result.items.length)host.textContent=collection!=='unassigned'?'No declared models yet. Review unassigned files and create a logical model.':'No fingerprinted engineering inventory loaded. Source files remain untouched.';
     return;
    }
 
@@ -381,7 +418,7 @@
     const page=await api('/api/fabrication/'+collection);
     host.replaceChildren();
     for(const item of page.items)host.append(card({...item,archive:true,filename:item.filename||item.archived_filename||'Unknown artifact',source_present:item.bytes_available},'archive'));
-    if(!page.items.length)host.textContent=collection==='history'?'No observed executions yet. Unknown past results are never invented.':'No archived unprinted artifacts. Preserve local files to retain their original bytes.';
+    if(!page.items.length)host.textContent=collection==='history'?'No observed executions yet. Unknown past results are never invented.':'No archived artifacts without recorded executions. Preserve local files to retain their original bytes.';
     text('model-count',page.items.length+' archived records');return;
    }
    const listing=await api("/api/printer/sdcard");
