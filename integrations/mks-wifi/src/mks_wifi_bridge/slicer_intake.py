@@ -9,9 +9,9 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile
 
-from .artifact_policy import transport_kind, validate_transport_stream
-from .fabrication_ingestion import ArtifactSubmission, FabricationIngestion
-from .ingestion_api import receipt, receipt_id, scoped_authorized
+from .artifact_policy import transport_kind
+from .fabrication_ingestion import ArtifactSubmission
+from .ingestion_api import receipt, receipt_id, scoped_authorized, submit_stream
 from .octoprint_local_import import MAX_IMPORT_BYTES
 
 
@@ -96,10 +96,14 @@ def install(app, archive):
                         expected_sha256=request.headers.get("x-content-sha256"),
                     )
                     await file.seek(0)
-                    await asyncio.to_thread(validate_transport_stream, file.file, file.filename)
-                    sha = await asyncio.to_thread(
-                        FabricationIngestion(archive).submit, submission, file.file
+                    task = asyncio.create_task(
+                        asyncio.to_thread(submit_stream, archive, submission, file.file)
                     )
+                    try:
+                        sha = await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        await task
+                        raise
                     resource = "/api/fabrication/artifacts/" + sha + "/original"
                     identity = receipt_id(
                         sha, submission.provider, submission.source_uri, submission.filename

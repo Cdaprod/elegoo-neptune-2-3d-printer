@@ -34,7 +34,7 @@ PROVIDERS = {
 }
 
 
-def scoped_authorized(request):
+def scoped_authorized(request: Request):
     expected = os.getenv("NEPTUNE_INGESTION_TOKEN", "")
     if not expected:
         raise HTTPException(503, "Scoped ingestion is not configured")
@@ -95,6 +95,12 @@ def receipt(archive, sha, identity):
         "selected": False,
         "printing": False,
     }
+
+
+def submit_stream(archive, submission, stream, validate_content=True):
+    if validate_content:
+        validate_transport_stream(stream, submission.filename)
+    return FabricationIngestion(archive).submit(submission, stream)
 
 
 def install(app, archive, legacy_auth):
@@ -176,24 +182,28 @@ def install(app, archive, legacy_auth):
             if declared is not None and not 0 < declared <= MAX_BYTES:
                 raise HTTPException(413, "Artifact exceeds 50 MiB")
             reserve = max(0, int(os.getenv("NEPTUNE_ARCHIVE_MIN_FREE_BYTES", str(1024**3))))
-            async with asyncio.timeout(300), gate:
+            async with gate:
                 if shutil.disk_usage(archive.root).free < reserve + 2 * (declared or MAX_BYTES):
                     raise HTTPException(507, "Canonical archive storage reserve would be violated")
                 with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stream:
                     size = 0
-                    async for chunk in request.stream():
-                        size += len(chunk)
-                        if size > MAX_BYTES or (declared is not None and size > declared):
-                            raise HTTPException(413, "Artifact exceeds declared limit")
-                        stream.write(chunk)
+                    async with asyncio.timeout(300):
+                        async for chunk in request.stream():
+                            size += len(chunk)
+                            if size > MAX_BYTES or (declared is not None and size > declared):
+                                raise HTTPException(413, "Artifact exceeds declared limit")
+                            stream.write(chunk)
                     if declared is not None and size != declared:
                         raise HTTPException(400, "Incomplete artifact")
                     stream.seek(0)
-                    if scoped:
-                        await asyncio.to_thread(validate_transport_stream, stream, filename)
-                    sha = await asyncio.to_thread(
-                        FabricationIngestion(archive).submit, submission, stream
+                    task = asyncio.create_task(
+                        asyncio.to_thread(submit_stream, archive, submission, stream, scoped)
                     )
+                    try:
+                        sha = await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        await task
+                        raise
             identity = receipt_id(sha, provider, source_uri, filename)
             return await asyncio.to_thread(receipt, archive, sha, identity)
         except TimeoutError as error:
