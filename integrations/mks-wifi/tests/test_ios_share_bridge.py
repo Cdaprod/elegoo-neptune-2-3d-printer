@@ -85,8 +85,7 @@ def test_ios_multiformat_to_canonical_archive(tmp_path):
     server = receiver.Receiver(("127.0.0.1", 0), tmp_path / "incoming", token)
     gateway = bridge.ShareServer(("127.0.0.1", 0), token, server.server_port)
     threads = [
-        threading.Thread(target=service.serve_forever, daemon=True)
-        for service in (server, gateway)
+        threading.Thread(target=service.serve_forever, daemon=True) for service in (server, gateway)
     ]
     for thread in threads:
         thread.start()

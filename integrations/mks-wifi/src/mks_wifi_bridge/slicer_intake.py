@@ -1,37 +1,24 @@
 """Scoped, archive-only OctoPrint-protocol intake for OrcaSlicer. No printer backend."""
 
 import asyncio
-import hmac
 import os
 import shutil
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import UploadFile
 
+from .artifact_policy import transport_kind, validate_transport_stream
 from .fabrication_ingestion import ArtifactSubmission, FabricationIngestion
+from .ingestion_api import receipt, receipt_id, scoped_authorized
 from .octoprint_local_import import MAX_IMPORT_BYTES
 
 
 def install(app, archive):
     gate = asyncio.Semaphore(2)
 
-    async def authorize(request: Request):
-        expected = os.getenv("NEPTUNE_INGESTION_TOKEN", "")
-        if not expected:
-            raise HTTPException(503, "Archive-only slicer intake is not configured")
-        supplied = request.headers.get("x-api-key", "")
-        if not supplied or not hmac.compare_digest(supplied.encode(), expected.encode()):
-            raise HTTPException(401, "Slicer ingestion authentication required")
-        origin = request.headers.get("origin")
-        if origin and (
-            urlsplit(origin).scheme not in {"http", "https"}
-            or urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower()
-        ):
-            raise HTTPException(403, "Request origin is not allowed")
-
-    @app.get("/api/version", dependencies=[Depends(authorize)])
+    @app.get("/api/version", dependencies=[Depends(scoped_authorized)])
     def version():
         # Orca accepts an absent optional "text" field; do not impersonate an OctoPrint server.
         return {
@@ -46,7 +33,7 @@ def install(app, archive):
             },
         }
 
-    @app.post("/api/files/local", dependencies=[Depends(authorize)])
+    @app.post("/api/files/local", dependencies=[Depends(scoped_authorized)])
     async def upload(request: Request):
         try:
             length = int(request.headers.get("content-length", ""))
@@ -98,11 +85,9 @@ def install(app, archive):
                     plate = str(form.get("plateindex", ""))
                     if plate and (not plate.isdecimal() or not 1 <= int(plate) <= 100):
                         raise HTTPException(422, "Invalid plate index")
-                    kind = (
-                        "slicer_project"
-                        if file.filename.lower().endswith(".3mf")
-                        else "execution_gcode"
-                    )
+                    kind = transport_kind(file.filename)
+                    if kind not in {"slicer_project", "execution_gcode"}:
+                        raise ValueError("Orca host accepts G-code and 3MF only")
                     submission = ArtifactSubmission(
                         file.filename,
                         "orca_slicer",
@@ -111,12 +96,18 @@ def install(app, archive):
                         expected_sha256=request.headers.get("x-content-sha256"),
                     )
                     await file.seek(0)
+                    await asyncio.to_thread(validate_transport_stream, file.file, file.filename)
                     sha = await asyncio.to_thread(
                         FabricationIngestion(archive).submit, submission, file.file
                     )
                     resource = "/api/fabrication/artifacts/" + sha + "/original"
+                    identity = receipt_id(
+                        sha, submission.provider, submission.source_uri, submission.filename
+                    )
+                    custody = await asyncio.to_thread(receipt, archive, sha, identity)
                     return JSONResponse(
                         {
+                            **custody,
                             "done": True,
                             "archived": True,
                             "sha256": sha,

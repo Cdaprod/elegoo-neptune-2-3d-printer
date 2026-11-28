@@ -1341,50 +1341,9 @@ def create_app(
             ],
         }
 
-    @app.post("/api/fabrication/ingest", dependencies=[Depends(require_control_token)])
-    async def ingest_artifact(
-        request: Request, filename: str, artifact_kind: str = "execution_gcode"
-    ):
-        """HTTP/browser adapter: archive only; no OctoPrint connection required."""
-        import tempfile
+    from .ingestion_api import install as install_ingestion_api
 
-        from .fabrication_ingestion import ArtifactSubmission, FabricationIngestion
-
-        if request.headers.get("content-type", "").split(";")[0] != "application/octet-stream":
-            raise HTTPException(415, "Submit raw artifact bytes")
-        provider = request.headers.get("x-artifact-provider", "http")
-        if provider not in {"http", "removable_media", "orca_slicer"}:
-            raise HTTPException(422, "Unsupported ingestion adapter")
-        # Authenticated adapter-declared provenance; no URL fetching or filesystem access.
-        source_uri = request.headers.get("x-artifact-source", "upload:" + filename)
-        submission = ArtifactSubmission(
-            filename,
-            provider,
-            source_uri,
-            artifact_kind=artifact_kind,
-            expected_sha256=request.headers.get("x-content-sha256"),
-        )
-        try:
-            submission.validate()
-            with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as stream:
-                size = 0
-                async for chunk in request.stream():
-                    size += len(chunk)
-                    if size > MAX_IMPORT_BYTES:
-                        raise HTTPException(413, "Artifact exceeds 50 MiB")
-                    stream.write(chunk)
-                stream.seek(0)
-                sha = await asyncio.to_thread(
-                    FabricationIngestion(fabrication_archive).submit, submission, stream
-                )
-            return {
-                "schema_version": 1,
-                "sha256": sha,
-                "archived": True,
-                "printer_command_sent": False,
-            }
-        except (ValueError, LibraryImportError) as exc:
-            raise HTTPException(422, str(exc)) from exc
+    install_ingestion_api(app, fabrication_archive, require_control_token)
 
     @app.get("/api/fabrication/{collection}", dependencies=[Depends(require_auth)])
     async def archive_collection(collection: str, before: str | None = None, limit: int = 40):

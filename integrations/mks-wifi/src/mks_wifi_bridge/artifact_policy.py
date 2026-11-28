@@ -36,10 +36,10 @@ def transport_kind(filename):
     raise ValueError("Unsupported engineering artifact format")
 
 
-def validate_package(path, suffix):
+def validate_package(stream, suffix):
     # Inspect the container directory only. Geometry and XML parsing belong downstream.
     try:
-        with ZipFile(path) as package:
+        with ZipFile(stream) as package:
             entries = package.infolist()
             names = {entry.filename for entry in entries}
             if (
@@ -75,19 +75,32 @@ def validate_package(path, suffix):
 
 def validate_transport_content(path, filename):
     """Check bounded format signatures, not geometric validity or print safety."""
+    with Path(path).open("rb") as source:
+        return validate_transport_stream(source, filename)
+
+
+def validate_transport_stream(source, filename):
+    """Inspect a bounded seekable stream and rewind it for canonical submission."""
+    try:
+        return _validate_transport_stream(source, filename)
+    finally:
+        source.seek(0)
+
+
+def _validate_transport_stream(source, filename):
     kind = transport_kind(filename)
-    path = Path(path)
-    size = path.stat().st_size
+    source.seek(0, 2)
+    size = source.tell()
+    source.seek(0)
     if not 0 < size <= MAX_BYTES:
         raise ValueError("Artifact exceeds transfer limit")
     suffix = Path(filename).suffix.lower()
     if suffix in {".3mf", ".fcstd"}:
-        validate_package(path, suffix)
+        validate_package(source, suffix)
         return kind
-    with path.open("rb") as source:
-        sample = source.read(1024 * 1024)
-        source.seek(max(0, size - 4096))
-        tail = source.read()
+    sample = source.read(1024 * 1024)
+    source.seek(max(0, size - 4096))
+    tail = source.read()
     if suffix == ".stl" and len(sample) >= 84:
         count = struct.unpack_from("<I", sample, 80)[0]
         if count and size == 84 + 50 * count:
