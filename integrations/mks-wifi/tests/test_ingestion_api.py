@@ -45,8 +45,9 @@ def test_scoped_intake_receipts_and_operator_isolation(tmp_path, monkeypatch):
         assert client.get("/api/fabrication/history", headers=headers).status_code == 401
         assert client.post(endpoint, content=content).status_code == 401
         assert (
-            client.post(endpoint, content=content, headers={**upload, "X-Api-Key": "bad"})
-            .status_code
+            client.post(
+                endpoint, content=content, headers={**upload, "X-Api-Key": "bad"}
+            ).status_code
             == 401
         )
         first = client.post(endpoint, content=content, headers=upload)
@@ -60,8 +61,7 @@ def test_scoped_intake_receipts_and_operator_isolation(tmp_path, monkeypatch):
             == body["receipt_id"]
         )
         assert (
-            client.get(prefix + "/receipts/" + body["receipt_id"], headers=headers)
-            .json()["sha256"]
+            client.get(prefix + "/receipts/" + body["receipt_id"], headers=headers).json()["sha256"]
             == sha
         )
         second = client.post(
@@ -92,8 +92,9 @@ def test_scoped_intake_receipts_and_operator_isolation(tmp_path, monkeypatch):
             == 422
         )
         assert (
-            client.post(endpoint, content=content, headers={**upload, "Content-Length": "1"})
-            .status_code
+            client.post(
+                endpoint, content=content, headers={**upload, "Content-Length": "1"}
+            ).status_code
             == 413
         )
         operator = {"Authorization": "Bearer operator-only"}
@@ -116,7 +117,6 @@ def test_scope_disabled_and_legacy_publisher_compatible(tmp_path, monkeypatch):
             },
         )
         assert response.status_code == 200 and response.json()["archived"]
-
 
 
 def test_ios_receiver_forwards_to_real_canonical_http_api(tmp_path, monkeypatch):

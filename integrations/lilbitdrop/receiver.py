@@ -191,9 +191,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(
                         502, {"error": "Canonical receipt unavailable; retry identical bytes"}
                     )
-                return self.respond(
-                    201, {**receipt, "transport": transport, "status": "archived"}
-                )
+                return self.respond(201, {**receipt, "transport": transport, "status": "archived"})
             # Transport-specific paths preserve independent provenance across sources.
             destination = self.server.completed
             if transport != "receiver":
