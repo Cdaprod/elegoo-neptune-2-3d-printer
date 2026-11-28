@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -21,13 +22,17 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mks-wifi/src/mks_wifi_bridge"))
 import artifact_policy  # noqa: E402
 
+# The receiver can also be loaded directly by the existing integration tests.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ingestion_client import forward  # noqa: E402
+
 MAX_BYTES = artifact_policy.MAX_BYTES
 
 
 class Receiver(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, root, token):
+    def __init__(self, address, root, token, ingestion_token=None, ingestion_port=8000):
         if len(token) < 32:
             raise ValueError("Receiver token must contain at least 32 characters")
         self.root = Path(root)
@@ -37,6 +42,14 @@ class Receiver(ThreadingHTTPServer):
             directory.mkdir(parents=True, exist_ok=True, mode=0o750)
         if self.partial.stat().st_dev != self.completed.stat().st_dev:
             raise ValueError("Partial and completed directories must share a filesystem")
+        if ingestion_token is not None and len(ingestion_token) < 32:
+            raise ValueError("Ingestion token must contain at least 32 characters")
+        if ingestion_token is not None and hmac.compare_digest(ingestion_token, token):
+            raise ValueError("Receiver and ingestion credentials must be separate")
+        if not 1 <= ingestion_port <= 65535:
+            raise ValueError("Invalid ingestion port")
+        self.ingestion_token = ingestion_token
+        self.ingestion_port = ingestion_port
         self.token = token
         self.read_timeout = 15
         self.transfer_timeout = 300
@@ -94,6 +107,7 @@ class Handler(BaseHTTPRequestHandler):
                 "service": "lilbitdrop_handoff",
                 "schema_version": 1,
                 "completed_publication": "atomic_rename",
+                "handoff": "api" if self.server.ingestion_token else "completed_directory",
                 "printing": False,
             },
         )
@@ -161,6 +175,25 @@ class Handler(BaseHTTPRequestHandler):
                 kind = artifact_policy.validate_transport_content(temporary, filename)
             except (OSError, ValueError) as error:
                 return self.respond(422, {"error": str(error)})
+            if self.server.ingestion_token:
+                try:
+                    receipt = forward(
+                        temporary,
+                        filename,
+                        kind,
+                        expected,
+                        size,
+                        transport,
+                        self.server.ingestion_token,
+                        self.server.ingestion_port,
+                    )
+                except (OSError, ValueError, http.client.HTTPException):
+                    return self.respond(
+                        502, {"error": "Canonical receipt unavailable; retry identical bytes"}
+                    )
+                return self.respond(
+                    201, {**receipt, "transport": transport, "status": "archived"}
+                )
             # Transport-specific paths preserve independent provenance across sources.
             destination = self.server.completed
             if transport != "receiver":
@@ -235,12 +268,22 @@ def main():
     parser.add_argument("--port", type=int, default=8091)
     parser.add_argument("--root", default="/srv/neptune/incoming")
     parser.add_argument("--token-file", required=True)
+    parser.add_argument("--ingestion-token-file")
+    parser.add_argument("--ingestion-port", type=int, default=8000)
     args = parser.parse_args()
     token_path = Path(args.token_file)
     if token_path.stat().st_mode & 0o077:
         parser.error("Token file must be private (0600)")
     token = token_path.read_text().strip()
-    server = Receiver((args.host, args.port), args.root, token)
+    if args.host != "127.0.0.1":
+        parser.error("Receiver requires loopback; use SSH or a trusted HTTPS gateway")
+    ingestion_token = None
+    if args.ingestion_token_file:
+        path = Path(args.ingestion_token_file)
+        if not stat.S_ISREG(path.stat().st_mode) or path.stat().st_mode & 0o077:
+            parser.error("Ingestion token file must be regular and private (0600)")
+        ingestion_token = path.read_text().strip()
+    server = Receiver((args.host, args.port), args.root, token, ingestion_token, args.ingestion_port)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
