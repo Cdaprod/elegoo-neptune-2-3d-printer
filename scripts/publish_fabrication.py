@@ -15,13 +15,19 @@ BRIDGE = r"""
 import http.client,json,shlex,sys
 from pathlib import Path
 try:
- config=json.loads(sys.argv[1]);token=None
+ config=json.loads(sys.argv[1]);token=None;ingestion=None
  for line in Path('/home/cdaprod/elegoo-neptune-2-3d-printer/.env').read_text().splitlines():
   if line.startswith('NEPTUNE_OBSERVATORY_TOKEN='):
    token=shlex.split(line.split('=',1)[1],comments=True)[0]
- if not token:raise ValueError('Application credential unavailable')
- headers={'Authorization':'Bearer '+token,'Content-Length':str(config['length']),
-          **config['headers']}
+  if line.startswith('NEPTUNE_INGESTION_TOKEN='):
+   values=shlex.split(line.split('=',1)[1],comments=True)
+   ingestion=values[0] if values else None
+ if config['method']=='POST' and config['path'].startswith('/api/fabrication/ingest?') and ingestion:
+  auth={'X-Api-Key':ingestion}
+ else:
+  if not token:raise ValueError('Application credential unavailable')
+  auth={'Authorization':'Bearer '+token}
+ headers={**auth,'Content-Length':str(config['length']),**config['headers']}
  connection=http.client.HTTPConnection('127.0.0.1',8000,timeout=300)
  connection.request(config['method'],config['path'],
                     body=sys.stdin.buffer if config['length'] else None,headers=headers)

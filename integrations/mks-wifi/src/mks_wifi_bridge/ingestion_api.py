@@ -103,8 +103,14 @@ def submit_stream(archive, submission, stream, validate_content=True):
     return FabricationIngestion(archive).submit(submission, stream)
 
 
+def admission_gate(app):
+    if not hasattr(app.state, "ingestion_gate"):
+        app.state.ingestion_gate = asyncio.Semaphore(2)
+    return app.state.ingestion_gate
+
+
 def install(app, archive, legacy_auth):
-    gate = asyncio.Semaphore(2)
+    gate = admission_gate(app)
 
     @app.get("/api/fabrication/ingestion/capabilities", dependencies=[Depends(scoped_authorized)])
     def capabilities():

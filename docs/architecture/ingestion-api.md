@@ -62,3 +62,7 @@ actual availability. Do not infer ownership, authorship, revision equivalence,
 engineering dates or print history from a receipt. Display ingestion dates as
 such; source modification dates and actual execution dates are separate
 evidence. Distinguish no recorded executions from a known unprinted state.
+
+The existing Mac publication script prefers the scoped credential for original
+and derivative byte uploads when configured, while retaining explicit operator
+credentials for registration. This does not expand the scope of the ingestion key.

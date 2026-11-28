@@ -11,12 +11,12 @@ from starlette.datastructures import UploadFile
 
 from .artifact_policy import transport_kind
 from .fabrication_ingestion import ArtifactSubmission
-from .ingestion_api import receipt, receipt_id, scoped_authorized, submit_stream
+from .ingestion_api import admission_gate, receipt, receipt_id, scoped_authorized, submit_stream
 from .octoprint_local_import import MAX_IMPORT_BYTES
 
 
 def install(app, archive):
-    gate = asyncio.Semaphore(2)
+    gate = admission_gate(app)
 
     @app.get("/api/version", dependencies=[Depends(scoped_authorized)])
     def version():

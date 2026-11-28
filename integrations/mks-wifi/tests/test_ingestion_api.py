@@ -1,7 +1,15 @@
 """Scoped archive receipts and protocol adapters share canonical storage."""
 
 import hashlib
+import importlib.util
+import json
+import socket
+import threading
+import time
+from pathlib import Path
+from urllib.request import Request, urlopen
 
+import uvicorn
 from fastapi.testclient import TestClient
 from test_observatory import make_service
 
@@ -108,3 +116,80 @@ def test_scope_disabled_and_legacy_publisher_compatible(tmp_path, monkeypatch):
             },
         )
         assert response.status_code == 200 and response.json()["archived"]
+
+
+
+def test_ios_receiver_forwards_to_real_canonical_http_api(tmp_path, monkeypatch):
+    token = "scoped-" + "x" * 32
+    receiver_token = "receiver-" + "y" * 32
+    monkeypatch.setenv("NEPTUNE_INGESTION_TOKEN", token)
+    app = create_app(
+        make_service(),
+        timeline=MotionTimeline(tmp_path / "ledger.sqlite"),
+    )
+    scripts = Path(__file__).parents[3] / "integrations/lilbitdrop"
+
+    def load(name):
+        spec = importlib.util.spec_from_file_location(name, scripts / (name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    receiver = load("receiver")
+    bridge = load("ios_share")
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        api = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error"))
+        api_thread = threading.Thread(target=api.run, kwargs={"sockets": [listener]}, daemon=True)
+        api_thread.start()
+        handoff = receiver.Receiver(
+            ("127.0.0.1", 0), tmp_path / "incoming", receiver_token, token, port
+        )
+        gateway = bridge.ShareServer(("127.0.0.1", 0), receiver_token, handoff.server_port)
+        threads = [
+            threading.Thread(target=service.serve_forever, daemon=True)
+            for service in (handoff, gateway)
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not api.started and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert api.started
+            raw = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
+            request = Request(
+                f"http://127.0.0.1:{gateway.server_port}/share?filename=mesh.obj",
+                data=raw,
+                headers={
+                    "Authorization": "Bearer " + receiver_token,
+                    "Content-Type": "application/octet-stream",
+                },
+                method="POST",
+            )
+            with urlopen(request, timeout=10) as response:
+                result = json.load(response)
+            assert result["status"] == "archived"
+            assert result["sha256"] == hashlib.sha256(raw).hexdigest()
+            assert result["artifact_kind"] == "manufacturing_geometry"
+            assert result["gallery"] == "not_confirmed"
+            assert result["transport"] == "ios-share"
+            assert not result["printing"]
+            assert not list(handoff.completed.iterdir())
+            assert not list(handoff.partial.iterdir())
+            lookup = Request(
+                f"http://127.0.0.1:{port}/api/fabrication/ingestion/receipts/"
+                + result["receipt_id"],
+                headers={"X-Api-Key": token},
+            )
+            with urlopen(lookup, timeout=10) as response:
+                assert json.load(response)["sha256"] == result["sha256"]
+        finally:
+            for service in (gateway, handoff):
+                service.shutdown()
+                service.server_close()
+            for thread in threads:
+                thread.join(timeout=2)
+            api.should_exit = True
+            api_thread.join(timeout=5)
