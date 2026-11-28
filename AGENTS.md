@@ -26,3 +26,31 @@
 
 - Keep the registry model-centric. Logical models, branching revisions, immutable artifacts, locations, scoped authorities, baselines and executions remain separate. Inventory may register uncertain observations without hydrating originals or approving relationships.
 - Use `make commission-pi` for routine target inspection; retain strict SSH host verification and cached read-only APIs. Deployment and physical actions require their own authorization.
+
+
+## Fabrication ingestion boundary
+
+- External artifact producers (LilBitDrop, OrcaSlicer, CAD publishers, filesystem
+  watchers and CI) integrate through the native archive-only ingestion API or
+  its existing protocol adapters. Internal adapters may call FabricationIngestion.
+  Never give external producers direct access to the registry database or archive.
+- The optional completed-directory handoff is a legacy/offline delivery mode,
+  not a second archive. Do not add new transports, databases or slicers to
+  implement provenance, gallery ordering or model reconciliation.
+- Scoped ingestion credentials grant archive submission and receipt lookup only.
+  Do not reuse operator credentials for new transports. Preserve explicit
+  operator gates for staging, selection, printing and hardware control.
+- Distinguish canonical artifact hash, source observation/receipt, logical model,
+  revision and manufacturing execution. Arrival timestamps are not engineering
+  creation dates or print dates. Source paths, transport and filenames are
+  evidence, never proof of authorship, ownership, authority or revision identity.
+  No recorded execution is unknown print history, not proof of never printed.
+- Reuse existing source observations, artifact_provenance and relationship tables
+  for HMI provenance inspection and chronology. Keep source date evidence with
+  its meaning; do not invent a date or silently substitute an ingestion date.
+  3MF extraction remains explicit upstream publication and registration until a
+  separately validated processing workflow exists. No transport may slice,
+  run embedded commands, approve relationships, stage or print.
+- See docs/architecture/ingestion-api.md for the versioned adapter contract.
+  Preserve compatibility with published clients and report actual capability
+  and processing evidence rather than inferring gallery availability from receipt.

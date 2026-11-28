@@ -77,3 +77,13 @@ service states and actual iOS Shortcut test result.
 Native AirDrop discovery remains **unverified** until an iPhone actually lists
 CDA Neptune PrintBay in its AirDrop picker and a transfer completes. The
 fallback Share Sheet upload is a different, explicitly labeled capability.
+
+
+## API-first handoff (preferred)
+
+Configure the receiver with --ingestion-token-file pointing to a separate
+private token file matching Observatory's NEPTUNE_INGESTION_TOKEN. The bridge
+then returns an archived receipt only after canonical SHA-256 verification.
+Without that flag, the original completed-directory handoff remains supported
+and returns received_pending_ingestion. Neither status confirms gallery or
+processing availability. See [ingestion API](../architecture/ingestion-api.md).

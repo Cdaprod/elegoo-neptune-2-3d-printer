@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
             {
                 "service": "lilbitdrop_handoff",
                 "schema_version": 1,
-                "completed_publication": "atomic_rename",
+                "completed_publication": "atomic_link" if not self.server.ingestion_token else None,
                 "handoff": "api" if self.server.ingestion_token else "completed_directory",
                 "printing": False,
             },
@@ -283,7 +283,9 @@ def main():
         if not stat.S_ISREG(path.stat().st_mode) or path.stat().st_mode & 0o077:
             parser.error("Ingestion token file must be regular and private (0600)")
         ingestion_token = path.read_text().strip()
-    server = Receiver((args.host, args.port), args.root, token, ingestion_token, args.ingestion_port)
+    server = Receiver(
+        (args.host, args.port), args.root, token, ingestion_token, args.ingestion_port
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

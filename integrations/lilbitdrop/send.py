@@ -22,7 +22,7 @@ try:
         raise ValueError("Receiver token permissions are not private")
     token=open(token_path).read().strip()
     from urllib.parse import urlencode
-    connection=http.client.HTTPConnection("127.0.0.1",int(port),timeout=30)
+    connection=http.client.HTTPConnection("127.0.0.1",int(port),timeout=320)
     connection.request("POST","/receive?"+urlencode({"filename":name}),body=sys.stdin.buffer,
         headers={"Authorization":"Bearer "+token,"Content-Type":"application/octet-stream",
                  "Content-Length":length,"X-Content-SHA256":digest,
@@ -91,7 +91,7 @@ def send(
             stdin=source,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=330,
+            timeout=640,
         )
     if result.returncode:
         raise ValueError("SSH handoff failed; verify host trust, receiver and private token file")

@@ -118,7 +118,7 @@ class ShareHandler(BaseHTTPRequestHandler):
                     remaining -= len(block)
                 body.seek(0)
                 conn = http.client.HTTPConnection(
-                    "127.0.0.1", self.server.receiver_port, timeout=30
+                    "127.0.0.1", self.server.receiver_port, timeout=320
                 )
                 try:
                     conn.putrequest("POST", "/receive?" + urlencode({"filename": filename}))
@@ -145,8 +145,12 @@ class ShareHandler(BaseHTTPRequestHandler):
                         or receipt.get("sha256") != digest.hexdigest()
                         or receipt.get("size") != length
                         or receipt.get("filename") != filename
-                        or receipt.get("status") != "received_pending_ingestion"
+                        or receipt.get("status") not in {"received_pending_ingestion", "archived"}
                         or receipt.get("printing") is not False
+                        or (
+                            receipt.get("status") == "archived"
+                            and receipt.get("canonical_archive") != "verified"
+                        )
                     ):
                         raise ValueError("Receiver did not confirm safe receipt")
                     self.respond(201, receipt)
