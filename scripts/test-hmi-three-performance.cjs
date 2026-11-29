@@ -31,7 +31,7 @@ const assert=require('node:assert/strict');
     stats:{extrusion_segments:4,rendered_segments:4,sampling_stride:1,simplification:"connected_rdp_v1",max_deviation_mm:.036}
    })
   }));
-  await page.goto('http://127.0.0.1:8000/hmi');
+  await page.goto((process.env.HMI_BASE_URL||'http://127.0.0.1:8000')+'/hmi');
   await page.locator('#hmi-ambience[data-renderer=ready] canvas').waitFor();
   const studio=await page.locator('#hmi-ambience').evaluate(host=>{
    const canvas=host.querySelector('canvas');
@@ -60,6 +60,30 @@ const assert=require('node:assert/strict');
   assert.ok(after-before<=1,'Idle G-code viewer should not continuously redraw');
   await page.locator('#model-inspector [data-view-angle=top]').click();
   await page.waitForFunction(before=>Number(document.getElementById('model-viewer-host')?.dataset.viewerFrames)>before,before);
+  const cdp=await page.context().newCDPSession(page);
+  const box=await canvas.boundingBox(),cx=box.x+box.width/2,cy=box.y+box.height/2;
+  const touch=async(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([x,y],id)=>({x,y,id,radiusX:4,radiusY:4}))});
+  for(let cycle=0;cycle<4;cycle++){
+   await touch('touchStart',[[cx-35,cy],[cx+35,cy]]);
+   for(let i=1;i<=8;i++)await touch('touchMove',[[cx-35-i*5,cy+i*3],[cx+35+i*5,cy+i*3]]);
+   await touch('touchEnd',[]);
+   await touch('touchStart',[[cx,cy]]);
+   await touch('touchMove',[[cx+45,cy+25]]);await touch('touchEnd',[]);
+   await page.waitForTimeout(500);
+   const state=await page.locator('#model-viewer-host').evaluate(h=>JSON.parse(h.dataset.viewerCamera));
+   assert.ok(state.zoom>1&&state.zoom<=8,'Two-finger gesture must zoom the model');
+   assert.ok(Math.hypot(...state.target)>0,'Two-finger gesture must preserve intentional panning');
+   assert.ok(Math.hypot(...state.target)<=state.panLimit+.001);
+   assert.equal(await page.evaluate(()=>visualViewport.scale),1,'Model gestures must not zoom the browser');
+   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('hmi:studio-preview')));
+   assert.equal(await page.locator('#app').evaluate(a=>a.inert),false,'Inspector must block idle entry');
+   await page.locator('#inspector-reset').tap();await page.waitForTimeout(550);
+   assert.equal((await page.locator('#model-viewer-host').evaluate(h=>JSON.parse(h.dataset.viewerCamera))).zoom,1);
+   await page.locator('#inspector-exit').tap();
+   assert.equal(await page.locator('#model-inspector').evaluate(d=>d.open),false);
+   assert.equal(await page.locator('#app').evaluate(a=>a.inert),false);
+   await page.locator('.model').first().tap();await canvas.waitFor();
+  }
   await page.locator('#inspector-close').click();
   assert.equal(await page.locator('#model-viewer-host canvas').count(),0);
   // A touchscreen can emit pointerup without a compatibility click after WebGL gestures.

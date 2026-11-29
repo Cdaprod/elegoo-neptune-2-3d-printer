@@ -42,10 +42,11 @@ def main():
             chromium_sandbox=True,
             ignore_default_args=["--enable-automation"],
             args=["--ozone-platform=wayland", "--kiosk", "--no-first-run",
-                  "--no-default-browser-check", "--password-store=basic", *inspection_args],
+                  "--no-default-browser-check", "--password-store=basic", "--disable-pinch", *inspection_args],
         )
         try:
             page = context.pages[0] if context.pages else context.new_page()
+            page.add_init_script("window.__NEPTUNE_KIOSK__ = true")
             page.goto(url, wait_until="domcontentloaded")
             if page.url.rstrip("/") != expected:
                 raise RuntimeError("Unexpected kiosk navigation")
@@ -65,6 +66,7 @@ def main():
                 print("Kiosk access dialog dismissed.", flush=True)
             # Enforce native fullscreen after authentication.
             cdp = context.new_cdp_session(page)
+            cdp.send("Emulation.setPageScaleFactor", {"pageScaleFactor": 1})
             window = cdp.send("Browser.getWindowForTarget")
 
             cdp.send("Browser.setWindowBounds", {

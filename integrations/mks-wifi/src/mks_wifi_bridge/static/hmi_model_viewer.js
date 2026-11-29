@@ -81,9 +81,13 @@ export function mountViewer(host, model) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.12;
-  controls.enablePan = false;
-  controls.minZoom = 0.05;
-  controls.maxZoom = 12;
+  controls.enablePan = true;
+  controls.touches.ONE=THREE.TOUCH.ROTATE;controls.touches.TWO=THREE.TOUCH.DOLLY_PAN;
+  controls.minZoom = 0.5;
+  controls.maxZoom = 8;
+  const containGesture=event=>{if(event.cancelable)event.preventDefault();event.stopPropagation();};
+  const gestureEvents=["touchstart","touchmove","touchend","gesturestart","gesturechange","wheel"];
+  for(const type of gestureEvents)renderer.domElement.addEventListener(type,containGesture,{passive:false});
   controls.target.set(0,0,0);
 
   const cylinder = new THREE.CylinderGeometry(1,1,1,10);
@@ -176,6 +180,8 @@ export function mountViewer(host, model) {
 
   let fitSpan=span;
   function setView(name) {
+    // Consume residual damping before restoring a deterministic camera.
+    controls.enableDamping=false;controls.update();controls.enableDamping=true;
     const frame=name==='all'?model.bounds:frameBounds;
     fitSpan=Math.max(15,...frame[1].map((v,i)=>v-frame[0][i]));
     controls.target.set((frame[0][0]+frame[1][0])/2-center[0],
@@ -208,6 +214,10 @@ export function mountViewer(host, model) {
     drawing=true;
     controls.update();
     drawing=false;
+    const bounded=controls.target.clone().clampLength(0,fitSpan*2);
+    camera.position.add(bounded.clone().sub(controls.target));controls.target.copy(bounded);
+    host.dataset.viewerCamera=JSON.stringify(snapshot());
+    window.dispatchEvent(new CustomEvent('hmi:camera'));
     try{renderer.render(scene,camera);resolveReady(true);}
     catch(error){rejectReady(error);return;}
     host.dataset.viewerFrames=String(++renderFrames);
@@ -226,8 +236,9 @@ export function mountViewer(host, model) {
   observer.observe(host);
   setView("iso");
   resize();
+  function snapshot(){return {position:camera.position.toArray(),target:controls.target.toArray(),zoom:camera.zoom,panLimit:fitSpan*2};}
   return {
-    ready,setView,setPresentation,
+    ready,setView,setPresentation,snapshot,
     dispose() {
       if(disposed)return;
       disposed=true;resolveReady(false);
@@ -238,6 +249,8 @@ export function mountViewer(host, model) {
       controls.removeEventListener("change",onControlsChange);
       controls.removeEventListener("start",onControlsStart);
       controls.removeEventListener("end",onControlsEnd);
+      for(const type of gestureEvents)renderer.domElement.removeEventListener(type,containGesture);
+      delete host.dataset.viewerCamera;
       controls.dispose();
       for(const geometry of new Set([cylinder,...meshes.map(mesh=>mesh.geometry)]))geometry.dispose();
       grid.geometry.dispose();
