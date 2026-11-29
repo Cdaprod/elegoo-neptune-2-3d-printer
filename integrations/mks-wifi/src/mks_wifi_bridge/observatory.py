@@ -206,29 +206,32 @@ class OperatorObservationRequest(BaseModel):
 class CapabilityRetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    confirmation: str
-    attended: bool
-    no_competing_clients: bool
-    power_switch_reachable: bool
+    # Deprecated compatibility fields; normal controls do not require attestations.
+    confirmation: str | None = None
+    attended: bool = False
+    no_competing_clients: bool = False
+    power_switch_reachable: bool = False
 
 
 class ExternalHomingReferenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     axes: list[str]
-    confirmation: str
-    attended: bool
-    no_competing_clients: bool
-    power_switch_reachable: bool
+    # Deprecated compatibility fields; normal controls do not require attestations.
+    confirmation: str | None = None
+    attended: bool = False
+    no_competing_clients: bool = False
+    power_switch_reachable: bool = False
 
 
 class ControlArmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    confirmation: str
-    attended: bool
-    no_competing_clients: bool
-    power_switch_reachable: bool
+    # Deprecated compatibility fields; normal controls do not require attestations.
+    confirmation: str | None = None
+    attended: bool = False
+    no_competing_clients: bool = False
+    power_switch_reachable: bool = False
 
 
 class WorkflowStartRequest(BaseModel):
@@ -865,8 +868,8 @@ def create_app(
         command_executor.backend_name = "octoprint"
         command_executor.transport_factory = lambda: OctoPrintCommandTransport(printer.backend)
     capability_registry_runtime = command_executor.capability_registry
-    # Every application startup begins locked, even when an operator allowlist is configured.
-    command_executor.disarm_session()
+    # Availability is configuration, not permission to actuate. Startup sends nothing.
+    command_executor.operator_mode_armed = command_executor.control_configured
     commissioning_enabled = (
         not octoprint_mode
         and os.getenv("NEPTUNE_COOLDOWN_COMMISSIONING_ENABLED", "false").lower() == "true"
@@ -2358,10 +2361,9 @@ def create_app(
             "capability_registry": capability_registry_runtime.list(),
             "control": command_executor.capability_payload(),
             "notice": (
-                "Operator Mode permits fixed supported actions without prior commissioning. "
-                "It starts disarmed and remains armed until explicit disarm or service restart. "
-                "Your existing dashboard sign-in authorizes guarded controls; each action still "
-                "requires explicit confirmation, fresh telemetry, and its safety prerequisites. "
+                "Dashboard sign-in authorizes fixed action buttons without manual checklists. "
+                "Startup never dispatches a command. Automatic state, temperature and motion "
+                "limits remain enforced. Controls may be manually locked. "
                 "Commissioning is optional and records physical verification separately."
             ),
         }
@@ -2406,20 +2408,6 @@ def create_app(
         allowed = {"pause", "resume", "cancel", "home_x", "home_y", "home_z"}
         if not isinstance(operation, str) or operation not in allowed:
             raise HTTPException(status_code=422, detail="Unsupported control operation.")
-        if (
-            body.get("confirmation") != f"CONFIRM {operation.upper()}"
-            or body.get("attended") is not True
-            or body.get("power_switch_reachable") is not True
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail="Exact confirmation, attendance, and accessible power switch required.",
-            )
-        if operation.startswith("home_") and body.get("travel_path_clear") is not True:
-            raise HTTPException(
-                status_code=422,
-                detail="A clear homing travel path must be confirmed.",
-            )
         async with app.state.octoprint_control_lock, printer.io_lock:
             if command_executor.active_id or (
                 operation.startswith("home_") and command_executor.pending_axes
@@ -2475,52 +2463,8 @@ def create_app(
             raise HTTPException(
                 status_code=423, detail="Machine controls are disabled in server settings."
             )
-        if payload.confirmation != "ENABLE OPERATOR MODE":
-            raise HTTPException(status_code=422, detail="Type ENABLE OPERATOR MODE exactly.")
-        if (
-            not payload.attended
-            or not payload.no_competing_clients
-            or not payload.power_switch_reachable
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Physical attendance, a reachable power switch, and disconnection of "
-                    "other printer clients are required."
-                ),
-            )
-        if workflows.active is not None or command_executor.active_id is not None:
-            raise HTTPException(status_code=409, detail="A machine operation is already active.")
         try:
-            snapshot = printer.status_payload()
-            telemetry = snapshot.get("telemetry") or {}
-            state_name = (telemetry.get("printer_state") or {}).get("value")
-            age = snapshot.get("data_age_seconds")
-            if (
-                not snapshot.get("connection", {}).get("connected")
-                or snapshot.get("stale")
-                or age is None
-                or age > 5
-                or state_name not in {"idle", "printing", "paused"}
-            ):
-                raise ExecutionBlocked(
-                    "Fresh connected telemetry must report idle, printing, or paused before "
-                    "the control session can arm."
-                )
-            active_value = (telemetry.get("print_active") or {}).get("value")
-            if state_name == "idle" and active_value is not False:
-                raise ExecutionBlocked(
-                    "Idle state must include an explicit no-active-print report."
-                )
-            if state_name in {"printing", "paused"} and active_value is not True:
-                raise ExecutionBlocked(
-                    "Print-control arming requires an explicit active-print report."
-                )
-            armed = command_executor.arm_session(
-                attended=payload.attended,
-                no_competing_clients=payload.no_competing_clients,
-                power_switch_reachable=payload.power_switch_reachable,
-            )
+            armed = command_executor.arm_session()
         except ExecutionBlocked as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         commands.record_event("machine_controls", "control_session_armed")
@@ -2854,56 +2798,6 @@ def create_app(
         except HTTPException as exc:
             commands.record_event(payload.macro_id, "execution_denied", exc.detail)
             raise
-        if not all(command_executor.session_attestation.values()):
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Arm Operator Mode with physical attendance, reachable power access, and "
-                    "no competing printer clients before a command operation."
-                ),
-            )
-        needs_clear_path = payload.macro_id in {
-            "home_x",
-            "home_y",
-            "home_z",
-            "home_axes",
-            "neptune_3_axis_orbital_dance",
-            "jog_x_positive",
-            "jog_x_negative",
-            "jog_y_positive",
-            "jog_y_negative",
-            "jog_z_positive",
-            "jog_z_negative",
-        }
-        if needs_clear_path and not payload.clear_travel_path:
-            raise HTTPException(
-                status_code=422,
-                detail="Confirm that the printer's travel path is clear before homing.",
-            )
-        if payload.retreat_from_home and not payload.axis_at_home:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Confirm the selected axis, or all three axes for Home All, are physically "
-                    "at their home switches before choosing a retreat."
-                ),
-            )
-        if payload.macro_id == "motors_disable" and not payload.gantry_supported:
-            raise HTTPException(
-                status_code=422,
-                detail="Confirm the gantry is mechanically supported before disabling motors.",
-            )
-        if (
-            payload.macro_id == "print_first_layer_sd"
-            and not payload.first_layer_contents_confirmed
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Confirm that the selected G-code contains only the intended first layer. "
-                    "The M20 listing cannot verify file contents."
-                ),
-            )
         if payload.macro_id in {"start_sd_print", "print_first_layer_sd"}:
             commands.update_sd_listing(printer.sd_entries)
             filename = payload.parameters.get("filename")

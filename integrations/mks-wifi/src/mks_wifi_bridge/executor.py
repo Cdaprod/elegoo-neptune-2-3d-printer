@@ -1,8 +1,8 @@
 """Guarded fixed-command execution infrastructure.
 
-Operator Mode starts disarmed and remains armed until explicit disarm or
-service restart. Routine operations do not require prior physical verification;
-they still require fresh telemetry, validated commands, and operator confirmation.
+Configured applications expose explicit action buttons without mandatory manual
+checklists. Startup never dispatches commands. Authentication, fresh telemetry,
+validated commands and automatic numeric limits remain enforced.
 """
 
 from __future__ import annotations
@@ -584,20 +584,12 @@ class CommandExecutor:
             raise ExecutionBlocked("No machine operations are configured for this application.")
         if self.active_id is not None:
             raise ExecutionBlocked("Disarm is unavailable while an operation is active.")
-        if not (attended and power_switch_reachable and no_competing_clients):
-            raise ExecutionBlocked(
-                "Confirm attendance, a reachable power switch, and no competing printer clients."
-            )
         self.operator_mode_armed = True
-        self.session_attestation = {
-            "attended": True,
-            "power_switch_reachable": True,
-            "no_competing_clients": True,
-        }
+        self.session_attestation.clear()  # Never manufacture operator attestations.
         return {
             "armed": True,
             "duration_seconds": None,
-            "until": "operator_disarm_or_service_restart",
+            "until": "explicit_manual_lock",
         }
 
     def disarm_session(self) -> None:
@@ -612,9 +604,7 @@ class CommandExecutor:
             "configured": self.control_configured,
             "session_armed": self.execution_enabled,
             "session_seconds_remaining": None if self.execution_enabled else 0,
-            "session_until": (
-                "operator_disarm_or_service_restart" if self.execution_enabled else None
-            ),
+            "session_until": ("explicit_manual_lock" if self.execution_enabled else None),
             "supported_fixed_command_families": sorted(KNOWN_COMMANDS),
             "commissioned_macros": [
                 item["id"]
@@ -631,10 +621,7 @@ class CommandExecutor:
             ),
             "blocked_reason": None
             if self.execution_enabled
-            else (
-                "Operator Mode is disarmed. Arm it with your existing dashboard sign-in; "
-                "fixed operations remain subject to fresh safety checks and confirmation."
-            ),
+            else ("Controls are manually locked. Unlock with your dashboard sign-in."),
             "active_operation_id": self.active_id,
             "axes": {
                 axis: {
@@ -730,15 +717,7 @@ class CommandExecutor:
                     "reason": "A verified minimum extrusion temperature is not configured.",
                 }
         if not self.execution_enabled:
-            return {"status": "disarmed", "reason": "Arm Operator Mode to enable guarded actions."}
-        if not all(self.session_attestation.values()):
-            return {
-                "status": "operator_attestation_required",
-                "reason": (
-                    "Arm Operator Mode and confirm attendance, power access, and no "
-                    "competing clients."
-                ),
-            }
+            return {"status": "disarmed", "reason": "Controls are manually locked."}
         if commissioning:
             return {
                 "status": "ready_for_commissioning",
@@ -928,15 +907,15 @@ class CommandExecutor:
                 )
             if confirmation != macro.name:
                 raise ExecutionBlocked(f"Type the exact operation name to confirm: {macro.name}")
-            if not all(self.session_attestation.values()):
-                raise ExecutionBlocked(
-                    "Arm Operator Mode and confirm attendance, power access, and no "
-                    "competing clients."
+            if retreat_from_home:
+                axes = (
+                    [macro_id.removeprefix("home_")] if macro_id != "home_axes" else ["x", "y", "z"]
                 )
-            if retreat_from_home and not axis_at_home:
-                raise ExecutionBlocked(
-                    "Confirm the axes are at their home switches before retreat."
-                )
+                if any(
+                    axis not in self.homed_axes or self.axis_positions_mm.get(axis) != 0
+                    for axis in axes
+                ):
+                    raise ExecutionBlocked("Retreat requires an existing zero home reference.")
             expected_state = _required_printer_state(macro_id)
             _require_fresh_state(snapshot, expected_state)
             state = snapshot.get("telemetry") or {}
@@ -1027,8 +1006,7 @@ class CommandExecutor:
                 commands=commands,
                 telemetry_before=state,
                 observed_axes=observed_axes,
-                observation_required=commissioning
-                or (self.backend_name == "octoprint" and bool(observed_axes)),
+                observation_required=commissioning,
                 commissioning=commissioning,
                 mode="commissioning" if commissioning else "operator",
                 parameters=dict(parameters),
@@ -1203,13 +1181,9 @@ class CommandExecutor:
                     operation.transport_acknowledged = True
                     operation.state = "transport_acknowledged"
                     operation.error = None
-                    if (
-                        not operation.commissioning
-                        and self.backend_name != "octoprint"
-                        and (
-                            operation.macro_id.startswith("home_")
-                            or operation.macro_id == "neptune_3_axis_orbital_dance"
-                        )
+                    if not operation.commissioning and (
+                        operation.macro_id.startswith("home_")
+                        or operation.macro_id == "neptune_3_axis_orbital_dance"
                     ):
                         for axis in operation.observed_axes:
                             self.homed_axes.add(axis)
@@ -1218,11 +1192,12 @@ class CommandExecutor:
                                 "operation_id": operation.id,
                                 "macro_id": operation.macro_id,
                                 "observed_at": operation.updated_at,
-                                "kind": "firmware_homing_acknowledgment_estimate",
+                                "kind": "queued_homing_reference_estimate"
+                                if self.backend_name == "octoprint"
+                                else "firmware_homing_acknowledgment_estimate",
                             }
                     elif (
                         not operation.commissioning
-                        and self.backend_name != "octoprint"
                         and operation.macro_id.startswith("jog_")
                         and operation.planned_axis is not None
                     ):

@@ -436,7 +436,7 @@ def test_axis_jog_requires_operator_confirmed_home_and_tracks_only_confirmed_ste
                 io_lock=lock,
             )
 
-        with pytest.raises(ExecutionBlocked, match="at their home switches"):
+        with pytest.raises(ExecutionBlocked, match="zero home reference"):
             await executor.start(
                 preview_service=DryRunCommandService(),
                 macro_id="home_x",
@@ -448,6 +448,8 @@ def test_axis_jog_requires_operator_confirmed_home_and_tracks_only_confirmed_ste
             )
         assert transport.commands == []
 
+        executor.homed_axes.add("x")
+        executor.axis_positions_mm["x"] = 0.0
         home = await executor.start(
             preview_service=preview,
             macro_id="home_x",

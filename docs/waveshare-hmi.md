@@ -34,22 +34,23 @@ extra port or frontend service is needed. See [gallery details](gcode-fabricatio
 `NEPTUNE_OCTOPRINT_CONTROLS_ENABLED=true` enables the existing fixed motor controls,
 macros and guided workflows through OctoPrint. Keep
 `NEPTUNE_CONTROL_EXECUTION_ENABLED=false` in the OctoPrint Compose profile: that
-switch controls the direct MKS transport, which remains unused. After every service
-restart, open Operations and explicitly **Arm Operator Mode**. Review each action
-and its confirmation; enabling software controls never sends a command by itself.
+switch controls the direct MKS transport, which remains unused. Authenticated action
+buttons are available when configured; there is no mandatory arming step or manual
+attendance, travel-path, gantry or first-layer checklist. Startup never dispatches
+a command. Lock/unlock is optional. Fixed actions run from their named button;
+parameterized actions and SD prints run after the parameter/file form is submitted.
+Preview is a separate optional action.
 
-OctoPrint HTTP acceptance means queued dispatch, not firmware acknowledgment or
-physical completion. For home/jog operations, inspect the printer and record the
-expected or unexpected result using the operation's observation buttons. Further
-operations remain blocked until that observation; no home coordinate is inferred
-from HTTP acceptance. Releasing motors invalidates previous home references.
-Timeouts are uncertain and are never automatically retried.
+Freshness, printer state, command allowlists, temperature limits, extrusion limits,
+known home references, bounded jogging and serialized transport remain automatic.
+OctoPrint queue acceptance is not firmware acknowledgment or physical completion.
+Normal home/jog positions are explicitly queued/planned estimates, not measurements;
+normal controls do not wait for manual observation. Motor release invalidates home
+references. Optional commissioning observations remain separate.
 
-Calibration cards remain OrcaSlicer preparation workflows. **Choose reviewed
-printer-SD test** opens the existing file picker and guarded print confirmation.
-Use a previously sliced test for this printer/material; the first-layer workflow
-requires explicit confirmation that the selected file contains only one layer.
-This does not download SD contents, slice a model or generate a calibration file.
+Calibration files must already be sliced in OrcaSlicer. Choosing an SD file does not
+inspect its contents or stop an ordinary file after one layer. No calibration file
+is generated or sliced by this workflow.
 Local archived G-code continues through gallery/Print Bay delivery independently.
 SD start uses the exact file's atomic select-and-print request, never an unbound
 "start current job" call. File API origins are negotiated from OctoPrint version:
