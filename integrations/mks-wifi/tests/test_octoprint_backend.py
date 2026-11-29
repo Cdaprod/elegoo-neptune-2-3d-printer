@@ -206,9 +206,12 @@ def test_octoprint_controls_are_opt_in_and_never_use_mks(
         assert response.status_code == 200
         assert response.json()["verified_complete"] is False
         assert operations == ["home_x"]
-        payload["confirmation"] = "wrong"
+        # Duplicate suppression is automatic; no manual confirmation is required.
         assert (
-            client.post("/api/octoprint/control", json=payload, headers=headers).status_code == 422
+            client.post(
+                "/api/octoprint/control", json={"operation": "home_x"}, headers=headers
+            ).status_code
+            == 409
         )
         payload["confirmation"] = "CONFIRM HOME_X"
         payload["operation"] = "cancel"
@@ -375,19 +378,8 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
         service.telemetry["print_active"] = {"status": "available", "value": False}
         catalog = client.get("/api/control/catalog", headers=headers).json()
         assert catalog["control"]["configured"] is True
-        assert catalog["control"]["session_armed"] is False
+        assert catalog["control"]["session_armed"] is True
         assert isinstance(app.state.command_executor.transport_factory(), OctoPrintCommandTransport)
-        arm = client.post(
-            "/api/control/arm",
-            json={
-                "confirmation": "ENABLE OPERATOR MODE",
-                "attended": True,
-                "power_switch_reachable": True,
-                "no_competing_clients": True,
-            },
-            headers=headers,
-        )
-        assert arm.status_code == 200, arm.text
         macro = next(m for m in catalog["macros"] if m["id"] == "motors_enable")
         rejected = client.post(
             "/api/control/execute", json={"macro_id": "motors_enable"}, headers=headers
@@ -399,9 +391,6 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
             json={
                 "macro_id": "motors_enable",
                 "confirmation": macro["name"],
-                "attended": True,
-                "no_competing_clients": True,
-                "power_switch_reachable": True,
             },
             headers=headers,
         )
@@ -425,10 +414,6 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
             json={
                 "macro_id": "home_x",
                 "confirmation": home["name"],
-                "attended": True,
-                "no_competing_clients": True,
-                "power_switch_reachable": True,
-                "clear_travel_path": True,
             },
             headers=headers,
         )
@@ -440,25 +425,19 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
             if operation["state"] not in {"running", "queued"}:
                 break
             time.sleep(0.01)
-        assert operation["awaiting_operator_observation"] is True
-        assert "x" not in app.state.command_executor.homed_axes
-        observed = client.post(
-            "/api/control/operations/" + operation["id"] + "/observe",
-            json={"observed_success": True},
-            headers=headers,
-        )
-        assert observed.status_code == 200, observed.text
+        assert operation["awaiting_operator_observation"] is False
         assert "x" in app.state.command_executor.homed_axes
+        assert (
+            app.state.command_executor.axis_reference_observations["x"]["kind"]
+            == "queued_homing_reference_estimate"
+        )
+        assert not operation["physical_completion_confirmed"]
         release = next(m for m in catalog["macros"] if m["id"] == "motors_disable")
         response = client.post(
             "/api/control/execute",
             json={
                 "macro_id": release["id"],
                 "confirmation": release["name"],
-                "gantry_supported": True,
-                "attended": True,
-                "no_competing_clients": True,
-                "power_switch_reachable": True,
             },
             headers=headers,
         )
@@ -489,11 +468,6 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
             "no_competing_clients": True,
             "power_switch_reachable": True,
         }
-        before = len(posts)
-        rejected = client.post("/api/control/execute", json=payload, headers=headers)
-        assert rejected.status_code == 422
-        assert len(posts) == before
-        payload["first_layer_contents_confirmed"] = True
         response = client.post("/api/control/execute", json=payload, headers=headers)
         assert response.status_code == 202, response.text
         for _ in range(100):

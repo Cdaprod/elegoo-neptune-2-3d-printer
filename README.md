@@ -13,7 +13,7 @@ Neptune Observatory brings printer status, temperatures, SD-card listing, motion
 ## At a glance
 
 - **Live monitoring:** printer state, nozzle and bed temperatures, firmware identifier, connection freshness, and temperature history.
-- **Machine controls:** fixed, validated operations for homing, bounded jogging, heaters, fans, extrusion, motors, and supported SD-print actions. Operator Mode starts disarmed and requires dashboard authentication and a deliberate action confirmation.
+- **Machine controls:** fixed, validated operations for homing, bounded jogging, heaters, fans, extrusion, motors, and supported SD-print actions. Dashboard authentication and an explicit action button are required; normal controls do not require arming or manual checklists.
 - **Motion observability:** persisted command and print-session timeline, axis-colored planned feedrate estimates, event markers, and a position page that clearly reports when firmware positions are unavailable.
 - **Print-job tracking:** a compact Overview panel connects current MKS-reported file/progress/elapsed values with server-recorded recent print sessions; stale telemetry is explicitly labeled.
 - **Digital Twin:** interactive Neptune 2 bed-slinger view and offline G-code simulation. Planned paths and estimated progress are labeled separately from firmware-reported state.
@@ -205,7 +205,7 @@ Dashboard API reference is available at `/docs` when signed in. Application desi
 
 - Run this service on a trusted private network only. Do not expose it to the public internet or configure router port forwarding.
 - The application uses HTTP on the LAN; the dashboard token is not a substitute for encrypted transport on an untrusted network.
-- Operator Mode starts disarmed on service startup. Sign in, arm it deliberately, and disarm when finished.
+- Sign in and use explicit action buttons. Controls can be manually locked; startup never issues a command.
 - Commands come from fixed, validated operations; there is no arbitrary G-code terminal. Temperature, motion, extrusion, busy-state, and freshness checks are enforced by the backend.
 - A controller acknowledgment proves only that a response was received. It does not establish physical completion.
 - Stay near the printer during control actions and keep access to its physical power switch. Network controls are not an emergency stop.

@@ -631,20 +631,20 @@
       </section>
 
       <section class="view" id="view-machine" aria-label="Machine control and macro library">
-        <div class="view-heading"><div><h1>Machine Control</h1><p>Operate and monitor the Neptune 2 from this dashboard. Printer-screen prompts are not part of these workflows; fresh telemetry, exact previews, and operator confirmations stay here.</p></div><span class="tag preview" id="control-mode">OPERATOR MODE · DISARMED</span></div>
+        <div class="view-heading"><div><h1>Machine Control</h1><p>Operate and monitor the Neptune 2 from this dashboard. Printer-screen prompts are not part of these workflows; fresh telemetry, exact previews, and operator confirmations stay here.</p></div><span class="tag preview" id="control-mode">CONTROLS LOCKED</span></div>
         <div class="machine-state-strip" aria-label="Current printer state">
           <div class="machine-state-cell"><span>Connection</span><strong id="machine-connection">Waiting</strong></div>
           <div class="machine-state-cell"><span>Printer state</span><strong id="machine-printer-state">Unknown</strong></div>
           <div class="machine-state-cell"><span>Nozzle / target</span><strong id="machine-nozzle">—</strong></div>
           <div class="machine-state-cell"><span>Bed / target</span><strong id="machine-bed">—</strong></div>
         </div>
-        <article class="card commissioning-card"><h2>Operator Mode</h2><p class="disabled-note" id="control-session-status">Controls are locked. Arm while beside the printer; Operator Mode stays armed until you disarm it or the service restarts.</p><div class="preview-actions"><button id="control-arm" class="btn" type="button" disabled>Arm Operator Mode</button><button id="control-disarm" class="btn" type="button" hidden>Disarm controls</button></div></article>
+        <article class="card commissioning-card"><h2>Controls</h2><p class="disabled-note" id="control-session-status">Controls are locked. Arm while beside the printer; Controls stays armed until you disarm it or the service restarts.</p><div class="preview-actions"><button id="control-arm" class="btn" type="button" disabled>Unlock controls</button><button id="control-disarm" class="btn" type="button" hidden>Lock controls</button></div></article>
         <div class="machine-tabs" role="tablist" aria-label="Machine tools">
           <button class="active" role="tab" aria-selected="true" data-machine-panel="control">Control</button>
           <button role="tab" aria-selected="false" data-machine-panel="macros">Macro Library</button>
           <button role="tab" aria-selected="false" data-machine-panel="calibration">Calibration</button>
         </div>
-        <div class="machine-notice"><span aria-hidden="true">⚠</span><div><strong id="control-notice-title">Controls locked · no command sent</strong><span id="control-notice-text">Arm Operator Mode to use fixed controls directly. Commissioning is optional; fresh telemetry, safety checks, and confirmation remain required.</span></div></div>
+        <div class="machine-notice"><span aria-hidden="true">⚠</span><div><strong id="control-notice-title">Controls locked</strong><span id="control-notice-text">Unlock controls to use fixed controls directly. Commissioning is optional; fresh telemetry, safety checks, and confirmation remain required.</span></div></div>
         <div class="machine-panel active" id="machine-panel-control" role="tabpanel">
           <article id="octoprint-control-panel" class="card" hidden>
 <h3>OctoPrint guarded controls</h3><p id="octoprint-control-status" role="status">Controls disabled until server opt-in.</p>
@@ -692,8 +692,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="auth-dialog"><form id="auth-form"><h2>Local access token</h2><p>This dashboard is in LAN mode. Enter the token configured on the Mac to open a temporary local session.</p><label for="auth-token">Access token</label><input id="auth-token" type="password" autocomplete="current-password" required><p id="auth-feedback" role="alert" aria-live="polite"></p><div class="dialog-actions"><button class="btn" type="submit">Connect dashboard</button></div></form></dialog>
   <dialog id="macro-dialog"><form id="macro-form"><h2 id="macro-dialog-title">Review operation</h2><p id="macro-dialog-description"></p><div id="macro-parameters" class="preview-form"></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-macro">Cancel</button><button class="btn" type="submit">Review exact commands</button></div></form></dialog>
-  <dialog id="execute-dialog"><form id="execute-form"><h2 id="execute-title">Confirm machine operation</h2><p id="execute-description">Review the exact operation before continuing.</p><div class="execute-command-box"><strong>Exact command sequence</strong><pre id="execute-commands"></pre></div><p id="execute-readiness" class="disabled-note"></p><ul id="execute-requirements" class="workflow-list"></ul><label id="execute-clear-path-label" style="display:flex;gap:8px;align-items:flex-start"><input id="execute-clear-path" type="checkbox" style="width:auto;margin:0">The axis travel path is clear.</label><label id="execute-first-layer-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-first-layer-confirmed" type="checkbox" style="width:auto;margin:0">I reviewed this exact G-code file and confirm it contains only the intended first layer. The M20 listing cannot verify its contents.</label><label id="execute-axis-home-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-axis-home" type="checkbox" style="width:auto;margin:0"><span id="execute-axis-home-text"></span></label><label id="execute-gantry-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-gantry-supported" type="checkbox" style="width:auto;margin:0">The gantry is mechanically supported before motor release.</label><div id="execute-guided-workflow" class="guided-session" hidden></div><div class="machine-notice"><span aria-hidden="true">⚠</span><div><strong>Physical completion is reported only when evidence exists</strong>OctoPrint acceptance means queued dispatch, not a firmware reply or position measurement. Observe motion before confirming its result. Cancellation is not an emergency stop.</div></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-execute">Back</button><button class="btn" type="button" id="execute-start-guided" hidden>Open guided steps</button><button class="btn" type="button" id="execute-arm-inline" hidden>Arm Operator Mode</button><button class="btn primary" type="submit" id="confirm-execute">Run action</button></div></form></dialog>
-  <dialog id="arm-dialog"><form id="arm-form"><h2>Arm Operator Mode</h2><p>Uses your existing dashboard sign-in; no separate control credential is needed. Operator Mode stays armed until you disarm it or the service restarts. Each action still requires an explicit confirmation and fresh safety checks.</p><label style="display:flex;gap:8px;align-items:flex-start"><input id="arm-attended" type="checkbox" required style="width:auto;margin:0">I am physically beside and monitoring the printer.</label><label style="display:flex;gap:8px;align-items:flex-start"><input id="arm-power-switch" type="checkbox" required style="width:auto;margin:0">The printer power switch is within reach.</label><label style="display:flex;gap:8px;align-items:flex-start"><input id="arm-no-clients" type="checkbox" required style="width:auto;margin:0">Other printer clients are disconnected.</label><div class="dialog-actions"><button class="btn" type="button" id="cancel-arm">Cancel</button><button class="btn primary" type="submit" id="confirm-arm">Arm Operator Mode</button></div></form></dialog>
+  <dialog id="execute-dialog"><form id="execute-form"><h2 id="execute-title">Confirm machine operation</h2><p id="execute-description">Review the exact operation before continuing.</p><div class="execute-command-box"><strong>Exact command sequence</strong><pre id="execute-commands"></pre></div><p id="execute-readiness" class="disabled-note"></p><ul id="execute-requirements" class="workflow-list"></ul><div id="execute-guided-workflow" class="guided-session" hidden></div><div class="machine-notice"><span aria-hidden="true">⚠</span><div><strong>Physical completion is reported only when evidence exists</strong>OctoPrint acceptance means queued dispatch, not a firmware reply or position measurement. Observe motion before confirming its result. Cancellation is not an emergency stop.</div></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-execute">Back</button><button class="btn" type="button" id="execute-start-guided" hidden>Open guided steps</button><button class="btn" type="button" id="execute-arm-inline" hidden>Unlock controls</button><button class="btn primary" type="submit" id="confirm-execute">Run action</button></div></form></dialog>
   <dialog id="motion-query-dialog"><form id="motion-query-form"><h2>Read-only position query</h2><p>This sends exactly one <code>M114</code> and reads the firmware's reported position. It does not move or home axes, but support on this firmware is still unverified.</p><label for="motion-query-confirmation">Type M114 exactly</label><input id="motion-query-confirmation" autocomplete="off" required><div class="dialog-actions"><button class="btn" type="button" id="cancel-motion-query">Cancel</button><button class="btn primary" type="submit" id="submit-motion-query">Request position sample</button></div></form></dialog>
   <dialog id="sd-upload-dialog"><form id="sd-upload-form"><h2>Upload G-code to printer SD</h2><p>This writes one file to the printer over its MKS WiFi HTTP endpoint. The installed firmware’s upload support is not verified. Do not upload while printing. After an HTTP response, refresh M20 and verify the file; do not assume transfer completion.</p><label for="sd-upload-confirmation">Type the exact phrase shown</label><input id="sd-upload-confirmation" autocomplete="off" required><label><input type="checkbox" id="sd-upload-attended" required> I am beside the printer.</label><label><input type="checkbox" id="sd-upload-switch" required> The power switch is reachable.</label><label><input type="checkbox" id="sd-upload-clients" required> Other printer clients are disconnected.</label><div class="dialog-actions"><button class="btn" type="button" id="sd-upload-cancel">Cancel</button><button class="btn primary" type="submit" id="sd-upload-submit">Confirm upload</button></div></form></dialog>
   <script>
@@ -939,14 +938,10 @@
       document.querySelectorAll("[data-octoprint-operation]").forEach(button => button.addEventListener("click", async () => {
         const operation = button.dataset.octoprintOperation;
         if (!octoprintEligible(operation)) { showToast("Printer state does not permit this operation."); return; }
-        if (!window.confirm("Are you physically beside the printer with the power switch reachable? Cancel if not.")) return;
-        if (operation.startsWith("home_") && !window.confirm("Is the entire homing travel path clear? Cancel if not.")) return;
-        const confirmation = window.prompt(`Type CONFIRM ${operation.toUpperCase()} to authorize the action:`, "");
-        if (confirmation !== `CONFIRM ${operation.toUpperCase()}`) { showToast("Exact confirmation not matched. No command sent."); return; }
         button.disabled = true;
         try {
           const result = await api("/api/octoprint/control", {method:"POST", headers:{"Content-Type":"application/json"},
-            body:JSON.stringify({operation,confirmation,attended:true,power_switch_reachable:true,travel_path_clear:operation.startsWith("home_")})});
+            body:JSON.stringify({operation})});
           $("octoprint-control-status").textContent = result.accepted
             ? `OctoPrint accepted ${operation}; physical completion not verified. Observe the printer.`
             : `OctoPrint did not confirm acceptance of ${operation}.`;
@@ -979,79 +974,37 @@
           const field = document.getElementById(`parameter-${parameter.name}`);
           values[parameter.name] = parameter.kind === "number" ? Number(field.value) : field.value;
         }
-        $("macro-dialog").close(); await createPreview(macro, values);
+        $("macro-dialog").close();
+        if(state.pendingPreviewOnly||state.pendingCommissioning)await createPreview(macro,values);
+        else await runFixedAction(macro,values,state.pendingOriginCard);
       });
       $("cancel-execute").addEventListener("click", () => $("execute-dialog").close());
       $("execute-start-guided").addEventListener("click", async () => {
         const pending = state.lastPreview;
         if (pending) await startGuidedWorkflow(pending.macro, state.pendingWorkflowParameters || {});
       });
-      $("control-arm").addEventListener("click", () => {
-        $("arm-attended").checked = false;
-        $("arm-power-switch").checked = false;
-        $("arm-no-clients").checked = false;
-        $("arm-dialog").showModal();
+      $("control-arm").addEventListener("click",async()=>{
+        try{await api('/api/control/arm',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});await refreshControlAuthorization();}
+        catch(error){showToast(error.message);}
       });
-      $("cancel-arm").addEventListener("click", () => $("arm-dialog").close());
       $("control-disarm").addEventListener("click", async () => {
         try {
           await api("/api/control/disarm", {method:"POST"});
           await refreshControlAuthorization();
         } catch (error) { showToast(error.message); }
       });
-      $("arm-form").addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const button = $("confirm-arm"); button.disabled = true;
-        try {
-          await api("/api/control/arm", {
-            method:"POST",
-            headers:{"Content-Type":"application/json"},
-            body:JSON.stringify({confirmation:"ENABLE OPERATOR MODE",attended:$("arm-attended").checked,power_switch_reachable:$("arm-power-switch").checked,no_competing_clients:$("arm-no-clients").checked}),
-          });
-          $("arm-dialog").close();
-          $("arm-attended").checked=false; $("arm-power-switch").checked=false; $("arm-no-clients").checked=false;
-          await refreshControlAuthorization();
-          if (state.reopenPreviewAfterArm && state.lastPreview) {
-            const pending = state.lastPreview;
-            state.reopenPreviewAfterArm = false;
-            await createPreview(pending.macro, pending.parameters, pending.commissioning, pending.retreat_from_home);
-          }
-        } catch (error) { showToast(error.message); }
-        finally { button.disabled=false; }
-      });
-      $("execute-form").addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const pending = state.lastPreview;
-        if (!pending) return;
-        const button = $("confirm-execute");
-        button.disabled = true;
-        try {
-          const operation = await api("/api/control/execute", {
-            method: "POST",
-            headers: {"Content-Type":"application/json"},
-            body: JSON.stringify({
-              macro_id: pending.macro.id,
-              parameters: pending.parameters,
-              confirmation: pending.macro.name,
-              clear_travel_path: $("execute-clear-path").checked,
-              axis_at_home: $("execute-axis-home").checked,
-              retreat_from_home: Boolean(pending.retreat_from_home),
-              first_layer_contents_confirmed: $("execute-first-layer-confirmed").checked,
-              mode: pending.commissioning ? "commissioning" : "operator",
-              commissioning: Boolean(pending.commissioning),
-              gantry_supported: $("execute-gantry-supported").checked,
-            }),
-          });
-          state.activeOperationId = operation.id;
-          operation._originCard = pending.originCard || null;
-          $("execute-dialog").close();
-          renderOperation(operation);
-          pollOperation(operation.id);
-        } catch (error) {
-          showToast(error.message);
-        } finally {
-          button.disabled = false;
-        }
+      async function runFixedAction(macro,parameters,originCard=null,commissioning=false){
+        const button=originCard?.querySelector('button');if(button)button.disabled=true;
+        try{
+          const operation=await api('/api/control/execute',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({macro_id:macro.id,parameters,confirmation:macro.name,mode:commissioning?'commissioning':'operator'})});
+          state.activeOperationId=operation.id;operation._originCard=originCard;
+          renderOperation(operation);pollOperation(operation.id);
+        }catch(error){showToast(error.message);}finally{if(button)button.disabled=false;}
+      }
+      $('execute-form').addEventListener('submit',async event=>{
+        event.preventDefault();const p=state.lastPreview;if(!p)return;
+        $('execute-dialog').close();await runFixedAction(p.macro,p.parameters,p.originCard,p.commissioning);
       });
       function operationStateMatches(macro) {
         const currentState = state.snapshot?.telemetry?.printer_state?.value;
@@ -1062,62 +1015,27 @@
       }
       function openExecuteDialog(macro, preview, commissioning = false) {
         const commands = preview.commands || [];
-        const hasAxisRetreat = ["home_x", "home_y", "home_z", "home_axes"].includes(macro.id);
         const manualWorkflow = macro.id === "filament_change_guided";
         $("execute-title").textContent = `${macro.name} · final check`;
         $("execute-description").textContent = `${commissioning ? "Optional supervised verification" : "Guarded operation"} · ${commands.length} fixed command(s). One confirmation sends this sequence; the response and any available telemetry will appear on the ${macro.name} card.`;
         $("execute-commands").textContent = commands.length ? commands.join("\n") : "No printer command. This is an operator-guided workflow.";
         const reviewItems = [...(preview.workflow || []), ...(preview.requirements || [])];
+        $("execute-requirements").hidden=!commissioning;
         $("execute-requirements").innerHTML = reviewItems.map((item) => `<li>${esc(item)}</li>`).join("");
-        const needsClearPath = macro.id.startsWith("home_") || macro.id.startsWith("jog_") || macro.id === "neptune_3_axis_orbital_dance";
-        $("execute-clear-path-label").hidden = !needsClearPath;
-        $("execute-clear-path").required = needsClearPath;
-        $("execute-clear-path").checked = false;
-        $("execute-axis-home-label").hidden = !hasAxisRetreat;
-        $("execute-axis-home").required = false;
-        $("execute-axis-home").checked = Boolean(state.lastPreview?.retreat_from_home);
-        $("execute-axis-home-text").textContent = macro.id === "home_axes"
-          ? "Use a visible 30 mm retreat; I confirm all three axes are at their home switches."
-          : "Use a visible 30 mm retreat; I confirm this axis is at its home switch.";
-        $("execute-axis-home").onchange = async () => {
-          const pending = state.lastPreview;
-          if (!pending) return;
-          const retreat = $("execute-axis-home").checked;
-          try {
-            const updated = await api("/api/control/preview", {
-              method:"POST", headers:{"Content-Type":"application/json"},
-              body:JSON.stringify({macro_id:pending.macro.id, parameters:pending.parameters, mode:pending.commissioning ? "commissioning" : "operator", commissioning:pending.commissioning, retreat_from_home:retreat}),
-            });
-            state.lastPreview = {...pending, preview:updated, retreat_from_home:retreat};
-            openExecuteDialog(pending.macro, updated, pending.commissioning);
-          } catch (error) {
-            $("execute-axis-home").checked = false;
-            showToast(error.message);
-          }
-        };
-        const needsFirstLayerConfirmation = macro.id === "print_first_layer_sd";
-        $("execute-first-layer-label").hidden = !needsFirstLayerConfirmation;
-        $("execute-first-layer-confirmed").required = needsFirstLayerConfirmation;
-        $("execute-first-layer-confirmed").checked = false;
-        const needsGantrySupport = macro.id === "motors_disable";
-        $("execute-gantry-label").hidden = !needsGantrySupport;
-        $("execute-gantry-supported").required = needsGantrySupport;
-        $("execute-gantry-supported").checked = false;
         const ready = Boolean(preview.execution_enabled && state.snapshot && !state.snapshot.stale && state.snapshot.connection?.connected && operationStateMatches(macro));
         const armed = Boolean(state.operatorModeArmed);
         $("execute-readiness").textContent = ready
-          ? "Ready after you complete the checks and confirm below."
-          : preview.execution_notice || preview.readiness?.reason || (armed ? "Waiting for fresh telemetry or the printer state required by this action." : "Arm Operator Mode first; this preview has not sent anything.");
+          ? "Ready to run."
+          : preview.execution_notice || preview.readiness?.reason || (armed ? "Waiting for fresh telemetry or the printer state required by this action." : "Unlock controls first; this preview has not sent anything.");
         $("confirm-execute").disabled = !ready;
         $("confirm-execute").textContent = ready ? (manualWorkflow ? "Open guided steps" : "Run action") : "Not ready to run";
         $("execute-start-guided").hidden = !manualWorkflow;
         $("execute-guided-workflow").hidden = true;
         $("execute-guided-workflow").replaceChildren();
         $("execute-arm-inline").hidden = armed || !commands.length;
-        $("execute-arm-inline").onclick = () => {
-          state.reopenPreviewAfterArm = true;
-          $("execute-dialog").close();
-          $("control-arm").click();
+        $("execute-arm-inline").onclick = async()=>{
+          try{await api('/api/control/arm',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});await refreshControlAuthorization();await createPreview(macro,state.lastPreview.parameters);}
+          catch(error){showToast(error.message);}
         };
         $("execute-dialog").showModal();
       }
@@ -1508,13 +1426,13 @@
           $("motion-"+axis).textContent=firmwareValue ? `${Number(field.value_mm).toFixed(2)} mm` : referenceValue ? `${Number(reference.position_mm).toFixed(2)} mm*` : progressValue ? `${Number(coordinate).toFixed(2)} mm · estimate` : plannedValue ? `${Number(coordinate).toFixed(2)} mm · plan end` : commandValue ? `${Number(coordinate).toFixed(2)} mm · target` : "—";
           const label=$("motion-"+axis+"-label");
           const referenceKind=reference?.reference_observation?.kind||"";
-          const referenceLabel=referenceKind==="operator_reported_external_homing_reference"||referenceKind==="operator_observed_homing_reference"?"operator-reported reference":"command-acknowledged estimate";
+          const referenceLabel=referenceKind==="operator_reported_external_homing_reference"||referenceKind==="operator_observed_homing_reference"?"operator-reported reference":(referenceKind==="queued_homing_reference_estimate"?"queued/planned estimate":"command-acknowledged estimate");
           if(label) label.textContent=`${axis.toUpperCase()} · mm${firmwareValue?" · firmware reported":referenceValue?` · ${referenceLabel}`:progressValue?" · MKS progress mapped":plannedValue?" · G-code endpoint":commandValue?" · unverified command target":""}`;
         }
         const homeValues=$("home-motion-values")?.querySelectorAll("span") || [];
         ["x","y","z","e"].forEach((axis,index)=>{const field=values[axis],reference=references[axis],reported=field?.status === "available"&&latest?.fresh&&Number.isFinite(field.value_mm),pv=Number.isFinite(progressPosition?.[axis])?progressPosition[axis]:plannedLatest?.axes?.[axis]?.value_mm,commandTarget=commandedLatest?.axes?.[axis]?.value_mm,plannedValue=Number.isFinite(pv),value=reported?`${Number(field.value_mm).toFixed(1)} mm`:reference?.homed&&Number.isFinite(reference.position_mm)?`${Number(reference.position_mm).toFixed(1)} mm*`:plannedValue?`${Number(pv).toFixed(1)} mm · plan`:Number.isFinite(commandTarget)?`${Number(commandTarget).toFixed(1)} mm · target`:"—";homeValues[index]?.querySelector("strong")&&(homeValues[index].querySelector("strong").textContent=value);});
         const observedReferences=Object.entries(references).filter(([,reference])=>reference?.homed&&reference.reference_observation);
-        const referenceText=observedReferences.map(([axis,reference])=>{const kind=reference.reference_observation.kind;const source=kind==="operator_reported_external_homing_reference"||kind==="operator_observed_homing_reference"?"operator reported":"home command acknowledged; position estimated";return `${axis.toUpperCase()} reference · ${source}${reference.reference_observation.observed_at?` · ${timeText(reference.reference_observation.observed_at)}`:""}`;}).join(" · ");
+        const referenceText=observedReferences.map(([axis,reference])=>{const kind=reference.reference_observation.kind;const source=kind==="operator_reported_external_homing_reference"||kind==="operator_observed_homing_reference"?"operator reported":(kind==="queued_homing_reference_estimate"?"queued home; position estimated":"home command acknowledged; position estimated");return `${axis.toUpperCase()} reference · ${source}${reference.reference_observation.observed_at?` · ${timeText(reference.reference_observation.observed_at)}`:""}`;}).join(" · ");
         const eventText=operationEvents.length?"Discrete command/observation events are shown below; they do not provide a path or measured coordinates.":"";
         $("home-motion-note").textContent=latest?.fresh
           ? "Firmware-reported planned coordinates · sample " + duration(age ?? 0) + " old." + (referenceText?` ${referenceText}.`:"")
@@ -1652,7 +1570,12 @@
         card.dataset.macroId = macro.id;
         card.innerHTML = `<div class="operation-head"><div class="operation-icon" aria-hidden="true">${esc(macro.icon)}</div><span class="tag preview">${esc(commissioningLabel)}</span></div><h3>${esc(macro.name)}</h3><p>${esc(macro.description)}</p><div class="operation-meta"><span class="tag">${esc(macro.risk)} risk</span></div><p class="disabled-note">${esc(macro.readiness?.reason || "Select to review the exact operation and run it when safety checks pass.")}</p><button class="btn primary preview-btn" type="button" ${unavailable ? "disabled title=\"Safe sequence unavailable\"" : ""}>${unavailable ? "Unavailable" : buttonLabel}</button><div class="operation-inline-status" data-operation-status hidden></div>`;
         const action = card.querySelector("button");
+        if(!unavailable)action.textContent=macro.parameters.length?'Configure '+macro.name:macro.name;
         if (!unavailable) action.addEventListener("click", () => openMacroDialog(macro, false, card));
+        if(!unavailable){
+          const preview=document.createElement('button');preview.className='btn';preview.textContent='Preview';
+          preview.onclick=()=>openMacroDialog(macro,false,card,true);card.append(preview);
+        }
         target.append(card);
         if (state.operationResults[macro.id]) renderOperationInline(state.operationResults[macro.id]);
       }
@@ -1687,12 +1610,7 @@
             });
             card.append(launch);
             $("calibration-cards").append(card);
-            card.querySelectorAll(".operation-steps ol li").forEach((step) => {
-              const checkbox = document.createElement("input");
-              checkbox.type = "checkbox";
-              checkbox.setAttribute("aria-label", "Mark preparation step complete");
-              step.prepend(checkbox, document.createTextNode(" "));
-            });
+
           }
           renderCapabilityList(state.catalog.capabilities);
           const controlState = await api("/api/control/state");
@@ -1711,23 +1629,15 @@
         }
       }
       function renderControlAuthorization(control) {
-        const armed = Boolean(control?.session_armed);
-        state.operatorModeArmed = armed;
-        const configured = Boolean(control?.configured);
-        $("control-mode").textContent = armed ? "OPERATOR MODE · ARMED" : "OPERATOR MODE · DISARMED";
-        $("control-notice-title").textContent = armed
-          ? "Operator Mode armed · fixed validated operations"
-          : "Controls locked · no command sent";
-        $("control-notice-text").textContent = armed
-          ? "Operator Mode remains armed until you disarm it or the service restarts. Commands require fresh state and explicit per-action confirmation; acknowledgment does not prove physical completion."
-          : control?.blocked_reason || "Machine control is disarmed.";
-        $("control-arm").disabled = !configured || armed;
-        $("control-disarm").hidden = !armed;
-        $("control-session-status").textContent = armed
-          ? "Operator Mode is armed until you disarm it or the service restarts. Each operation still requires its own confirmation and fresh safety checks."
-          : configured
-            ? "Controls are disarmed. Arm with your dashboard sign-in; operation-specific state requirements still apply."
-            : "Machine control is disabled in server settings. No separate control credential is required.";
+        const ready=Boolean(control?.session_armed),configured=Boolean(control?.configured);
+        state.operatorModeArmed=ready;
+        $('control-mode').textContent=ready?'CONTROLS READY':configured?'CONTROLS LOCKED':'CONTROLS DISABLED';
+        $('control-notice-title').textContent=configured?'Controls locked':'Controls unavailable';
+        $('control-notice-text').textContent=control?.blocked_reason||'Server controls are not configured.';
+        $('control-notice-title').closest('.machine-notice').style.display=ready?'none':'';
+        $('control-arm').hidden=ready;$('control-arm').disabled=!configured;
+        $('control-disarm').hidden=!ready;
+        $('control-session-status').textContent=ready?'Choose an action. No arming or checklists required.':configured?'Controls are manually locked.':'Controls are disabled in server configuration.';
       }
       async function refreshControlAuthorization() {
         const latest = await api("/api/control/catalog");
@@ -1740,7 +1650,7 @@
         renderCapabilityList(latest.capabilities);
         await refreshSdUploadStatus();
       }
-      async function openMacroDialog(macro, commissioning = false, originCard = null) {
+      async function openMacroDialog(macro, commissioning = false, originCard = null, previewOnly = false) {
         if (macro.parameters?.some((parameter) => parameter.kind === "file")) {
           try {
             const listing=await api("/api/printer/sdcard?refresh=true");
@@ -1748,11 +1658,13 @@
             if(listing.status!=="available") throw new Error(listing.error||"The printer did not return a complete M20 listing.");
           } catch(error) { showToast(`Could not refresh SD files: ${error.message}`); return; }
         }
+        state.pendingPreviewOnly=previewOnly;
+        $('macro-form').querySelector('[type=submit]').textContent=previewOnly?'Preview commands':macro.parameters?.some(p=>p.kind==='file')?'Start selected print':'Run '+macro.name;
         state.pendingMacro = macro;
         state.pendingCommissioning = commissioning;
         state.pendingOriginCard = originCard || null;
         $("macro-dialog-title").textContent = macro.name;
-        $("macro-dialog-description").textContent = `${macro.description} Review the exact command preview. Execution requires armed Operator Mode, fresh safety checks, and your confirmation.`;
+        $("macro-dialog-description").textContent = `${macro.description} Choose parameters, then run the action. Printer-state and numeric limits are checked automatically.`;
         const fields = $("macro-parameters"); fields.replaceChildren();
         if (macro.id === "filament_change_guided") {
           const label = document.createElement("label"); label.textContent = "Minimum nozzle temperature (°C; live telemetry is checked before advancing)";
@@ -1782,7 +1694,11 @@
           }
           label.append(input); fields.append(label);
         }
-        if (!macro.parameters.length) { $("macro-dialog").close(); createPreview(macro, {}, commissioning); return; }
+        if (!macro.parameters.length) {
+          if(previewOnly||commissioning)await createPreview(macro,{},commissioning);
+          else await runFixedAction(macro,{},originCard);
+          return;
+        }
         $("macro-dialog").showModal();
       }
       async function createPreview(macro, parameters, commissioning = state.pendingCommissioning, retreatFromHome = false) {

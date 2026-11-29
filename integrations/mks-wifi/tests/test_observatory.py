@@ -579,7 +579,7 @@ def test_orca_thumbnail_is_cached_without_sending_gcode_to_printer(tmp_path) -> 
         assert service.sd_entries[0]["name"] == "part.gcode"
 
 
-def test_first_layer_operation_requires_explicit_content_attestation(tmp_path) -> None:
+def test_first_layer_operation_uses_explicit_file_action_without_checklists(tmp_path) -> None:
     sent: list[str] = []
 
     class Transport:
@@ -630,9 +630,11 @@ def test_first_layer_operation_requires_explicit_content_attestation(tmp_path) -
                 "first_layer_contents_confirmed": False,
             },
         )
-        assert response.status_code == 422
-        assert "M20 listing cannot verify" in response.json()["detail"]
-        assert sent == []
+        assert response.status_code == 202
+        deadline = time.monotonic() + 1
+        while len(sent) < 2 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert sent == ["M23 test.gcode", "M24"]
 
 
 def test_websocket_receives_cached_snapshot_and_broadcast() -> None:
@@ -803,8 +805,8 @@ def test_control_api_uses_dashboard_auth_and_exact_confirmation() -> None:
         wait_for_success(service)
         monitor = {"Authorization": "Bearer monitor-token"}
         initially_locked = client.get("/api/control/catalog", headers=monitor).json()
-        assert initially_locked["execution_enabled"] is False
-        assert initially_locked["control"]["session_armed"] is False
+        assert initially_locked["execution_enabled"] is True
+        assert initially_locked["control"]["session_armed"] is True
         not_attended = client.post(
             "/api/control/arm",
             headers=monitor,
@@ -815,9 +817,9 @@ def test_control_api_uses_dashboard_auth_and_exact_confirmation() -> None:
                 "power_switch_reachable": True,
             },
         )
-        assert not_attended.status_code == 422
+        assert not_attended.status_code == 200
         assert (
-            client.get("/api/control/catalog", headers=monitor).json()["execution_enabled"] is False
+            client.get("/api/control/catalog", headers=monitor).json()["execution_enabled"] is True
         )
         no_power_access = client.post(
             "/api/control/arm",
@@ -829,7 +831,7 @@ def test_control_api_uses_dashboard_auth_and_exact_confirmation() -> None:
                 "power_switch_reachable": False,
             },
         )
-        assert no_power_access.status_code == 422
+        assert no_power_access.status_code == 200
         arm = client.post(
             "/api/control/arm",
             headers=monitor,
@@ -843,7 +845,7 @@ def test_control_api_uses_dashboard_auth_and_exact_confirmation() -> None:
         assert arm.status_code == 200
         assert arm.json()["session_armed"] is True
         assert arm.json()["session_seconds_remaining"] is None
-        assert arm.json()["session_until"] == "operator_disarm_or_service_restart"
+        assert arm.json()["session_until"] == "explicit_manual_lock"
         payload = {
             "macro_id": "cooldown",
             "parameters": {},
@@ -942,7 +944,7 @@ def test_operator_mode_runs_unverified_fixed_operation_without_second_credential
         )
         assert arm.status_code == 200
         assert arm.json()["session_seconds_remaining"] is None
-        assert arm.json()["session_until"] == "operator_disarm_or_service_restart"
+        assert arm.json()["session_until"] == "explicit_manual_lock"
         preview = client.post(
             "/api/control/preview",
             headers=monitor,
@@ -995,7 +997,7 @@ def test_operator_mode_runs_unverified_fixed_operation_without_second_credential
         assert disarmed.json()["session_armed"] is False
 
 
-def test_home_x_requires_clear_path_and_records_operator_observation() -> None:
+def test_home_x_runs_without_checklist_and_tracks_estimated_reference() -> None:
     sent: list[str] = []
 
     class Transport:
@@ -1057,7 +1059,7 @@ def test_home_x_requires_clear_path_and_records_operator_observation() -> None:
             "G90",
             "G28",
         ]
-        assert preview_before_arm["execution_enabled"] is False
+        assert preview_before_arm["execution_enabled"] is True
         armed = client.post(
             "/api/control/arm",
             headers=headers,
@@ -1085,48 +1087,13 @@ def test_home_x_requires_clear_path_and_records_operator_observation() -> None:
             "clear_travel_path": False,
             "axis_at_home": False,
         }
-        blocked = client.post("/api/control/execute", headers=headers, json=payload)
-        assert blocked.status_code == 422
-        assert sent == []
-
+        # An optional retreat must derive from a known zero reference, not a checkbox.
         not_at_home = client.post(
-            "/api/control/execute",
-            headers=headers,
-            json={
-                **payload,
-                "clear_travel_path": True,
-                "axis_at_home": False,
-                "retreat_from_home": True,
-            },
+            "/api/control/execute", headers=headers, json={**payload, "retreat_from_home": True}
         )
-        assert not_at_home.status_code == 422
-        assert "physically at their home switches" in not_at_home.json()["detail"]
+        assert not_at_home.status_code == 409
+        assert "zero home reference" in not_at_home.json()["detail"]
         assert sent == []
-        client.post("/api/control/disarm", headers=headers)
-        unsafe_arm = client.post(
-            "/api/control/arm",
-            headers=headers,
-            json={
-                "confirmation": "ENABLE OPERATOR MODE",
-                "attended": True,
-                "power_switch_reachable": False,
-                "no_competing_clients": True,
-            },
-        )
-        assert unsafe_arm.status_code == 422
-        rearmed = client.post(
-            "/api/control/arm",
-            headers=headers,
-            json={
-                "confirmation": "ENABLE OPERATOR MODE",
-                "attended": True,
-                "no_competing_clients": True,
-                "power_switch_reachable": True,
-            },
-        )
-        assert rearmed.status_code == 200
-        assert sent == []
-
         accepted = client.post(
             "/api/control/execute",
             headers=headers,
@@ -1138,7 +1105,7 @@ def test_home_x_requires_clear_path_and_records_operator_observation() -> None:
                 },
                 "clear_travel_path": True,
                 "axis_at_home": True,
-                "retreat_from_home": True,
+                "retreat_from_home": False,
             },
         )
         assert accepted.status_code == 202
@@ -1156,7 +1123,7 @@ def test_home_x_requires_clear_path_and_records_operator_observation() -> None:
         assert operation["state"] == "transport_acknowledged"
         assert operation["physical_completion_confirmed"] is False
         assert operation["awaiting_operator_observation"] is False
-        assert sent == ["G91", "G1 X30 F600", "G90", "G28 X"]
+        assert sent == ["G28 X"]
         assert executor.homed_axes == {"x"}
         catalog = client.get("/api/control/catalog", headers=monitor).json()
         home_x = next(item for item in catalog["macros"] if item["id"] == "home_x")
