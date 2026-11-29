@@ -46,7 +46,7 @@
   text("nozzle",value(t.nozzle_temperature));text("bed",value(t.bed_temperature));
   text("nozzle-large",value(t.nozzle_temperature));text("bed-large",value(t.bed_temperature));
   const job=s.print_job||{};
-  text("job-state",job.status==="unknown"?"SD status unverified":job.status||"Awaiting job status");
+  text("job-state",job.status==="unknown"?"Print status unknown":job.status||"Awaiting job status");
   text("job-file",job.filename?.status==="available"?job.filename.value:"No verified printer SD job");
   const percent=job.progress_percent?.status==="available"?number(job.progress_percent.value):null;
   $("progress").hidden=percent===null;
