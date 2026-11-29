@@ -105,5 +105,5 @@ body[data-idle-phase=waking] #idle-overlay{transition-duration:.7s}
 #native-sd-status:empty{display:none}
 
 /* Permit in-app horizontal swipes; never chain them into browser history. */
-main{touch-action:pan-x pan-y;overscroll-behavior:none}
+#app main{touch-action:pan-x pan-y;overscroll-behavior:none}
 #models,nav,#view-controls .tile{overscroll-behavior-x:none}

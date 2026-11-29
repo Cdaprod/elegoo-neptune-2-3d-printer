@@ -57,6 +57,7 @@ const fs=require('node:fs');
   await page.waitForFunction(()=>document.getElementById('diag-fps')?.textContent!=='—');
   assert.ok(await page.locator('#diag-draw').textContent());
   assert.deepEqual(writes,[]);
+  assert.equal(await page.locator('main').evaluate(e=>getComputedStyle(e).touchAction),'pan-x pan-y','Parent HMI must allow horizontal gestures into its iframe');
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollHeight>innerHeight||document.documentElement.scrollWidth>innerWidth),false);
   // Backend-specific regression: OctoPrint mode must expose the shared guarded catalog.
