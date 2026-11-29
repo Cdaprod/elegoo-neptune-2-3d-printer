@@ -447,6 +447,43 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
         )
         assert observed.status_code == 200, observed.text
         assert "x" in app.state.command_executor.homed_axes
+        listing = client.get("/api/printer/sdcard?refresh=true", headers=headers)
+        assert listing.status_code == 200
+        first_layer = next(m for m in catalog["macros"] if m["id"] == "print_first_layer_sd")
+        preview = client.post(
+            "/api/control/preview",
+            json={"macro_id": first_layer["id"], "parameters": {"filename": "sd.gco"}},
+            headers=headers,
+        )
+        assert preview.status_code == 200, preview.text
+        payload = {
+            "macro_id": first_layer["id"],
+            "parameters": {"filename": "sd.gco"},
+            "confirmation": first_layer["name"],
+            "attended": True,
+            "no_competing_clients": True,
+            "power_switch_reachable": True,
+        }
+        before = len(posts)
+        rejected = client.post("/api/control/execute", json=payload, headers=headers)
+        assert rejected.status_code == 422
+        assert len(posts) == before
+        payload["first_layer_contents_confirmed"] = True
+        response = client.post("/api/control/execute", json=payload, headers=headers)
+        assert response.status_code == 202, response.text
+        for _ in range(100):
+            operation = client.get(
+                "/api/control/operations/" + response.json()["id"], headers=headers
+            ).json()
+            if operation["state"] not in {"running", "queued"}:
+                break
+            time.sleep(0.01)
+        assert operation["state"] == "transport_acknowledged", operation
+        assert posts[-2:] == [
+            ("/api/files/sdcard/sd.gco", {"command": "select", "print": False}),
+            ("/api/job", {"command": "start"}),
+        ]
+        assert not operation["physical_completion_confirmed"]
         client.post("/api/control/disarm", headers=headers)
         assert not client.get("/api/control/catalog", headers=headers).json()["control"][
             "session_armed"
