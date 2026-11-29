@@ -449,6 +449,29 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
         )
         assert observed.status_code == 200, observed.text
         assert "x" in app.state.command_executor.homed_axes
+        release = next(m for m in catalog["macros"] if m["id"] == "motors_disable")
+        response = client.post(
+            "/api/control/execute",
+            json={
+                "macro_id": release["id"],
+                "confirmation": release["name"],
+                "gantry_supported": True,
+                "attended": True,
+                "no_competing_clients": True,
+                "power_switch_reachable": True,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 202, response.text
+        for _ in range(100):
+            operation = client.get(
+                "/api/control/operations/" + response.json()["id"], headers=headers
+            ).json()
+            if operation["state"] not in {"running", "queued"}:
+                break
+            time.sleep(0.01)
+        assert not app.state.command_executor.homed_axes
+        assert app.state.command_executor.axis_positions_mm["x"] is None
         listing = client.get("/api/printer/sdcard?refresh=true", headers=headers)
         assert listing.status_code == 200
         first_layer = next(m for m in catalog["macros"] if m["id"] == "print_first_layer_sd")

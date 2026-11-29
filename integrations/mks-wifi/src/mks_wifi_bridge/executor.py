@@ -1112,6 +1112,13 @@ class CommandExecutor:
                     operation.last_dispatched_at = dispatched_at
                     self._persist_operation(operation)
                     try:
+                        if command in {"M18", "M84"}:
+                            # Released axes can move by hand; their old home is unsafe
+                            # even if the dispatch subsequently times out.
+                            self.homed_axes.clear()
+                            self.axis_reference_observations.clear()
+                            for axis in self.axis_positions_mm:
+                                self.axis_positions_mm[axis] = None
                         result = await asyncio.wait_for(
                             transport.send(command), timeout=self.timeout
                         )

@@ -42,7 +42,8 @@ OctoPrint HTTP acceptance means queued dispatch, not firmware acknowledgment or
 physical completion. For home/jog operations, inspect the printer and record the
 expected or unexpected result using the operation's observation buttons. Further
 operations remain blocked until that observation; no home coordinate is inferred
-from HTTP acceptance. Timeouts are uncertain and are never automatically retried.
+from HTTP acceptance. Releasing motors invalidates previous home references.
+Timeouts are uncertain and are never automatically retried.
 
 Calibration cards remain OrcaSlicer preparation workflows. **Choose reviewed
 printer-SD test** opens the existing file picker and guarded print confirmation.
