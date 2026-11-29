@@ -105,6 +105,17 @@ const fs=require('node:fs');
   assert.equal(await ops.locator('#control-cards').isVisible(),true);
   assert.equal(await ops.locator('#control-arm').isVisible(),false);
   assert.equal(await ops.locator('#arm-dialog').count(),0);
+  // Swipe a non-interactive header: scrolling must work without history navigation.
+  const swipeLane=ops.locator('#control-cards');await swipeLane.evaluate(e=>e.scrollLeft=0);
+  const laneBox=await swipeLane.boundingBox(),gesture=await ops.context().newCDPSession(ops),swipeUrl=ops.url();
+  await gesture.send('Input.synthesizeScrollGesture',{x:Math.round(laneBox.x+Math.min(500,laneBox.width-30)),y:Math.round(laneBox.y+12),xDistance:-300,yDistance:0,speed:800,gestureSourceType:'touch'});
+  assert.ok(await swipeLane.evaluate(e=>e.scrollLeft)>0,'Horizontal touch swipe still scrolls');
+  for(const direction of [500,-500]){
+   await swipeLane.evaluate((e,d)=>e.scrollLeft=d>0?0:e.scrollWidth,direction);
+   await gesture.send('Input.synthesizeScrollGesture',{x:Math.round(laneBox.x+Math.min(500,laneBox.width-30)),y:Math.round(laneBox.y+12),xDistance:direction,yDistance:0,speed:800,gestureSourceType:'touch'});
+   assert.equal(ops.url(),swipeUrl,'Boundary swipe must not navigate history');
+  }
+  await gesture.detach();
   const card=ops.locator('[data-macro-id=motors_enable]');
   const cardHeight=(await card.boundingBox()).height;
   assert.ok((await card.locator('.operation-primary').boundingBox()).height > cardHeight * .5,'Primary action dominates tile');

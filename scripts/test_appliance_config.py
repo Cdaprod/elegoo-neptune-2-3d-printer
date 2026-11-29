@@ -44,7 +44,7 @@ class ApplianceTests(unittest.TestCase):
 
     def test_fullscreen_sequence_preserved(self):
         s = (ROOT/'deploy/raspberry-pi/kiosk/authenticated.py').read_text()
-        for value in ['no_viewport=True','ignore_default_args=["--enable-automation"]','Browser.getWindowForTarget','Browser.setWindowBounds','"windowState": "fullscreen"','/hmi']:
+        for value in ['--disable-features=OverscrollHistoryNavigation','--disable-pinch','no_viewport=True','ignore_default_args=["--enable-automation"]','Browser.getWindowForTarget','Browser.setWindowBounds','"windowState": "fullscreen"','/hmi']:
             self.assertIn(value,s)
 
 
