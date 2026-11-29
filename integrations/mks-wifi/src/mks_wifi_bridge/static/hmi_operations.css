@@ -185,3 +185,6 @@ body.hmi-operations #motion-jog-controls{flex:0 0 1101px;grid-auto-columns:270px
 body.hmi-operations #view-motion #motion-jog-controls .card{width:auto;min-width:0;flex:none}
 
 body.hmi-operations .axis-previews{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+/* Motion has an outer horizontal workspace in addition to the controller lane. */
+body.hmi-operations #view-motion{scrollbar-width:none}
+body.hmi-operations #view-motion::-webkit-scrollbar{display:none}
