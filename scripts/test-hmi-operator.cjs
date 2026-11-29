@@ -81,6 +81,8 @@ const fs=require('node:fs');
   const motor=ops.locator('[data-macro-id=motors_enable] button').first();await motor.waitFor();
   await ops.waitForFunction(()=>document.querySelectorAll('#operation-history>article').length===3);
   assert.deepEqual(await ops.locator('#operation-history>article').evaluateAll(nodes=>nodes.map(n=>n.id)),['operation-log-saved-3','operation-log-saved-2','operation-log-saved-1'],'Merged existing history stays newest first');
+  assert.deepEqual(await ops.locator('#control-cards > article').evaluateAll(nodes=>nodes.slice(0,4).map(n=>n.dataset.macroId)),['home_axes','home_x','home_y','home_z'],'Homing comes before jog setup');
+  assert.equal(await ops.locator('#control-cards [data-jog-distance]').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(17, 42, 61)','Jog fields use navy HMI theme');
   assert.equal(await ops.locator('#motion-jog-controls').count(),1,'Concurrent catalog loading must not duplicate Motion');
   assert.equal(await ops.locator('#control-cards .axis-controller').count(),3,'One controller per axis');
   assert.equal(await ops.locator('#control-cards .axis-direction').count(),6,'Directions remain separate targets');

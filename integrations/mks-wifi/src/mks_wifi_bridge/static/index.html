@@ -1605,6 +1605,10 @@
       function renderOperationCollection(items, target) {
         if (!document.body.classList.contains('hmi-operations')) { items.forEach(item=>renderOperationCard(item,target)); return; }
         const grouped = new Set();
+        for (const id of ['home_axes','home_x','home_y','home_z']) {
+          const macro=items.find(item=>item.id===id);
+          if(macro){grouped.add(id);renderOperationCard(macro,target);}
+        }
         const jogs = items.filter(item=>/^jog_[xyz]_(positive|negative)$/.test(item.id));
         if (jogs.length) {
           const settings=document.createElement('article');settings.className='card jog-settings';
@@ -1613,7 +1617,7 @@
           const distances=options[0].filter(value=>options.every(list=>list.includes(value)));
           const distance=settings.querySelector('[data-jog-distance]');for(const value of distances){const option=new Option(String(value),String(value));distance.add(option);}distance.value=distances.includes(1)?'1':String(distances[0]);
           const feed=settings.querySelector('[data-jog-feed]');const limits=jogs.map(m=>m.parameters.find(p=>p.name==='feed_mm_min'));
-          feed.min=Math.max(...limits.map(p=>p.minimum));feed.max=Math.min(...limits.map(p=>p.maximum));feed.value=feed.max;feed.step='1';target.append(settings);
+          feed.min=Math.max(...limits.map(p=>p.minimum));feed.max=Math.min(...limits.map(p=>p.maximum));feed.value=feed.max;feed.step='1';
           for(const axis of ['x','y','z']) {
             const pair=['negative','positive'].map(direction=>items.find(m=>m.id===`jog_${axis}_${direction}`));if(pair.some(m=>!m))continue;
             const card=document.createElement('article');card.className='card operation-card axis-controller';card.dataset.axis=axis;
@@ -1625,6 +1629,7 @@
             }
             target.append(card);
           }
+          target.append(settings);
         }
         const paired=[['Filament transport','filament_load','filament_unload'],['Part cooling','set_fan_speed','fan_off'],['Temperature targets','set_nozzle_temperature','set_bed_temperature']];
         for(const [label,...ids] of paired){const members=ids.map(id=>items.find(m=>m.id===id));if(members.some(m=>!m))continue;

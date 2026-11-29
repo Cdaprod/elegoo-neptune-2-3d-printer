@@ -188,3 +188,9 @@ body.hmi-operations .axis-previews{display:grid;grid-template-columns:1fr 1fr;ga
 /* Motion has an outer horizontal workspace in addition to the controller lane. */
 body.hmi-operations #view-motion{scrollbar-width:none}
 body.hmi-operations #view-motion::-webkit-scrollbar{display:none}
+
+/* Appliance inputs use the same navy surfaces as the operation tiles. */
+body.hmi-operations :is(.jog-settings,.setpoint-controller) :is(input,select){color-scheme:dark;background:#112a3d;color:#e3f4ff;border:1px solid #355a73;border-radius:8px;box-shadow:none}
+body.hmi-operations .jog-settings select{appearance:none;padding-right:32px;background:#112a3d url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='%2382d4fa' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 10px center}
+body.hmi-operations .jog-settings select option{background:#112a3d;color:#e3f4ff}
+body.hmi-operations :is(.jog-settings,.setpoint-controller) :is(input,select):focus-visible{outline:2px solid #82d4fa;outline-offset:1px}
