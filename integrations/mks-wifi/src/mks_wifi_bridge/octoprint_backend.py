@@ -282,6 +282,7 @@ class OctoPrintBackend:
             ("/api/job", "pause"): {"command": "pause", "action": "pause"},
             ("/api/job", "resume"): {"command": "pause", "action": "resume"},
             ("/api/job", "cancel"): {"command": "cancel"},
+            ("/api/job", "start"): {"command": "start"},
             ("/api/printer/printhead", "home_x"): {"command": "home", "axes": ["x"]},
             ("/api/printer/printhead", "home_y"): {"command": "home", "axes": ["y"]},
             ("/api/printer/printhead", "home_z"): {"command": "home", "axes": ["z"]},
@@ -289,6 +290,9 @@ class OctoPrintBackend:
         body = allowed.get((endpoint, command))
         if body is None:
             raise ValueError("Unsupported OctoPrint control operation")
+        return {**self._post_json_sync(endpoint, body), "operation": command}
+
+    def _post_json_sync(self, endpoint, body):
         request = Request(
             self.base_url + endpoint,
             data=json.dumps(body).encode("utf-8"),
@@ -303,7 +307,7 @@ class OctoPrintBackend:
             with self._opener.open(request, timeout=self.timeout) as response:
                 if response.status not in {200, 201, 202, 204}:
                     raise OctoPrintError("OctoPrint rejected the control request")
-            return {"accepted": True, "operation": command}
+            return {"accepted": True, "endpoint": endpoint}
         except HTTPError as exc:
             if exc.code in {401, 403}:
                 raise OctoPrintError("OctoPrint control authorization failed") from None
@@ -312,6 +316,28 @@ class OctoPrintBackend:
             raise OctoPrintError(f"OctoPrint control returned HTTP {exc.code}") from None
         except (OSError, URLError, TimeoutError):
             raise OctoPrintError("OctoPrint control request failed or timed out") from None
+
+    async def submit_fixed_command(self, command):
+        from .executor import _COMMAND_PATTERN
+
+        if not _COMMAND_PATTERN.fullmatch(command) or command.startswith(
+            ("M23", "M24", "M25", "M524")
+        ):
+            raise ValueError("Not a supported fixed command")
+        return await asyncio.to_thread(
+            self._post_json_sync, "/api/printer/command", {"command": command}
+        )
+
+    async def select_sd_file(self, filename):
+        from urllib.parse import quote
+
+        if not filename or filename.startswith((".", "/")) or ".." in filename or "\\" in filename:
+            raise ValueError("Invalid printer SD path")
+        return await asyncio.to_thread(
+            self._post_json_sync,
+            "/api/files/sdcard/" + quote(filename, safe=""),
+            {"command": "select", "print": False},
+        )
 
     async def execute_control(self, operation: str) -> dict[str, Any]:
         endpoint = "/api/printer/printhead" if operation.startswith("home_") else "/api/job"

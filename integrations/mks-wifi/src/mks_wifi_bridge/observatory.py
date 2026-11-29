@@ -36,6 +36,7 @@ from .executor import (
     CooldownCommissioningExecutor,
     ExecutionBlocked,
     MksTcpCommandTransport,
+    OctoPrintCommandTransport,
     _require_fresh_state,
     _required_printer_state,
 )
@@ -806,7 +807,7 @@ def create_app(
     octoprint_mode = printer.backend is not None
     if octoprint_mode:
         # Never dispatch directly to the MKS module while OctoPrint owns it.
-        control_enabled = False
+        control_enabled = os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() == "true"
         printer.motion_enabled = False
         printer.motion_query_enabled = False
     motion_timeline = timeline or MotionTimeline(
@@ -839,6 +840,10 @@ def create_app(
     capability_registry_runtime = capability_registry or CapabilityRegistry(registry_path)
     command_executor = executor or CommandExecutor(
         enabled=control_enabled,
+        backend_name="octoprint" if octoprint_mode else "mks",
+        transport_factory=(lambda: OctoPrintCommandTransport(printer.backend))
+        if octoprint_mode
+        else None,
         verified_commands=verified_commands,
         verified_macros=verified_macros,
         host=printer.host,
@@ -854,11 +859,14 @@ def create_app(
         history_path=os.getenv("NEPTUNE_COMMAND_HISTORY_PATH", "/data/command-history.json"),
         capability_registry=capability_registry_runtime,
     )
+    if octoprint_mode:
+        # Even an injected executor must never retain a native TCP transport here.
+        command_executor.enabled = control_enabled
+        command_executor.backend_name = "octoprint"
+        command_executor.transport_factory = lambda: OctoPrintCommandTransport(printer.backend)
     capability_registry_runtime = command_executor.capability_registry
     # Every application startup begins locked, even when an operator allowlist is configured.
     command_executor.disarm_session()
-    if octoprint_mode:
-        command_executor.enabled = False
     commissioning_enabled = (
         not octoprint_mode
         and os.getenv("NEPTUNE_COOLDOWN_COMMISSIONING_ENABLED", "false").lower() == "true"
@@ -1192,11 +1200,6 @@ def create_app(
 
     async def require_control_auth(request: Request) -> None:
         await require_control_token(request)
-        if octoprint_mode:
-            raise HTTPException(
-                status_code=423,
-                detail="Direct MKS machine controls are disabled in OctoPrint mode.",
-            )
         if not command_executor.execution_enabled:
             raise HTTPException(
                 status_code=423,
@@ -2417,7 +2420,11 @@ def create_app(
                 status_code=422,
                 detail="A clear homing travel path must be confirmed.",
             )
-        async with app.state.octoprint_control_lock:
+        async with app.state.octoprint_control_lock, printer.io_lock:
+            if command_executor.active_id or (
+                operation.startswith("home_") and command_executor.pending_axes
+            ):
+                raise HTTPException(409, "Finish or observe the current operation first.")
             snapshot = printer.status_payload()
             state = (snapshot.get("telemetry") or {}).get("printer_state", {}).get("value")
             age = snapshot.get("data_age_seconds")
@@ -2464,9 +2471,9 @@ def create_app(
     @app.post("/api/control/arm", dependencies=[Depends(require_auth)])
     async def arm_control_session(payload: ControlArmRequest, request: Request) -> dict[str, Any]:
         await require_control_token(request)
-        if octoprint_mode:
+        if not command_executor.control_configured:
             raise HTTPException(
-                status_code=423, detail="Machine controls are locked in OctoPrint mode."
+                status_code=423, detail="Machine controls are disabled in server settings."
             )
         if payload.confirmation != "ENABLE OPERATOR MODE":
             raise HTTPException(status_code=422, detail="Type ENABLE OPERATOR MODE exactly.")
@@ -2591,8 +2598,8 @@ def create_app(
 
     @app.post("/api/control/workflows", status_code=201, dependencies=[Depends(require_auth)])
     async def start_workflow(payload: WorkflowStartRequest, request: Request) -> dict[str, Any]:
-        if octoprint_mode:
-            raise HTTPException(status_code=423, detail="MKS workflows disabled in OctoPrint mode.")
+        if octoprint_mode and not command_executor.control_configured:
+            raise HTTPException(423, "OctoPrint operations are disabled in server settings.")
         origin = request.headers.get("origin")
         if origin and not _origin_matches(request.headers.get("host", ""), origin):
             raise HTTPException(status_code=403, detail="Request origin is not allowed")
@@ -2776,10 +2783,6 @@ def create_app(
 
     @app.post("/api/control/preview", dependencies=[Depends(require_auth)])
     async def control_preview(payload: PreviewRequest) -> dict[str, Any]:
-        if octoprint_mode:
-            raise HTTPException(
-                status_code=423, detail="Direct MKS controls disabled in OctoPrint mode."
-            )
         try:
             if payload.macro_id in {"start_sd_print", "print_first_layer_sd"}:
                 if (
@@ -2825,10 +2828,6 @@ def create_app(
 
     @app.post("/api/control/execute", status_code=202, dependencies=[Depends(require_auth)])
     async def control_execute(payload: ExecutionRequest, request: Request) -> dict[str, Any]:
-        if octoprint_mode:
-            raise HTTPException(
-                status_code=423, detail="Direct MKS controls disabled in OctoPrint mode."
-            )
         if workflows.active is not None and not workflows.allows_operation(payload.macro_id):
             raise HTTPException(
                 status_code=409,
