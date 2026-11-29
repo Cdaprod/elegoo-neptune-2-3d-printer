@@ -1580,6 +1580,26 @@
       }
       function drawMotionCharts() { drawMotionPosition();drawMotionPosition("chart-home-motion","empty-home-motion");drawMotionFeedrate("chart-motion-feedrate","empty-motion-feedrate");drawMotionFeedrate("chart-home-feedrate","empty-home-feedrate",true);renderMotionActivity(); }
       function drawCharts() { drawChart($("chart-overview"),"empty-overview"); drawChart($("chart-temperature"),"empty-temperature"); drawMotionCharts(); }
+      // Shared appliance tile; desktop cards and execution handlers stay intact.
+      function applyOperationTile(card, label, icon, category) {
+        if (!document.body.classList.contains('hmi-operations')) return;
+        card.classList.add('action-tile');
+        const head = card.querySelector('.operation-head');
+        const categoryLabel = document.createElement('strong');
+        categoryLabel.className = 'operation-category'; categoryLabel.textContent = category;
+        head.prepend(categoryLabel);
+        const primary = card.querySelector('.btn.primary');
+        primary.classList.add('operation-primary');
+        primary.setAttribute('aria-label', label);
+        primary.replaceChildren();
+        const symbol = document.createElement('span');
+        symbol.className = 'operation-primary-icon'; symbol.setAttribute('aria-hidden', 'true');
+        symbol.textContent = icon || '◈';
+        const name = document.createElement('span'); name.textContent = label;
+        primary.append(symbol, name);
+        const secondary = card.querySelector('.operation-preview');
+        if (secondary) secondary.classList.add('operation-secondary');
+      }
       function renderOperationCard(macro, target) {
         const buttonLabel = macro.execution_block_reason
           ? "Preview sequence"
@@ -1603,9 +1623,10 @@
         if(!unavailable)action.textContent=macro.parameters.length?'Configure '+macro.name:macro.name;
         if (!unavailable) action.addEventListener("click", () => openMacroDialog(macro, false, card));
         if(!unavailable){
-          const preview=document.createElement('button');preview.className='btn';preview.textContent='Preview';
+          const preview=document.createElement('button');preview.className='btn operation-preview';preview.textContent='Preview operation';
           preview.onclick=()=>openMacroDialog(macro,false,card,true);card.append(preview);
         }
+        applyOperationTile(card, action.textContent, macro.icon, macro.category === 'control' ? 'Machine' : 'Macro');
         target.append(card);
         if (state.operationResults[macro.id]) renderOperationHistory(state.operationResults[macro.id]);
       }
@@ -1645,6 +1666,14 @@
               $('operation-instructions-content').innerHTML=`<p>${esc(item.description)}</p><h3>Preparation</h3><ol>${steps}</ol><h3>Prerequisites</h3><ul>${prerequisites}</ul>`;
               $('operation-instructions').showModal();
             });
+            if (document.body.classList.contains('hmi-operations')) {
+              const instructions = document.createElement('button');
+              instructions.type = 'button'; instructions.className = 'btn operation-preview';
+              instructions.textContent = 'Instructions';
+              instructions.onclick = () => card.querySelector('.operation-steps summary').click();
+              card.append(instructions);
+            }
+            applyOperationTile(card, item.name, '▧', 'Calibration · choose SD test');
             $("calibration-cards").append(card);
 
           }
@@ -1667,6 +1696,7 @@
       function renderControlAuthorization(control) {
         const ready=Boolean(control?.session_armed),configured=Boolean(control?.configured);
         state.operatorModeArmed=ready;
+        $('view-machine').classList.toggle('execution-unavailable', !ready);
         $('control-mode').textContent=ready?'CONTROLS READY':configured?'CONTROLS LOCKED':'CONTROLS DISABLED';
         $('control-notice-title').textContent=configured?'Controls locked':'Controls unavailable';
         $('control-notice-text').textContent=control?.blocked_reason||'Server controls are not configured.';
