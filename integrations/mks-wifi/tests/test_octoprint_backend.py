@@ -27,6 +27,8 @@ class StubBackend(OctoPrintBackend):
         self.calls.append(endpoint)
         if self.disconnected:
             raise OctoPrintError("OctoPrint disconnected")
+        if endpoint == "/api/version":
+            return {"server": "1.11.0"}
         if endpoint == "/api/connection":
             return {"current": {"state": "Operational", "port": "remote://mks:8080"}}
         if endpoint == "/api/printer":
@@ -481,7 +483,7 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
         assert operation["state"] == "transport_acknowledged", operation
         assert posts[-2:] == [
             ("/api/files/sdcard/sd.gco", {"command": "select", "print": False}),
-            ("/api/job", {"command": "start"}),
+            ("/api/files/sdcard/sd.gco", {"command": "select", "print": True}),
         ]
         assert not operation["physical_completion_confirmed"]
         client.post("/api/control/disarm", headers=headers)
@@ -490,7 +492,8 @@ def test_shared_operations_use_octoprint_queue_without_native_connections(monkey
         ]
 
 
-def test_fixed_octoprint_transport_sd_job_mapping_and_unknown_outcome():
+@pytest.mark.parametrize(("server", "storage"), [("1.11.0", "sdcard"), ("2.0.2", "printer")])
+def test_fixed_octoprint_transport_sd_job_mapping_and_unknown_outcome(server, storage):
     from mks_wifi_bridge.executor import CommandTransportError, OctoPrintCommandTransport
 
     backend = StubBackend()
@@ -499,14 +502,21 @@ def test_fixed_octoprint_transport_sd_job_mapping_and_unknown_outcome():
         posts.append((endpoint, body)) or {"accepted": True}
     )
 
+    original_get = backend.get
+
+    async def version_get(endpoint):
+        return {"server": server} if endpoint == "/api/version" else await original_get(endpoint)
+
+    backend.get = version_get
+
     async def scenario():
         transport = OctoPrintCommandTransport(backend)
         await transport.connect()
         await transport.send("M23 TEST.gco")
         await transport.send("M24")
         assert posts == [
-            ("/api/files/sdcard/TEST.gco", {"command": "select", "print": False}),
-            ("/api/job", {"command": "start"}),
+            ("/api/files/" + storage + "/TEST.gco", {"command": "select", "print": False}),
+            ("/api/files/" + storage + "/TEST.gco", {"command": "select", "print": True}),
         ]
         with pytest.raises(CommandTransportError) as invalid:
             await transport.send("M112")

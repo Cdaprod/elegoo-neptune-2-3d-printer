@@ -85,7 +85,7 @@ class OctoPrintCommandTransport:
 
     def __init__(self, backend):
         self.backend = backend
-        self.sd_selected = False
+        self.sd_selected = None
 
     async def connect(self):
         pass  # Existing authenticated HTTP client; never open a printer connection.
@@ -99,14 +99,16 @@ class OctoPrintCommandTransport:
         try:
             if command.startswith("M23 "):
                 await self.backend.select_sd_file(command[4:])
-                self.sd_selected = True
+                self.sd_selected = command[4:]
             elif command in {"M24", "M25", "M524"}:
-                operation = (
-                    "start"
-                    if command == "M24" and self.sd_selected
-                    else {"M24": "resume", "M25": "pause", "M524": "cancel"}[command]
-                )
-                await self.backend.execute_control(operation)
+                if command == "M24" and self.sd_selected:
+                    # SD selection is asynchronous in OctoPrint. Bind print start to
+                    # this exact file; /api/job start could run a previously loaded job.
+                    await self.backend.select_sd_file(self.sd_selected, start=True)
+                else:
+                    await self.backend.execute_control(
+                        {"M24": "resume", "M25": "pause", "M524": "cancel"}[command]
+                    )
             else:
                 await self.backend.submit_fixed_command(command)
         except Exception as exc:

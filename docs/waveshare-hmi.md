@@ -50,6 +50,9 @@ Use a previously sliced test for this printer/material; the first-layer workflow
 requires explicit confirmation that the selected file contains only one layer.
 This does not download SD contents, slice a model or generate a calibration file.
 Local archived G-code continues through gallery/Print Bay delivery independently.
+SD start uses the exact file's atomic select-and-print request, never an unbound
+"start current job" call. File API origins are negotiated from OctoPrint version:
+`sdcard` for 1.x and `printer` for the installed 2.0.2.
 
 ## Touchscreen recovery
 

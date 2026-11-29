@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
@@ -282,7 +283,6 @@ class OctoPrintBackend:
             ("/api/job", "pause"): {"command": "pause", "action": "pause"},
             ("/api/job", "resume"): {"command": "pause", "action": "resume"},
             ("/api/job", "cancel"): {"command": "cancel"},
-            ("/api/job", "start"): {"command": "start"},
             ("/api/printer/printhead", "home_x"): {"command": "home", "axes": ["x"]},
             ("/api/printer/printhead", "home_y"): {"command": "home", "axes": ["y"]},
             ("/api/printer/printhead", "home_z"): {"command": "home", "axes": ["z"]},
@@ -328,15 +328,23 @@ class OctoPrintBackend:
             self._post_json_sync, "/api/printer/command", {"command": command}
         )
 
-    async def select_sd_file(self, filename):
+    async def select_sd_file(self, filename, *, start=False):
         from urllib.parse import quote
 
         if not filename or filename.startswith((".", "/")) or ".." in filename or "\\" in filename:
             raise ValueError("Invalid printer SD path")
+        storage = getattr(self, "_file_api_storage", None)
+        if storage is None:
+            version = await self.get("/api/version")
+            match = re.match(r"^([12])\.", str(version.get("server", "")))
+            if match is None:
+                raise OctoPrintError("Cannot identify a supported OctoPrint file API version")
+            storage = "printer" if match[1] == "2" else "sdcard"
+            self._file_api_storage = storage
         return await asyncio.to_thread(
             self._post_json_sync,
-            "/api/files/sdcard/" + quote(filename, safe=""),
-            {"command": "select", "print": False},
+            "/api/files/" + storage + "/" + quote(filename, safe=""),
+            {"command": "select", "print": start},
         )
 
     async def execute_control(self, operation: str) -> dict[str, Any]:
