@@ -29,6 +29,21 @@ G-code, with a shaded geometry preview and a bundled Three.js orbit inspector.
 The root stack reads existing OctoPrint uploads through a read-only volume; no manual
 extra port or frontend service is needed. See [gallery details](gcode-fabrication-gallery.md).
 
+## Touchscreen recovery
+
+The dedicated kiosk launcher disables browser pinch zoom and restores page scale
+on startup; ordinary browser profiles keep their normal zoom behavior. The model
+canvas owns orbit and two-finger zoom/pan. Zoom is bounded to 0.5–8 and panning to
+twice the model span. **Reset view** restores the fitted isometric camera;
+**Exit model** remains outside the WebGL surface and clears abandoned idle input
+state. The sidebar Close button and Escape remain available too.
+
+For diagnosis, inspect `window.neptuneInspection` (viewport scale/dimensions,
+active HMI/idle mode, camera position, target, zoom and pan limit). The original
+reported lockup was not captured before recovery, so browser zoom is a hypothesis,
+not an established root cause. Recovery restarted only the user kiosk service:
+`systemctl --user restart neptune-kiosk.service`; OctoPrint was unchanged.
+
 ## Validation
 
 ```sh

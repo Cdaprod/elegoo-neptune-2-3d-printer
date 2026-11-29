@@ -110,6 +110,23 @@
    window.dispatchEvent(new CustomEvent("hmi:inspector",{detail:{open:false}}));
  }
  $("inspector-close").addEventListener("click",closeInspector);
+ $("inspector-exit").addEventListener("click",()=>{
+   closeInspector();window.dispatchEvent(new CustomEvent("hmi:escape"));
+ });
+ $("inspector-reset").addEventListener("click",()=>inspectorViewer?.setView("iso"));
+ function viewportDiagnostic(){
+   const v=window.visualViewport;
+   window.neptuneInspection={viewport:{scale:v?.scale||1,width:v?.width||innerWidth,height:v?.height||innerHeight},
+     mode:document.querySelector('.view.active')?.id,idle:document.body.dataset.idlePhase,
+     camera:inspectorViewer?.snapshot?.()||null};
+   // Anchor rescue controls within the visible viewport even in a zoomed desktop tab.
+   const rescue=document.querySelector('.inspector-rescue');
+   rescue.style.left=`${(v?.offsetLeft||0)+24}px`;rescue.style.top=`${(v?.offsetTop||0)+18}px`;
+ }
+ window.visualViewport?.addEventListener('resize',viewportDiagnostic);
+ window.visualViewport?.addEventListener('scroll',viewportDiagnostic);
+ window.addEventListener('hmi:camera',viewportDiagnostic);
+ window.addEventListener('hmi:inspector',viewportDiagnostic);
  $("model-inspector").addEventListener("cancel",e=>{e.preventDefault();closeInspector();});
  document.querySelectorAll("[data-view-angle]").forEach(button=>button.addEventListener("click",()=>{
    const view=button.dataset.viewAngle;
@@ -235,11 +252,8 @@
    }
  }
  function bindTouchActivation(target,callback){
-  let touch=null,lastActivation=-Infinity;
+  let touch=null,lastTouchActivation=-Infinity;
   const activate=()=>{
-   const now=performance.now();
-   if(now-lastActivation<500)return;
-   lastActivation=now;
    callback();
   };
   target.addEventListener("pointerdown",e=>{
@@ -249,9 +263,14 @@
   target.addEventListener("pointerup",e=>{
    const start=touch;touch=null;
    if(start&&e.pointerType==="touch"&&start.id===e.pointerId&&
-      Math.hypot(e.clientX-start.x,e.clientY-start.y)<12)activate();
+      Math.hypot(e.clientX-start.x,e.clientY-start.y)<12){lastTouchActivation=performance.now();activate();}
   });
-  target.addEventListener("click",activate);
+  target.addEventListener("click",e=>{
+   // Suppress only a touch's compatibility click, never a distinct second tap.
+   const touchClick=e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents||(!e.pointerType&&e.detail>0);
+   if(touchClick&&performance.now()-lastTouchActivation<500)return;
+   activate();
+  });
   return activate;
  }
  function card(file,source){

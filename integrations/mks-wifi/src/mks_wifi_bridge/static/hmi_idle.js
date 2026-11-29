@@ -31,6 +31,11 @@ export function createIdleExperience(win=window, idleMs=150000) {
  bind(doc);const frames=[...doc.querySelectorAll('iframe')];const loads=[];
  for(const frame of frames){let previous=null;const handler=()=>{try{const current=frame.contentDocument;if(previous&&previous!==current){for(const event of events)previous.removeEventListener(event,activity,true);bound.delete(previous);frameObservers.get(previous)?.disconnect();frameObservers.delete(previous);}bind(current);previous=current;}catch{}};frame.addEventListener('load',handler);loads.push([frame,handler]);handler();}
  function visibility(){if(doc.hidden){if(phase!=='active')wake();}else{lastActivity=clock();if(phase==='active')schedule();}}
+ function escape(){
+  win.clearTimeout(transition);pointers.clear();keys.clear();overlay.hidden=true;
+  overlay.setAttribute('aria-hidden','true');app.inert=false;setPhase('active');lastActivity=clock();schedule();
+ }
+ win.addEventListener('hmi:escape',escape);
  function interrupt(){wake();}
  doc.addEventListener('visibilitychange',visibility);win.addEventListener('hmi:interrupt',interrupt);
  // A newly opened authentication/confirmation dialog must remain visible.
@@ -40,6 +45,6 @@ export function createIdleExperience(win=window, idleMs=150000) {
  win.addEventListener('hmi:studio-preview',preview);
  const stopPreferences=subscribePreferences(next=>{preferences=next;if(phase==='active'){lastActivity=clock();schedule();}else if(!next.enabled)wake();});
  setPhase('active');schedule();
- return {get phase(){return phase;},get snapshot(){return {phase,idleFor:clock()-lastActivity,heldPointers:pointers.size,heldKeys:keys.size,blocked:blocked(),hidden:doc.hidden};},dispose(){disposed=true;win.clearTimeout(timer);win.clearTimeout(transition);observer.disconnect();frameObservers.forEach(o=>o.disconnect());for(const d of bound.keys())for(const e of events)d.removeEventListener(e,activity,true);for(const [f,h] of loads)f.removeEventListener('load',h);doc.removeEventListener('visibilitychange',visibility);win.removeEventListener('hmi:interrupt',interrupt);win.removeEventListener('hmi:studio-preview',preview);stopPreferences();app.inert=false;overlay.hidden=true;overlay.setAttribute('aria-hidden','true');setPhase('active');}};
+ return {get phase(){return phase;},get snapshot(){return {phase,idleFor:clock()-lastActivity,heldPointers:pointers.size,heldKeys:keys.size,blocked:blocked(),hidden:doc.hidden};},dispose(){disposed=true;win.clearTimeout(timer);win.clearTimeout(transition);observer.disconnect();frameObservers.forEach(o=>o.disconnect());for(const d of bound.keys())for(const e of events)d.removeEventListener(e,activity,true);for(const [f,h] of loads)f.removeEventListener('load',h);doc.removeEventListener('visibilitychange',visibility);win.removeEventListener('hmi:escape',escape);win.removeEventListener('hmi:interrupt',interrupt);win.removeEventListener('hmi:studio-preview',preview);stopPreferences();app.inert=false;overlay.hidden=true;overlay.setAttribute('aria-hidden','true');setPhase('active');}};
 }
 export const idleExperience=typeof window!=='undefined'&&document.getElementById('idle-overlay')?createIdleExperience():null;
