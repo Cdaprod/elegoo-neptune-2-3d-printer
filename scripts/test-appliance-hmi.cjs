@@ -162,11 +162,11 @@ const path=require('node:path');
   }
   await page.frameLocator('#operations-frame').locator('#view-sdcard.active').waitFor();
   assert.deepEqual(await overflow(),{x:false,y:false});
-  await page.locator('nav [data-go="controls"]').tap();
+  if(await page.locator('nav [data-go="controls"]').isVisible())await page.locator('nav [data-go="controls"]').tap();
   const operations=page.frameLocator('#operations-frame');
   await operations.locator('body.hmi-operations').waitFor();
   for(const name of ['machine','motion','sdcard','history','console']){
-   await operations.locator(`.nav [data-view="${name}"]`).tap();
+   await page.locator(`[data-operation-view="${name}"]`).tap();
    await operations.locator(`#view-${name}.active`).waitFor();
   }
   assert.equal(await operations.locator('body').evaluate(()=>document.documentElement.scrollHeight>innerHeight),false);

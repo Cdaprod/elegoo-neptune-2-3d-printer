@@ -17,7 +17,7 @@ const fs=require('node:fs');
   await page.locator('nav [data-go=controls]').tap();
   const frame=page.frameLocator('#operations-frame');await frame.locator('body.hmi-operations').waitFor();
   await page.clock.fastForward(140000);
-  await frame.locator('.nav [data-view=sdcard]').tap();
+  await page.locator('[data-operation-view=sdcard]').tap();await frame.locator('#sd-note').tap();
   await page.clock.fastForward(140000);assert.equal(await phase(),'active','Iframe interaction must reset idle');
   await page.clock.fastForward(11000);await page.clock.runFor(2100);
   assert.equal(await phase(),'cinematic');assert.equal(await page.locator('#app').evaluate(e=>e.inert),true);

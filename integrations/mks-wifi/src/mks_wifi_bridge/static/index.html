@@ -616,7 +616,7 @@
           </div></div>
       </section>
 
-      <section class="view" id="view-console" aria-label="Read-only Observatory Console">
+      <section class="view" id="view-console" aria-label="Read-only Observatory Console"><details class="card" id="operation-history-panel" open><summary>Action history · commands &amp; replies</summary><div id="operation-history"></div><h3>Activity events</h3><div id="command-audit" class="diag-list"></div></details>
         <div class="view-heading"><div><h1>Observatory Console</h1><p>Read actual OctoPrint printer communications (Send / Recv) and run safe cached diagnostic queries.</p></div><span class="tag">READ-ONLY · NO G-CODE</span></div>
         <div class="card home-panel"><div class="console-panel" data-console><div class="printer-log" data-printer-log>
               <div class="console-head"><strong>PRINTER COMMUNICATIONS · Send / Recv</strong><span class="printer-log-status">Loading OctoPrint serial.log…</span></div>
@@ -638,7 +638,7 @@
           <div class="machine-state-cell"><span>Nozzle / target</span><strong id="machine-nozzle">—</strong></div>
           <div class="machine-state-cell"><span>Bed / target</span><strong id="machine-bed">—</strong></div>
         </div>
-        <article class="card commissioning-card"><h2>Controls</h2><p class="disabled-note" id="control-session-status">Controls are locked. Arm while beside the printer; Controls stays armed until you disarm it or the service restarts.</p><div class="preview-actions"><button id="control-arm" class="btn" type="button" disabled>Unlock controls</button><button id="control-disarm" class="btn" type="button" hidden>Lock controls</button></div></article>
+        <article class="card commissioning-card" id="controls-lock-panel"><h2>Controls</h2><p class="disabled-note" id="control-session-status">Controls are locked. Arm while beside the printer; Controls stays armed until you disarm it or the service restarts.</p><div class="preview-actions"><button id="control-arm" class="btn" type="button" disabled>Unlock controls</button><button id="control-disarm" class="btn" type="button" hidden>Lock controls</button></div></article>
         <div class="machine-tabs" role="tablist" aria-label="Machine tools">
           <button class="active" role="tab" aria-selected="true" data-machine-panel="control">Control</button>
           <button role="tab" aria-selected="false" data-machine-panel="macros">Macro Library</button>
@@ -647,7 +647,7 @@
         <div class="machine-notice"><span aria-hidden="true">⚠</span><div><strong id="control-notice-title">Controls locked</strong><span id="control-notice-text">Unlock controls to use fixed controls directly. Commissioning is optional; fresh telemetry, safety checks, and confirmation remain required.</span></div></div>
         <div class="machine-panel active" id="machine-panel-control" role="tabpanel">
           <article id="octoprint-control-panel" class="card" hidden>
-<h3>OctoPrint guarded controls</h3><p id="octoprint-control-status" role="status">Controls disabled until server opt-in.</p>
+<h3>Print job</h3><p id="octoprint-control-status" role="status">Job controls</p>
 <div class="preview-actions">
 <button class="btn" data-octoprint-operation="home_x" disabled>Home X</button>
 <button class="btn" data-octoprint-operation="home_y" disabled>Home Y</button>
@@ -679,7 +679,7 @@
         </div></article><article class="card diag-card"><h2>Polling worker</h2><div class="diag-list">
           <div class="diag-item"><span>Worker</span><strong id="diag-worker">Starting</strong></div><div class="diag-item"><span>Poll interval</span><strong id="diag-interval">2 s</strong></div><div class="diag-item"><span>Last latency</span><strong id="diag-latency">—</strong></div><div class="diag-item"><span>Successful polls</span><strong id="diag-success-count">0</strong></div><div class="diag-item"><span>Failed polls</span><strong id="diag-failed-count">0</strong></div><div class="diag-item"><span>Application uptime</span><strong id="diag-uptime">—</strong></div>
         </div></article><article class="card diag-card"><h2>Read-only safety</h2><div class="diag-list"><div class="diag-item"><span>Telemetry queries</span><strong>M105 · M997 · M27 · M994 · M992 · M115 · M114 disabled by default</strong></div><div class="diag-item"><span>Manual SD listing</span><strong>M20 only</strong></div><div class="diag-item"><span>Machine control</span><strong>Disarmed on startup; existing dashboard sign-in; explicit per-action confirmation</strong></div><div class="diag-item"><span>OpenAPI docs</span><strong><a href="/docs" style="color:var(--cyan)">/docs</a></strong></div><div class="diag-item"><span>API reference</span><strong><a href="#" data-open-api style="color:var(--cyan)">API Docs ↗</a></strong></div><div class="diag-item"><span>SD upload</span><strong>Separate server gate · installed firmware unverified</strong></div></div></article><article class="card diag-card"><h2>Service health</h2><div class="diag-list"><div class="diag-item"><span>Health endpoint</span><strong><a href="/health" style="color:var(--cyan)">GET /health</a></strong></div><div class="diag-item"><span>WebSocket</span><strong>/ws/printer</strong></div></div></article></div>
-        <details class="card diag-card" style="margin-top:14px"><summary>Advanced command and firmware diagnostics</summary><h2 style="margin-top:14px">Firmware capability reference</h2><div id="capability-list" class="capability-list"></div><p class="disabled-note">Generic Marlin documentation does not confirm support in this installed Elegoo firmware or MKS WiFi transport.</p><h2 style="margin-top:18px">Machine activity and command replies</h2><div id="command-audit" class="diag-list"><div class="disabled-note">Waiting for machine activity.</div></div><p class="disabled-note">Command requests and transport replies are retained here. An acknowledgment is separate from physical verification.</p></details>
+        <details class="card diag-card" style="margin-top:14px"><summary>Advanced command and firmware diagnostics</summary><h2 style="margin-top:14px">Firmware capability reference</h2><div id="capability-list" class="capability-list"></div><p class="disabled-note">Generic Marlin documentation does not confirm support in this installed Elegoo firmware or MKS WiFi transport.</p><h2 style="margin-top:18px">Machine activity and command replies</h2><button class="btn" data-open-view="console">Open action history in Console</button><p class="disabled-note">Command requests and transport replies are retained here. An acknowledgment is separate from physical verification.</p></details>
       </section>
 
       <section class="view" id="view-api" aria-label="API documentation links">
@@ -691,6 +691,7 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="auth-dialog"><form id="auth-form"><h2>Local access token</h2><p>This dashboard is in LAN mode. Enter the token configured on the Mac to open a temporary local session.</p><label for="auth-token">Access token</label><input id="auth-token" type="password" autocomplete="current-password" required><p id="auth-feedback" role="alert" aria-live="polite"></p><div class="dialog-actions"><button class="btn" type="submit">Connect dashboard</button></div></form></dialog>
+  <dialog id="operation-instructions"><h2 id="operation-instructions-title"></h2><div id="operation-instructions-content"></div><form method="dialog" class="dialog-actions"><button class="btn">Close instructions</button></form></dialog>
   <dialog id="macro-dialog"><form id="macro-form"><h2 id="macro-dialog-title">Review operation</h2><p id="macro-dialog-description"></p><div id="macro-parameters" class="preview-form"></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-macro">Cancel</button><button class="btn" type="submit">Review exact commands</button></div></form></dialog>
   <dialog id="execute-dialog"><form id="execute-form"><h2 id="execute-title">Confirm machine operation</h2><p id="execute-description">Review the exact operation before continuing.</p><div class="execute-command-box"><strong>Exact command sequence</strong><pre id="execute-commands"></pre></div><p id="execute-readiness" class="disabled-note"></p><ul id="execute-requirements" class="workflow-list"></ul><div id="execute-guided-workflow" class="guided-session" hidden></div><div class="machine-notice"><span aria-hidden="true">⚠</span><div><strong>Physical completion is reported only when evidence exists</strong>OctoPrint acceptance means queued dispatch, not a firmware reply or position measurement. Observe motion before confirming its result. Cancellation is not an emergency stop.</div></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-execute">Back</button><button class="btn" type="button" id="execute-start-guided" hidden>Open guided steps</button><button class="btn" type="button" id="execute-arm-inline" hidden>Unlock controls</button><button class="btn primary" type="submit" id="confirm-execute">Run action</button></div></form></dialog>
   <dialog id="motion-query-dialog"><form id="motion-query-form"><h2>Read-only position query</h2><p>This sends exactly one <code>M114</code> and reads the firmware's reported position. It does not move or home axes, but support on this firmware is still unverified.</p><label for="motion-query-confirmation">Type M114 exactly</label><input id="motion-query-confirmation" autocomplete="off" required><div class="dialog-actions"><button class="btn" type="button" id="cancel-motion-query">Cancel</button><button class="btn primary" type="submit" id="submit-motion-query">Request position sample</button></div></form></dialog>
@@ -847,16 +848,36 @@
         document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${button.dataset.view}`));
         if (button.dataset.view === "diagnostics") loadDiagnostics();
         if (button.dataset.view === "history") loadPrintHistory();
+        if (button.dataset.view === "console") loadCommandAudit();
         if (button.dataset.view === "machine") { loadCatalog(); loadOctoprintCapabilities(); }
         if (button.dataset.view === "motion") loadMotion();
         if (button.dataset.view === "sdcard") loadSdCard();
         if (button.dataset.view === "digital-twin") loadDigitalTwin();
         if (button.dataset.view === "overview") maybeLoadTwinPreview();
         drawCharts();
+        if(document.body.classList.contains('embedded-operations')){
+          document.querySelector('main').scrollTop=0;
+          parent.postMessage({type:'neptune:operations-view',view:button.dataset.view},location.origin);
+        }
       }));
       const presentation = new URLSearchParams(location.search);
       if(presentation.get("presentation")==="hmi-operations") {
         document.body.classList.add("hmi-operations");
+        if(parent!==window){
+          document.body.classList.add('embedded-operations');
+          window.addEventListener('message',event=>{
+            if(event.source!==parent||event.origin!==location.origin||event.data?.type!=='neptune:operations-view')return;
+            if(['machine','motion','history','sdcard','console'].includes(event.data.view)){
+              document.querySelector('.nav button[data-view="'+event.data.view+'"]').click();
+              if(event.data.view==='machine'&&['control','macros','calibration'].includes(event.data.panel))document.querySelector('[data-machine-panel="'+event.data.panel+'"]').click();
+            }
+          });
+        }
+        const motionRange=document.querySelector('#view-motion>.view-heading .range');if(motionRange)$('motion-status').prepend(motionRange);
+        const sd=document.querySelector('#view-sdcard>.sd-card');
+        const browser=document.createElement('div');browser.className='sd-file-browser';
+        for(const selector of ['.sd-top','.sd-list-tools','.table-scroll','#sd-note','.sd-control-actions']){const node=sd.querySelector(':scope>'+selector);if(node)browser.append(node);}
+        const extra=document.createElement('div');extra.className='sd-extra-panels';while(sd.firstChild)extra.append(sd.firstChild);sd.append(browser,extra);
         const requested=presentation.get("view");
         const initial=["machine","motion","sdcard","history","console"].includes(requested)?requested:"machine";
         document.querySelector(`.nav button[data-view="${initial}"]`)?.click();
@@ -906,6 +927,7 @@
       document.querySelectorAll("[data-machine-panel]").forEach((button) => button.addEventListener("click", () => {
         document.querySelectorAll("[data-machine-panel]").forEach((b) => { const active = b === button; b.classList.toggle("active", active); b.setAttribute("aria-selected", String(active)); });
         document.querySelectorAll(".machine-panel").forEach((panel) => panel.classList.toggle("active", panel.id === `machine-panel-${button.dataset.machinePanel}`));
+        if(document.body.classList.contains('embedded-operations'))parent.postMessage({type:'neptune:operations-view',view:'machine',panel:button.dataset.machinePanel},location.origin);
       }));
       function octoprintEligible(op) {
         const s = state.snapshot, v = s?.telemetry?.printer_state?.value;
@@ -916,6 +938,10 @@
       }
       function renderOctoprintControls() {
         const mode = state.snapshot?.printer_backend === "octoprint";
+        if(document.body.classList.contains('embedded-operations')){
+          const target=mode?$('octoprint-control-panel'):$('machine-panel-control');
+          if($('controls-lock-panel').parentElement!==target)target.append($('controls-lock-panel'));
+        }
         $("octoprint-control-panel").hidden = !mode;
         $("control-cards").hidden = mode && !state.catalog?.control?.configured;
         if (!mode) return;
@@ -1017,7 +1043,7 @@
         const commands = preview.commands || [];
         const manualWorkflow = macro.id === "filament_change_guided";
         $("execute-title").textContent = `${macro.name} · final check`;
-        $("execute-description").textContent = `${commissioning ? "Optional supervised verification" : "Guarded operation"} · ${commands.length} fixed command(s). One confirmation sends this sequence; the response and any available telemetry will appear on the ${macro.name} card.`;
+        $("execute-description").textContent = `${commissioning ? "Optional supervised verification" : "Guarded operation"} · ${commands.length} fixed command(s). One confirmation sends this sequence; responses and telemetry are retained in Console action history.`;
         $("execute-commands").textContent = commands.length ? commands.join("\n") : "No printer command. This is an operator-guided workflow.";
         const reviewItems = [...(preview.workflow || []), ...(preview.requirements || [])];
         $("execute-requirements").hidden=!commissioning;
@@ -1039,12 +1065,16 @@
         };
         $("execute-dialog").showModal();
       }
-      function renderOperationInline(operation) {
+      function renderOperationHistory(operation) {
         if (!operation?.macro_id) return;
         state.operationResults[operation.macro_id] = operation;
         const card = [...document.querySelectorAll(".operation-card[data-macro-id]")].find((item) => item.dataset.macroId === operation.macro_id);
-        const host = card?.querySelector("[data-operation-status]");
-        if (!host) return;
+        const status=card?.querySelector('.operation-head .tag');
+        if(status){status.textContent=({queued:'Queued',running:'Sending',transport_acknowledged:'Accepted',failed:'Failed',outcome_unknown:'Unknown',cancelled_before_next_command:'Cancelled'}[operation.state]||operation.state);status.title=operation.error||'Transport acceptance does not establish physical completion';}
+        const history=$('operation-history');if(!history||!operation.id)return;
+        let host=document.getElementById('operation-log-'+operation.id);
+        if(!host){host=document.createElement('article');host.id='operation-log-'+operation.id;host.className='operation-inline-status';history.prepend(host);}
+        while(history.children.length>100)history.lastElementChild.remove();
         const detailsWereOpen = Boolean(host.querySelector("details")?.open);
         host.hidden = false;
         const commands = operation.commands || [];
@@ -1070,7 +1100,7 @@
         const details = commands.length || results
           ? `<details><summary>View command details · ${commands.length} command${commands.length === 1 ? "" : "s"} · ${esc(resultSummary)}</summary>${commands.length ? `<pre>${commandText}</pre>` : ""}${results ? `<div class="operation-result-lines">${results}</div>` : ""}</details>`
           : "";
-        host.innerHTML = `<strong>${esc(operation.state.replaceAll("_", " "))}${commands.length ? ` · ${commands.length} commands` : ""}</strong>${commandPreview ? `<p>${esc(commandPreview)}</p>` : ""}<p>${esc(evidence)}</p>${temperatureLine}${estimateLine}${details}`;
+        host.innerHTML = `<h3>${esc(operation.macro_id.replaceAll("_"," "))} · ${esc(timeText(operation.created_at))}</h3><strong>${esc(operation.state.replaceAll("_", " "))}${commands.length ? ` · ${commands.length} commands` : ""}</strong>${commandPreview ? `<p>${esc(commandPreview)}</p>` : ""}<p>${esc(evidence)}</p>${temperatureLine}${estimateLine}${details}`;
         if(operation.awaiting_operator_observation){
           for(const [success,label] of [[true,'I observed the expected motion'],[false,'Motion failed or was unexpected']]){
             const button=document.createElement('button');button.className='btn';button.textContent=label;
@@ -1084,7 +1114,7 @@
         }
         if (detailsWereOpen) host.querySelector("details")?.setAttribute("open", "");
       }
-      function renderOperation(operation) { renderOperationInline(operation); }
+      function renderOperation(operation) { renderOperationHistory(operation); }
       async function pollOperation(operationId) {
         try {
           const operation = await api("/api/control/operations/" + encodeURIComponent(operationId));
@@ -1568,7 +1598,7 @@
         }[macro.readiness?.status] || (unavailable ? "UNSUPPORTED" : "AVAILABLE IN OPERATOR MODE"));
         const card = document.createElement("article"); card.className = "card operation-card";
         card.dataset.macroId = macro.id;
-        card.innerHTML = `<div class="operation-head"><div class="operation-icon" aria-hidden="true">${esc(macro.icon)}</div><span class="tag preview">${esc(commissioningLabel)}</span></div><h3>${esc(macro.name)}</h3><p>${esc(macro.description)}</p><div class="operation-meta"><span class="tag">${esc(macro.risk)} risk</span></div><p class="disabled-note">${esc(macro.readiness?.reason || "Select to review the exact operation and run it when safety checks pass.")}</p><button class="btn primary preview-btn" type="button" ${unavailable ? "disabled title=\"Safe sequence unavailable\"" : ""}>${unavailable ? "Unavailable" : buttonLabel}</button><div class="operation-inline-status" data-operation-status hidden></div>`;
+        card.innerHTML = `<div class="operation-head"><div class="operation-icon" aria-hidden="true">${esc(macro.icon)}</div><span class="tag preview">${esc(commissioningLabel)}</span></div><h3>${esc(macro.name)}</h3><p>${esc(macro.description)}</p><div class="operation-meta"><span class="tag">${esc(macro.risk)} risk</span></div><p class="disabled-note">${esc(macro.readiness?.reason || "Select to review the exact operation and run it when safety checks pass.")}</p><button class="btn primary preview-btn" type="button" ${unavailable ? "disabled title=\"Safe sequence unavailable\"" : ""}>${unavailable ? "Unavailable" : buttonLabel}</button>`;
         const action = card.querySelector("button");
         if(!unavailable)action.textContent=macro.parameters.length?'Configure '+macro.name:macro.name;
         if (!unavailable) action.addEventListener("click", () => openMacroDialog(macro, false, card));
@@ -1577,7 +1607,7 @@
           preview.onclick=()=>openMacroDialog(macro,false,card,true);card.append(preview);
         }
         target.append(card);
-        if (state.operationResults[macro.id]) renderOperationInline(state.operationResults[macro.id]);
+        if (state.operationResults[macro.id]) renderOperationHistory(state.operationResults[macro.id]);
       }
       function showMachinePanel(name) {
         document.querySelectorAll("[data-machine-panel]").forEach((button) => {
@@ -1597,7 +1627,7 @@
           controls.forEach((item) => renderOperationCard(item, $("control-cards")));
           macros.forEach((item) => renderOperationCard(item, $("macro-cards")));
           for (const item of state.catalog.calibrations) {
-            const card = document.createElement("article"); card.className = "card operation-card";
+            const card = document.createElement("article"); card.className = "card operation-card calibration-card";
             const steps = item.steps.map((step) => `<li>${esc(step)}</li>`).join("");
             const prerequisites = item.prerequisites.map((step) => `<li>${esc(step)}</li>`).join("");
             const states = (item.state_machine || []).map((step) => `<li>${esc(step)}</li>`).join("");
@@ -1609,6 +1639,12 @@
               if(macro)openMacroDialog(macro,false,card);
             });
             card.append(launch);
+            card.querySelector('.operation-steps summary').addEventListener('click',event=>{
+              if(!document.body.classList.contains('hmi-operations'))return;
+              event.preventDefault();$('operation-instructions-title').textContent=item.name;
+              $('operation-instructions-content').innerHTML=`<p>${esc(item.description)}</p><h3>Preparation</h3><ol>${steps}</ol><h3>Prerequisites</h3><ul>${prerequisites}</ul>`;
+              $('operation-instructions').showModal();
+            });
             $("calibration-cards").append(card);
 
           }
@@ -1750,7 +1786,9 @@
       async function refreshGuidedWorkflow() { try { const data=await api("/api/control/workflows"); renderGuidedWorkflow(data.active_workflow); } catch (error) { if (error.message !== "Authentication required") showToast(error.message); } }
       async function loadCommandAudit() {
         try {
-          const data = await api("/api/control/audit"); const target = $("command-audit");
+          const data = await api("/api/control/audit");
+          for(const operation of data.operations||[])renderOperationHistory(operation);
+          const target = $("command-audit");
           if (!target) return;
           const operationRows = (data.operations || []).slice().reverse().slice(0, 12).map((item) =>
             `<div class="diag-item"><span>${esc(timeText(item.created_at))} · ${esc(item.macro_id)} · ${esc(commandSummary(item.commands))}</span><strong>${esc(item.state.replaceAll("_", " "))}${item.transport_acknowledged?" · transport acknowledged":""}${item.physical_completion_confirmed?" · operator observed":""}${item.operator_observation==="operator_reported_external_tft_homing"?" · separate TFT homing reported":""}${item.error ? ` · ${esc(item.error)}` : ""}</strong></div>`

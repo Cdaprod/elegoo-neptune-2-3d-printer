@@ -12,6 +12,7 @@ const fs=require('node:fs');
   await page.goto((process.env.HMI_BASE_URL||'http://127.0.0.1:8000')+'/hmi',{waitUntil:'domcontentloaded'});
   await page.locator('#hmi-ambience[data-renderer=ready] canvas').waitFor();
   for(const name of ['overview','print-bay','models','observations','controls','settings']){
+   if(!(await page.locator('nav [data-go='+name+']').isVisible()))await page.locator('.operations-back').click();
    await page.locator('nav [data-go='+name+']').click();
    await page.locator('#view-'+name+'.active').waitFor();
    assert.equal(await page.locator('#view-'+name).isVisible(),true);
@@ -59,7 +60,7 @@ const fs=require('node:fs');
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollHeight>innerHeight||document.documentElement.scrollWidth>innerWidth),false);
   // Backend-specific regression: OctoPrint mode must expose the shared guarded catalog.
-  const ops=await browser.newPage({viewport:{width:1280,height:400},hasTouch:true});
+  const ops=await browser.newPage({viewport:{width:1280,height:280},hasTouch:true});
   const opsWrites=[];ops.on('request',r=>{if(r.url().includes('/api/')&&!['GET','HEAD'].includes(r.method()))opsWrites.push(new URL(r.url()).pathname);});
   await ops.route('**/api/printer/status',async route=>{
    const response=await route.fetch(),data=await response.json();data.printer_backend='octoprint';
@@ -78,8 +79,13 @@ const fs=require('node:fs');
   assert.equal(await ops.locator('#control-cards').isVisible(),true);
   assert.equal(await ops.locator('#control-arm').isVisible(),false);
   assert.equal(await ops.locator('#arm-dialog').count(),0);
-  await motor.click();
-  await ops.locator('[data-macro-id=motors_enable]').getByText('Preview',{exact:true}).click();
+  const card=ops.locator('[data-macro-id=motors_enable]');
+  const cardHeight=(await card.boundingBox()).height;
+  await motor.tap();
+  await ops.waitForFunction(()=>document.getElementById('operation-history')?.textContent.includes('M17'));
+  assert.equal(await card.locator('pre,details,[data-operation-status]').count(),0,'Command output belongs in Console, not the action card');
+  assert.equal((await card.boundingBox()).height,cardHeight,'Execution must not resize cards');
+  await card.getByText('Preview',{exact:true}).click();
   await ops.locator('#execute-dialog[open]').waitFor();
   assert.equal(await ops.locator('#execute-dialog input[type=checkbox]').count(),0);
   assert.ok((await ops.locator('#execute-commands').textContent()).includes('M17'));
@@ -88,7 +94,24 @@ const fs=require('node:fs');
   await ops.locator('#calibration-cards button').first().click();
   await ops.locator('#macro-dialog[open]').waitFor();
   assert.equal(await ops.locator('#parameter-filename').inputValue(),'reviewed-test.gcode');
-  assert.deepEqual(opsWrites,['/api/control/execute','/api/control/preview'],'One explicit action uses mocked dispatch, with a separate optional preview');
+
+  assert.deepEqual(opsWrites,['/api/control/execute','/api/control/preview'],'Mocked explicit action and separate optional preview');
+  await ops.locator('#cancel-macro').click();
+  for(const panel of ['control','macros','calibration']){
+   await ops.locator('[data-machine-panel='+panel+']').tap();
+   const first=ops.locator('#machine-panel-'+panel+' .operation-card').first();
+   const bounds=await first.boundingBox();assert.ok(bounds.y>=0&&bounds.y+bounds.height<=280,'Whole card must fit embedded display: '+panel);
+   for(const button of await first.locator(':scope > button').all()){
+    const box=await button.boundingBox();assert.ok(box.y>=0&&box.y+box.height<=280,'Action must stay in view: '+panel);
+   }
+   const last=ops.locator('#machine-panel-'+panel+' .operation-card').last();await last.scrollIntoViewIfNeeded();
+   const box=await last.boundingBox();assert.ok(box.y>=0&&box.y+box.height<=280,'Horizontal scrolling must not clip cards');
+  }
+  await ops.locator('#machine-panel-calibration details summary').first().click();
+  await ops.locator('#operation-instructions[open]').waitFor();await ops.getByRole('button',{name:'Close instructions'}).click();
+  await ops.locator('.nav [data-view=console]').tap();
+  assert.ok((await ops.locator('#operation-history').textContent()).includes('M17'));
+
   await ops.close();
   console.log('Six HMI routes, persistent settings, manual preview, safe wake, gallery filtering and diagnostics passed');
  }finally{await browser.close();}
