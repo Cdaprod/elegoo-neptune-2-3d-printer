@@ -81,6 +81,7 @@ const fs=require('node:fs');
   const motor=ops.locator('[data-macro-id=motors_enable] button').first();await motor.waitFor();
   await ops.waitForFunction(()=>document.querySelectorAll('#operation-history>article').length===3);
   assert.deepEqual(await ops.locator('#operation-history>article').evaluateAll(nodes=>nodes.map(n=>n.id)),['operation-log-saved-3','operation-log-saved-2','operation-log-saved-1'],'Merged existing history stays newest first');
+  assert.equal(await ops.locator('#motion-jog-controls').count(),1,'Concurrent catalog loading must not duplicate Motion');
   assert.equal(await ops.locator('#control-cards .axis-controller').count(),3,'One controller per axis');
   assert.equal(await ops.locator('#control-cards .axis-direction').count(),6,'Directions remain separate targets');
   assert.equal(await ops.locator('.action-tile[data-macro-id^=jog_]').count(),0);

@@ -1718,7 +1718,13 @@
         });
         document.querySelectorAll(".machine-panel").forEach((panel) => panel.classList.toggle("active", panel.id === `machine-panel-${name}`));
       }
+      let catalogLoading = null;
       async function loadCatalog() {
+        if (catalogLoading) return catalogLoading;
+        catalogLoading = loadCatalogOnce();
+        try { return await catalogLoading; } finally { catalogLoading = null; }
+      }
+      async function loadCatalogOnce() {
         if (state.catalog) return;
         try {
           state.catalog = await api("/api/control/catalog");
