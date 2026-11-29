@@ -84,6 +84,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def respond(self, status, payload):
+        # Completion is observable by the client only after resource cleanup.
+        # Otherwise a subsequent valid upload can race a finished handler's slot.
+        finish = getattr(self, "_finish_upload", None)
+        if finish:
+            finish()
         data = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -147,6 +152,20 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.slots.acquire(blocking=False):
             return self.respond(429, {"error": "Receiver busy"})
         temporary = None
+        released = False
+
+        def finish_upload():
+            nonlocal released
+            if released:
+                return
+            released = True
+            try:
+                if temporary:
+                    Path(temporary).unlink(missing_ok=True)
+            finally:
+                self.server.slots.release()
+
+        self._finish_upload = finish_upload
         try:
             fd, temporary = tempfile.mkstemp(
                 prefix="receive-", suffix=".part", dir=self.server.partial
@@ -189,7 +208,8 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 except (OSError, ValueError, http.client.HTTPException):
                     return self.respond(
-                        502, {"error": "Canonical receipt unavailable; retry identical bytes"}
+                        502,
+                        {"error": "Canonical receipt unavailable; retry identical bytes"},
                     )
                 return self.respond(201, {**receipt, "transport": transport, "status": "archived"})
             # Transport-specific paths preserve independent provenance across sources.
@@ -255,9 +275,7 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             self.respond(400, {"error": "Upload interrupted or could not be persisted"})
         finally:
-            if temporary:
-                Path(temporary).unlink(missing_ok=True)
-            self.server.slots.release()
+            finish_upload()
 
 
 def main():
