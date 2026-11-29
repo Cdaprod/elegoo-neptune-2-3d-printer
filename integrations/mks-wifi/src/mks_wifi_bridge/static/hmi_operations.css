@@ -130,3 +130,16 @@ body.embedded-operations #view-machine.execution-unavailable.active{grid-templat
 body.embedded-operations #view-machine.execution-unavailable>.machine-notice{position:static;grid-row:1;padding:3px 8px;margin:0;align-items:center;overflow:hidden}
 body.embedded-operations #view-machine.execution-unavailable>.machine-notice strong{display:inline;margin-right:8px}
 body.embedded-operations #view-machine.execution-unavailable>.machine-panel{grid-row:2}
+
+/* Integrated masked-icon treatment; the footer remains a separate touch target. */
+body.hmi-operations .operation-card.action-tile{padding:0;gap:0;grid-template-rows:28px minmax(0,1fr) 44px;background:#143044;border-color:#35546a}
+body.hmi-operations .action-tile .operation-head{padding:5px 10px 0;z-index:1}
+body.hmi-operations .action-tile .operation-category{letter-spacing:.12em;font-size:10px;text-transform:uppercase;color:#adc9da}
+body.hmi-operations .action-tile>.operation-primary{position:relative;overflow:hidden;border:0;border-radius:0;background:linear-gradient(135deg,#143044,#1a3b4d);align-items:flex-start;justify-content:flex-end;padding:12px;gap:4px;text-align:left;isolation:isolate}
+body.hmi-operations .action-tile .operation-primary-icon{position:absolute;right:-18px;top:-26px;font-size:172px;line-height:1;color:#68c9f3;opacity:.25;pointer-events:none;z-index:-1}
+body.hmi-operations .operation-primary-label{font-size:24px;font-weight:700;line-height:1.15;text-wrap:balance;text-shadow:0 1px 5px #102737}
+body.hmi-operations .operation-primary-subtitle{font-size:13px;font-weight:400;color:#aac6d7}
+body.hmi-operations .action-tile>.operation-secondary{border:0;border-top:1px solid #35546a;border-radius:0;background:#0d2030;text-align:left;justify-content:space-between;padding:0 12px;font-weight:400}
+body.hmi-operations .operation-secondary::after{content:'›';font-size:28px;color:#82d4fa}
+body.hmi-operations .action-tile>.operation-primary:disabled{background:#182c3b;color:#c4d4df}
+body.hmi-operations .action-tile>.operation-primary:focus-visible,body.hmi-operations .action-tile>.operation-secondary:focus-visible{outline:2px solid #88d8ff;outline-offset:-3px}

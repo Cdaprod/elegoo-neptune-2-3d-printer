@@ -1596,7 +1596,14 @@
         symbol.className = 'operation-primary-icon'; symbol.setAttribute('aria-hidden', 'true');
         symbol.textContent = icon || '◈';
         const name = document.createElement('span'); name.textContent = label;
+        name.className = 'operation-primary-label';
         primary.append(symbol, name);
+        if (/^Home (X|Y|Z|All)$/.test(label)) {
+          categoryLabel.textContent = label === 'Home All' ? 'XYZ AXES' : label.slice(5) + ' AXIS';
+          const subtitle = document.createElement('span');
+          subtitle.className = 'operation-primary-subtitle'; subtitle.textContent = 'Return to origin';
+          primary.append(subtitle);
+        }
         const secondary = card.querySelector('.operation-preview');
         if (secondary) secondary.classList.add('operation-secondary');
       }
