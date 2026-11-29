@@ -662,7 +662,7 @@
           <div id="macro-cards" class="catalog-grid"></div>
         </div>
         <div class="machine-panel" id="machine-panel-calibration" role="tabpanel">
-          <div class="machine-notice"><span aria-hidden="true">ⓘ</span><div><strong>Calibration files come from OrcaSlicer</strong>This dashboard does not generate or start test prints. These cards are workflow pointers; a sliced file and operator review are required upstream.</div></div>
+          <div class="machine-notice"><span aria-hidden="true">ⓘ</span><div><strong>Calibration files come from OrcaSlicer</strong>Prepare and slice tests in OrcaSlicer. Choose a reviewed printer-SD file below, then review and explicitly confirm the print action. No file is generated or started automatically.</div></div>
           <div id="calibration-cards" class="catalog-grid"></div>
         </div>
       </section>
@@ -692,7 +692,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="auth-dialog"><form id="auth-form"><h2>Local access token</h2><p>This dashboard is in LAN mode. Enter the token configured on the Mac to open a temporary local session.</p><label for="auth-token">Access token</label><input id="auth-token" type="password" autocomplete="current-password" required><p id="auth-feedback" role="alert" aria-live="polite"></p><div class="dialog-actions"><button class="btn" type="submit">Connect dashboard</button></div></form></dialog>
   <dialog id="macro-dialog"><form id="macro-form"><h2 id="macro-dialog-title">Review operation</h2><p id="macro-dialog-description"></p><div id="macro-parameters" class="preview-form"></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-macro">Cancel</button><button class="btn" type="submit">Review exact commands</button></div></form></dialog>
-  <dialog id="execute-dialog"><form id="execute-form"><h2 id="execute-title">Confirm machine operation</h2><p id="execute-description">Review the exact operation before continuing.</p><div class="execute-command-box"><strong>Exact command sequence</strong><pre id="execute-commands"></pre></div><p id="execute-readiness" class="disabled-note"></p><ul id="execute-requirements" class="workflow-list"></ul><label id="execute-clear-path-label" style="display:flex;gap:8px;align-items:flex-start"><input id="execute-clear-path" type="checkbox" style="width:auto;margin:0">The axis travel path is clear.</label><label id="execute-first-layer-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-first-layer-confirmed" type="checkbox" style="width:auto;margin:0">I reviewed this exact G-code file and confirm it contains only the intended first layer. The M20 listing cannot verify its contents.</label><label id="execute-axis-home-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-axis-home" type="checkbox" style="width:auto;margin:0"><span id="execute-axis-home-text"></span></label><label id="execute-gantry-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-gantry-supported" type="checkbox" style="width:auto;margin:0">The gantry is mechanically supported before motor release.</label><div id="execute-guided-workflow" class="guided-session" hidden></div><div class="machine-notice"><span aria-hidden="true">⚠</span><div><strong>Physical completion is reported only when evidence exists</strong>A transport acknowledgment is a controller reply, not a position measurement. Cancellation is not an emergency stop.</div></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-execute">Back</button><button class="btn" type="button" id="execute-start-guided" hidden>Open guided steps</button><button class="btn" type="button" id="execute-arm-inline" hidden>Arm Operator Mode</button><button class="btn primary" type="submit" id="confirm-execute">Run action</button></div></form></dialog>
+  <dialog id="execute-dialog"><form id="execute-form"><h2 id="execute-title">Confirm machine operation</h2><p id="execute-description">Review the exact operation before continuing.</p><div class="execute-command-box"><strong>Exact command sequence</strong><pre id="execute-commands"></pre></div><p id="execute-readiness" class="disabled-note"></p><ul id="execute-requirements" class="workflow-list"></ul><label id="execute-clear-path-label" style="display:flex;gap:8px;align-items:flex-start"><input id="execute-clear-path" type="checkbox" style="width:auto;margin:0">The axis travel path is clear.</label><label id="execute-first-layer-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-first-layer-confirmed" type="checkbox" style="width:auto;margin:0">I reviewed this exact G-code file and confirm it contains only the intended first layer. The M20 listing cannot verify its contents.</label><label id="execute-axis-home-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-axis-home" type="checkbox" style="width:auto;margin:0"><span id="execute-axis-home-text"></span></label><label id="execute-gantry-label" style="display:flex;gap:8px;align-items:flex-start" hidden><input id="execute-gantry-supported" type="checkbox" style="width:auto;margin:0">The gantry is mechanically supported before motor release.</label><div id="execute-guided-workflow" class="guided-session" hidden></div><div class="machine-notice"><span aria-hidden="true">⚠</span><div><strong>Physical completion is reported only when evidence exists</strong>OctoPrint acceptance means queued dispatch, not a firmware reply or position measurement. Observe motion before confirming its result. Cancellation is not an emergency stop.</div></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-execute">Back</button><button class="btn" type="button" id="execute-start-guided" hidden>Open guided steps</button><button class="btn" type="button" id="execute-arm-inline" hidden>Arm Operator Mode</button><button class="btn primary" type="submit" id="confirm-execute">Run action</button></div></form></dialog>
   <dialog id="arm-dialog"><form id="arm-form"><h2>Arm Operator Mode</h2><p>Uses your existing dashboard sign-in; no separate control credential is needed. Operator Mode stays armed until you disarm it or the service restarts. Each action still requires an explicit confirmation and fresh safety checks.</p><label style="display:flex;gap:8px;align-items:flex-start"><input id="arm-attended" type="checkbox" required style="width:auto;margin:0">I am physically beside and monitoring the printer.</label><label style="display:flex;gap:8px;align-items:flex-start"><input id="arm-power-switch" type="checkbox" required style="width:auto;margin:0">The printer power switch is within reach.</label><label style="display:flex;gap:8px;align-items:flex-start"><input id="arm-no-clients" type="checkbox" required style="width:auto;margin:0">Other printer clients are disconnected.</label><div class="dialog-actions"><button class="btn" type="button" id="cancel-arm">Cancel</button><button class="btn primary" type="submit" id="confirm-arm">Arm Operator Mode</button></div></form></dialog>
   <dialog id="motion-query-dialog"><form id="motion-query-form"><h2>Read-only position query</h2><p>This sends exactly one <code>M114</code> and reads the firmware's reported position. It does not move or home axes, but support on this firmware is still unverified.</p><label for="motion-query-confirmation">Type M114 exactly</label><input id="motion-query-confirmation" autocomplete="off" required><div class="dialog-actions"><button class="btn" type="button" id="cancel-motion-query">Cancel</button><button class="btn primary" type="submit" id="submit-motion-query">Request position sample</button></div></form></dialog>
   <dialog id="sd-upload-dialog"><form id="sd-upload-form"><h2>Upload G-code to printer SD</h2><p>This writes one file to the printer over its MKS WiFi HTTP endpoint. The installed firmware’s upload support is not verified. Do not upload while printing. After an HTTP response, refresh M20 and verify the file; do not assume transfer completion.</p><label for="sd-upload-confirmation">Type the exact phrase shown</label><input id="sd-upload-confirmation" autocomplete="off" required><label><input type="checkbox" id="sd-upload-attended" required> I am beside the printer.</label><label><input type="checkbox" id="sd-upload-switch" required> The power switch is reachable.</label><label><input type="checkbox" id="sd-upload-clients" required> Other printer clients are disconnected.</label><div class="dialog-actions"><button class="btn" type="button" id="sd-upload-cancel">Cancel</button><button class="btn primary" type="submit" id="sd-upload-submit">Confirm upload</button></div></form></dialog>
@@ -918,10 +918,12 @@
       function renderOctoprintControls() {
         const mode = state.snapshot?.printer_backend === "octoprint";
         $("octoprint-control-panel").hidden = !mode;
-        $("control-cards").hidden = mode;
+        $("control-cards").hidden = mode && !state.catalog?.control?.configured;
         if (!mode) return;
-        for (const button of document.querySelectorAll("[data-octoprint-operation]"))
+        for (const button of document.querySelectorAll("[data-octoprint-operation]")) {
+          button.hidden=Boolean(state.catalog?.control?.configured&&button.dataset.octoprintOperation.startsWith('home_'));
           button.disabled = !octoprintEligible(button.dataset.octoprintOperation);
+        }
         if (state.octoprintCapabilities?.enabled === false)
           $("octoprint-control-status").textContent = "Server controls disabled: NEPTUNE_OCTOPRINT_CONTROLS_ENABLED=false.";
       }
@@ -1140,7 +1142,9 @@
         const evidence = operation.physical_completion_confirmed
           ? "Physical result observed"
           : operation.state === "transport_acknowledged"
-            ? "Controller acknowledged · physical result not independently measured"
+            ? (commandResults.some(r=>r.acknowledgment_source==='octoprint_queue')
+              ? "Accepted by OctoPrint queue · firmware and physical completion unverified"
+              : "Controller acknowledged · physical result not independently measured")
             : operation.error ? esc(operation.error) : "Waiting for command result";
         const temps=(sample)=>{const nozzle=sample?.nozzle_temperature?.value,bed=sample?.bed_temperature?.value;return Number.isFinite(nozzle)||Number.isFinite(bed)?`Nozzle ${Number.isFinite(nozzle)?`${Number(nozzle).toFixed(1)} °C`:"—"} · bed ${Number.isFinite(bed)?`${Number(bed).toFixed(1)} °C`:"—"}`:"";};
         const temperatureLine=operation.telemetry_after?`<p>Latest temperatures after reply · ${esc(temps(operation.telemetry_after))}</p>`:"";
@@ -1149,6 +1153,17 @@
           ? `<details><summary>View command details · ${commands.length} command${commands.length === 1 ? "" : "s"} · ${esc(resultSummary)}</summary>${commands.length ? `<pre>${commandText}</pre>` : ""}${results ? `<div class="operation-result-lines">${results}</div>` : ""}</details>`
           : "";
         host.innerHTML = `<strong>${esc(operation.state.replaceAll("_", " "))}${commands.length ? ` · ${commands.length} commands` : ""}</strong>${commandPreview ? `<p>${esc(commandPreview)}</p>` : ""}<p>${esc(evidence)}</p>${temperatureLine}${estimateLine}${details}`;
+        if(operation.awaiting_operator_observation){
+          for(const [success,label] of [[true,'I observed the expected motion'],[false,'Motion failed or was unexpected']]){
+            const button=document.createElement('button');button.className='btn';button.textContent=label;
+            button.onclick=async()=>{button.disabled=true;try{
+              const result=await api('/api/control/operations/'+encodeURIComponent(operation.id)+'/observe',
+                {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({observed_success:success})});
+              renderOperation(result);await refreshControlAuthorization();
+            }catch(error){showToast(error.message);button.disabled=false;}};
+            host.append(button);
+          }
+        }
         if (detailsWereOpen) host.querySelector("details")?.setAttribute("open", "");
       }
       function renderOperation(operation) { renderOperationInline(operation); }
@@ -1664,6 +1679,13 @@
             const prerequisites = item.prerequisites.map((step) => `<li>${esc(step)}</li>`).join("");
             const states = (item.state_machine || []).map((step) => `<li>${esc(step)}</li>`).join("");
             card.innerHTML = `<div class="operation-head"><div class="operation-icon" aria-hidden="true">▧</div><span class="tag">OrcaSlicer workflow</span></div><h3>${esc(item.name)}</h3><p>${esc(item.description)}</p><div class="operation-meta"><span class="tag">Manual review</span><span class="tag">No file generated</span></div><details class="operation-steps"><summary>Preparation steps</summary><ol class="workflow-list">${steps}</ol><h4>Prerequisites</h4><ul class="workflow-list">${prerequisites}</ul><h4>Workflow states</h4><ol class="workflow-list">${states}</ol></details><div class="disabled-note">${esc(item.cancellation)} This dashboard does not export G-code or start a print.</div>`;
+            const launch=document.createElement('button');launch.className='btn primary';
+            launch.textContent='Choose reviewed printer-SD test';
+            launch.addEventListener('click',()=>{
+              const macro=state.catalog.macros.find(m=>m.id===(item.id==='first_layer'?'print_first_layer_sd':'start_sd_print'));
+              if(macro)openMacroDialog(macro,false,card);
+            });
+            card.append(launch);
             $("calibration-cards").append(card);
             card.querySelectorAll(".operation-steps ol li").forEach((step) => {
               const checkbox = document.createElement("input");

@@ -29,6 +29,32 @@ G-code, with a shaded geometry preview and a bundled Three.js orbit inspector.
 The root stack reads existing OctoPrint uploads through a read-only volume; no manual
 extra port or frontend service is needed. See [gallery details](gcode-fabrication-gallery.md).
 
+## Operations with OctoPrint USB ownership
+
+`NEPTUNE_OCTOPRINT_CONTROLS_ENABLED=true` enables the existing fixed motor controls,
+macros and guided workflows through OctoPrint. Keep
+`NEPTUNE_CONTROL_EXECUTION_ENABLED=false` in the OctoPrint Compose profile: that
+switch controls the direct MKS transport, which remains unused. After every service
+restart, open Operations and explicitly **Arm Operator Mode**. Review each action
+and its confirmation; enabling software controls never sends a command by itself.
+
+OctoPrint HTTP acceptance means queued dispatch, not firmware acknowledgment or
+physical completion. For home/jog operations, inspect the printer and record the
+expected or unexpected result using the operation's observation buttons. Further
+operations remain blocked until that observation; no home coordinate is inferred
+from HTTP acceptance. Releasing motors invalidates previous home references.
+Timeouts are uncertain and are never automatically retried.
+
+Calibration cards remain OrcaSlicer preparation workflows. **Choose reviewed
+printer-SD test** opens the existing file picker and guarded print confirmation.
+Use a previously sliced test for this printer/material; the first-layer workflow
+requires explicit confirmation that the selected file contains only one layer.
+This does not download SD contents, slice a model or generate a calibration file.
+Local archived G-code continues through gallery/Print Bay delivery independently.
+SD start uses the exact file's atomic select-and-print request, never an unbound
+"start current job" call. File API origins are negotiated from OctoPrint version:
+`sdcard` for 1.x and `printer` for the installed 2.0.2.
+
 ## Touchscreen recovery
 
 The dedicated kiosk launcher disables browser pinch zoom and restores page scale

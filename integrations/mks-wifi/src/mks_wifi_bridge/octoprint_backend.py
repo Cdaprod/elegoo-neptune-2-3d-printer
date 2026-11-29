@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
@@ -289,6 +290,9 @@ class OctoPrintBackend:
         body = allowed.get((endpoint, command))
         if body is None:
             raise ValueError("Unsupported OctoPrint control operation")
+        return {**self._post_json_sync(endpoint, body), "operation": command}
+
+    def _post_json_sync(self, endpoint, body):
         request = Request(
             self.base_url + endpoint,
             data=json.dumps(body).encode("utf-8"),
@@ -303,7 +307,7 @@ class OctoPrintBackend:
             with self._opener.open(request, timeout=self.timeout) as response:
                 if response.status not in {200, 201, 202, 204}:
                     raise OctoPrintError("OctoPrint rejected the control request")
-            return {"accepted": True, "operation": command}
+            return {"accepted": True, "endpoint": endpoint}
         except HTTPError as exc:
             if exc.code in {401, 403}:
                 raise OctoPrintError("OctoPrint control authorization failed") from None
@@ -312,6 +316,36 @@ class OctoPrintBackend:
             raise OctoPrintError(f"OctoPrint control returned HTTP {exc.code}") from None
         except (OSError, URLError, TimeoutError):
             raise OctoPrintError("OctoPrint control request failed or timed out") from None
+
+    async def submit_fixed_command(self, command):
+        from .executor import _COMMAND_PATTERN
+
+        if not _COMMAND_PATTERN.fullmatch(command) or command.startswith(
+            ("M23", "M24", "M25", "M524")
+        ):
+            raise ValueError("Not a supported fixed command")
+        return await asyncio.to_thread(
+            self._post_json_sync, "/api/printer/command", {"command": command}
+        )
+
+    async def select_sd_file(self, filename, *, start=False):
+        from urllib.parse import quote
+
+        if not filename or filename.startswith((".", "/")) or ".." in filename or "\\" in filename:
+            raise ValueError("Invalid printer SD path")
+        storage = getattr(self, "_file_api_storage", None)
+        if storage is None:
+            version = await self.get("/api/version")
+            match = re.match(r"^([12])\.", str(version.get("server", "")))
+            if match is None:
+                raise OctoPrintError("Cannot identify a supported OctoPrint file API version")
+            storage = "printer" if match[1] == "2" else "sdcard"
+            self._file_api_storage = storage
+        return await asyncio.to_thread(
+            self._post_json_sync,
+            "/api/files/" + storage + "/" + quote(filename, safe=""),
+            {"command": "select", "print": start},
+        )
 
     async def execute_control(self, operation: str) -> dict[str, Any]:
         endpoint = "/api/printer/printhead" if operation.startswith("home_") else "/api/job"

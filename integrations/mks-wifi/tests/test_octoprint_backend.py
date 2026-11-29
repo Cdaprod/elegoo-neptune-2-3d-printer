@@ -27,6 +27,8 @@ class StubBackend(OctoPrintBackend):
         self.calls.append(endpoint)
         if self.disconnected:
             raise OctoPrintError("OctoPrint disconnected")
+        if endpoint == "/api/version":
+            return {"server": "1.11.0"}
         if endpoint == "/api/connection":
             return {"current": {"state": "Operational", "port": "remote://mks:8080"}}
         if endpoint == "/api/printer":
@@ -349,3 +351,211 @@ def test_active_content_identity_is_optional_and_never_filename_matching(case):
     identity = result["content_identity"]
     assert (identity["status"] == "available") == (case == "verified")
     assert all(endpoint.startswith("/api/") for endpoint in backend.calls)
+
+
+def test_shared_operations_use_octoprint_queue_without_native_connections(monkeypatch, tmp_path):
+    from mks_wifi_bridge.executor import OctoPrintCommandTransport
+
+    monkeypatch.setenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "true")
+    monkeypatch.setenv("NEPTUNE_COMMAND_HISTORY_PATH", str(tmp_path / "commands.json"))
+    monkeypatch.setenv("NEPTUNE_CAPABILITY_REGISTRY_PATH", str(tmp_path / "registry.json"))
+    monkeypatch.setattr("asyncio.open_connection", forbidden_mks)
+    backend = StubBackend()
+    posts = []
+    backend._post_json_sync = lambda endpoint, body: (
+        posts.append((endpoint, body)) or {"accepted": True}
+    )
+    service = make_service(backend)
+    app = create_app(
+        service, auth_token="test-token", timeline=MotionTimeline(tmp_path / "timeline.db")
+    )
+    headers = {"Authorization": "Bearer test-token"}
+    with TestClient(app) as client:
+        # Deterministic fresh cached state. No physical commands or extra client.
+        service.telemetry["print_active"] = {"status": "available", "value": False}
+        catalog = client.get("/api/control/catalog", headers=headers).json()
+        assert catalog["control"]["configured"] is True
+        assert catalog["control"]["session_armed"] is False
+        assert isinstance(app.state.command_executor.transport_factory(), OctoPrintCommandTransport)
+        arm = client.post(
+            "/api/control/arm",
+            json={
+                "confirmation": "ENABLE OPERATOR MODE",
+                "attended": True,
+                "power_switch_reachable": True,
+                "no_competing_clients": True,
+            },
+            headers=headers,
+        )
+        assert arm.status_code == 200, arm.text
+        macro = next(m for m in catalog["macros"] if m["id"] == "motors_enable")
+        rejected = client.post(
+            "/api/control/execute", json={"macro_id": "motors_enable"}, headers=headers
+        )
+        assert rejected.status_code in {409, 422}
+        assert posts == []
+        response = client.post(
+            "/api/control/execute",
+            json={
+                "macro_id": "motors_enable",
+                "confirmation": macro["name"],
+                "attended": True,
+                "no_competing_clients": True,
+                "power_switch_reachable": True,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 202, response.text
+        import time
+
+        for _ in range(100):
+            operation = client.get(
+                "/api/control/operations/" + response.json()["id"], headers=headers
+            ).json()
+            if operation["state"] not in {"running", "queued"}:
+                break
+            time.sleep(0.01)
+        assert operation["state"] == "transport_acknowledged", operation
+        assert posts == [("/api/printer/command", {"command": "M17"})]
+        assert operation["command_results"][0]["firmware_acknowledged"] is False
+        assert operation["physical_completion_confirmed"] is False
+        home = next(m for m in catalog["macros"] if m["id"] == "home_x")
+        response = client.post(
+            "/api/control/execute",
+            json={
+                "macro_id": "home_x",
+                "confirmation": home["name"],
+                "attended": True,
+                "no_competing_clients": True,
+                "power_switch_reachable": True,
+                "clear_travel_path": True,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 202, response.text
+        for _ in range(100):
+            operation = client.get(
+                "/api/control/operations/" + response.json()["id"], headers=headers
+            ).json()
+            if operation["state"] not in {"running", "queued"}:
+                break
+            time.sleep(0.01)
+        assert operation["awaiting_operator_observation"] is True
+        assert "x" not in app.state.command_executor.homed_axes
+        observed = client.post(
+            "/api/control/operations/" + operation["id"] + "/observe",
+            json={"observed_success": True},
+            headers=headers,
+        )
+        assert observed.status_code == 200, observed.text
+        assert "x" in app.state.command_executor.homed_axes
+        release = next(m for m in catalog["macros"] if m["id"] == "motors_disable")
+        response = client.post(
+            "/api/control/execute",
+            json={
+                "macro_id": release["id"],
+                "confirmation": release["name"],
+                "gantry_supported": True,
+                "attended": True,
+                "no_competing_clients": True,
+                "power_switch_reachable": True,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 202, response.text
+        for _ in range(100):
+            operation = client.get(
+                "/api/control/operations/" + response.json()["id"], headers=headers
+            ).json()
+            if operation["state"] not in {"running", "queued"}:
+                break
+            time.sleep(0.01)
+        assert not app.state.command_executor.homed_axes
+        assert app.state.command_executor.axis_positions_mm["x"] is None
+        listing = client.get("/api/printer/sdcard?refresh=true", headers=headers)
+        assert listing.status_code == 200
+        first_layer = next(m for m in catalog["macros"] if m["id"] == "print_first_layer_sd")
+        preview = client.post(
+            "/api/control/preview",
+            json={"macro_id": first_layer["id"], "parameters": {"filename": "sd.gco"}},
+            headers=headers,
+        )
+        assert preview.status_code == 200, preview.text
+        payload = {
+            "macro_id": first_layer["id"],
+            "parameters": {"filename": "sd.gco"},
+            "confirmation": first_layer["name"],
+            "attended": True,
+            "no_competing_clients": True,
+            "power_switch_reachable": True,
+        }
+        before = len(posts)
+        rejected = client.post("/api/control/execute", json=payload, headers=headers)
+        assert rejected.status_code == 422
+        assert len(posts) == before
+        payload["first_layer_contents_confirmed"] = True
+        response = client.post("/api/control/execute", json=payload, headers=headers)
+        assert response.status_code == 202, response.text
+        for _ in range(100):
+            operation = client.get(
+                "/api/control/operations/" + response.json()["id"], headers=headers
+            ).json()
+            if operation["state"] not in {"running", "queued"}:
+                break
+            time.sleep(0.01)
+        assert operation["state"] == "transport_acknowledged", operation
+        assert posts[-2:] == [
+            ("/api/files/sdcard/sd.gco", {"command": "select", "print": False}),
+            ("/api/files/sdcard/sd.gco", {"command": "select", "print": True}),
+        ]
+        assert not operation["physical_completion_confirmed"]
+        client.post("/api/control/disarm", headers=headers)
+        assert not client.get("/api/control/catalog", headers=headers).json()["control"][
+            "session_armed"
+        ]
+
+
+@pytest.mark.parametrize(("server", "storage"), [("1.11.0", "sdcard"), ("2.0.2", "printer")])
+def test_fixed_octoprint_transport_sd_job_mapping_and_unknown_outcome(server, storage):
+    from mks_wifi_bridge.executor import CommandTransportError, OctoPrintCommandTransport
+
+    backend = StubBackend()
+    posts = []
+    backend._post_json_sync = lambda endpoint, body: (
+        posts.append((endpoint, body)) or {"accepted": True}
+    )
+
+    original_get = backend.get
+
+    async def version_get(endpoint):
+        return {"server": server} if endpoint == "/api/version" else await original_get(endpoint)
+
+    backend.get = version_get
+
+    async def scenario():
+        transport = OctoPrintCommandTransport(backend)
+        await transport.connect()
+        await transport.send("M23 TEST.gco")
+        await transport.send("M24")
+        assert posts == [
+            ("/api/files/" + storage + "/TEST.gco", {"command": "select", "print": False}),
+            ("/api/files/" + storage + "/TEST.gco", {"command": "select", "print": True}),
+        ]
+        with pytest.raises(CommandTransportError) as invalid:
+            await transport.send("M112")
+        assert not invalid.value.sent
+        with pytest.raises(ValueError):
+            await backend.select_sd_file("../secret.gcode")
+
+        def timeout(endpoint, body):
+            posts.append((endpoint, body))
+            raise TimeoutError()
+
+        backend._post_json_sync = timeout
+        with pytest.raises(CommandTransportError) as failed:
+            await transport.send("M17")
+        assert failed.value.sent
+        assert len(posts) == 3  # No automatic retry after ambiguous dispatch.
+        await transport.close()
+
+    asyncio.run(scenario())

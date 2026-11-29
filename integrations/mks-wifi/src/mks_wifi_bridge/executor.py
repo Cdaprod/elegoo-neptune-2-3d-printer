@@ -80,6 +80,50 @@ class CommandTransport(Protocol):
     async def close(self) -> None: ...
 
 
+class OctoPrintCommandTransport:
+    """Submit fixed commands through the sole owner; HTTP acceptance is not firmware ack."""
+
+    def __init__(self, backend):
+        self.backend = backend
+        self.sd_selected = None
+
+    async def connect(self):
+        pass  # Existing authenticated HTTP client; never open a printer connection.
+
+    async def close(self):
+        pass
+
+    async def send(self, command):
+        if not _COMMAND_PATTERN.fullmatch(command):
+            raise CommandTransportError("Generated command failed the allowlist", sent=False)
+        try:
+            if command.startswith("M23 "):
+                await self.backend.select_sd_file(command[4:])
+                self.sd_selected = command[4:]
+            elif command in {"M24", "M25", "M524"}:
+                if command == "M24" and self.sd_selected:
+                    # SD selection is asynchronous in OctoPrint. Bind print start to
+                    # this exact file; /api/job start could run a previously loaded job.
+                    await self.backend.select_sd_file(self.sd_selected, start=True)
+                else:
+                    await self.backend.execute_control(
+                        {"M24": "resume", "M25": "pause", "M524": "cancel"}[command]
+                    )
+            else:
+                await self.backend.submit_fixed_command(command)
+        except Exception as exc:
+            raise CommandTransportError(
+                "OctoPrint dispatch failed; outcome may be unknown; do not retry automatically",
+                sent=True,
+            ) from exc
+        return {
+            "acknowledged": True,
+            "acknowledgment_source": "octoprint_queue",
+            "firmware_acknowledged": False,
+            "note": "OctoPrint accepted dispatch; physical completion is unverified.",
+        }
+
+
 class MksTcpCommandTransport:
     """Line-based MKS TCP command session; caller must hold PrinterService.io_lock."""
 
@@ -393,6 +437,7 @@ class CommandExecutor:
         extrusion_min_temperature_c: float | None = None,
         history_path: str | Path | None = None,
         capability_registry: CapabilityRegistry | None = None,
+        backend_name: str = "mks",
     ) -> None:
         if timeout <= 0 or timeout > 600:
             raise ValueError("command timeout must be between 0 and 600 seconds")
@@ -407,6 +452,7 @@ class CommandExecutor:
             and not 150 <= extrusion_min_temperature_c <= 260
         ):
             raise ValueError("verified extrusion minimum must be in 150..260 °C")
+        self.backend_name = backend_name
         self.enabled = enabled
         self.verified_commands = verified_commands
         self.verified_macros = verified_macros
@@ -579,8 +625,9 @@ class CommandExecutor:
                 item["id"] for item in self.capability_registry.list() if item["commissionable"]
             ],
             "transport": (
-                "MKS raw TCP line protocol; command acknowledgments are not proof "
-                "of physical completion"
+                "OctoPrint queue acceptance; not firmware acknowledgment or physical completion"
+                if self.backend_name == "octoprint"
+                else "MKS raw TCP line protocol; acknowledgment is not proof of physical completion"
             ),
             "blocked_reason": None
             if self.execution_enabled
@@ -639,6 +686,11 @@ class CommandExecutor:
         """Explain the server-side gate without equating readiness with execution."""
         if not self.enabled:
             return {"status": "not_enabled", "reason": "Server execution is disabled."}
+        if self.backend_name == "octoprint" and self.pending_axes:
+            return {
+                "status": "awaiting_observation",
+                "reason": "Observe queued motion and record its result before another operation.",
+            }
         if not commands:
             return {"status": "not_implemented", "reason": "No fixed command sequence exists."}
         macro = next((item for item in MACROS if item.id == macro_id), None)
@@ -923,7 +975,9 @@ class CommandExecutor:
                     else ["x", "y", "z"]
                 )
                 for axis in observed_axes:
-                    if commissioning and axis in self.pending_axes:
+                    if (
+                        commissioning or self.backend_name == "octoprint"
+                    ) and axis in self.pending_axes:
                         raise ExecutionBlocked(
                             f"{axis.upper()} has an operation awaiting operator observation."
                         )
@@ -931,7 +985,9 @@ class CommandExecutor:
                     self.axis_positions_mm[axis] = None
             elif macro_id.startswith("jog_"):
                 _, axis, _direction = macro_id.split("_")
-                if commissioning and axis in self.pending_axes:
+                if (
+                    commissioning or self.backend_name == "octoprint"
+                ) and axis in self.pending_axes:
                     raise ExecutionBlocked(
                         f"{axis.upper()} has an operation awaiting operator observation."
                     )
@@ -971,7 +1027,8 @@ class CommandExecutor:
                 commands=commands,
                 telemetry_before=state,
                 observed_axes=observed_axes,
-                observation_required=commissioning,
+                observation_required=commissioning
+                or (self.backend_name == "octoprint" and bool(observed_axes)),
                 commissioning=commissioning,
                 mode="commissioning" if commissioning else "operator",
                 parameters=dict(parameters),
@@ -1055,6 +1112,13 @@ class CommandExecutor:
                     operation.last_dispatched_at = dispatched_at
                     self._persist_operation(operation)
                     try:
+                        if command in {"M18", "M84"}:
+                            # Released axes can move by hand; their old home is unsafe
+                            # even if the dispatch subsequently times out.
+                            self.homed_axes.clear()
+                            self.axis_reference_observations.clear()
+                            for axis in self.axis_positions_mm:
+                                self.axis_positions_mm[axis] = None
                         result = await asyncio.wait_for(
                             transport.send(command), timeout=self.timeout
                         )
@@ -1139,9 +1203,13 @@ class CommandExecutor:
                     operation.transport_acknowledged = True
                     operation.state = "transport_acknowledged"
                     operation.error = None
-                    if not operation.commissioning and (
-                        operation.macro_id.startswith("home_")
-                        or operation.macro_id == "neptune_3_axis_orbital_dance"
+                    if (
+                        not operation.commissioning
+                        and self.backend_name != "octoprint"
+                        and (
+                            operation.macro_id.startswith("home_")
+                            or operation.macro_id == "neptune_3_axis_orbital_dance"
+                        )
                     ):
                         for axis in operation.observed_axes:
                             self.homed_axes.add(axis)
@@ -1154,6 +1222,7 @@ class CommandExecutor:
                             }
                     elif (
                         not operation.commissioning
+                        and self.backend_name != "octoprint"
                         and operation.macro_id.startswith("jog_")
                         and operation.planned_axis is not None
                     ):
@@ -1187,7 +1256,12 @@ class CommandExecutor:
                 except Exception:
                     pass
             operation.telemetry_after = None
-            if operation.observed_axes and operation.state == "outcome_unknown":
+            if operation.observed_axes and (
+                operation.state == "outcome_unknown"
+                or (
+                    self.backend_name == "octoprint" and operation.state != "transport_acknowledged"
+                )
+            ):
                 for axis in operation.observed_axes:
                     self.pending_axes.discard(axis)
                     self.homed_axes.discard(axis)

@@ -9,7 +9,7 @@ const fs=require('node:fs');
   const errors=[],writes=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{if(r.url().includes('/api/')&&!['GET','HEAD'].includes(r.method()))writes.push(r.method()+' '+r.url());});
-  await page.goto('http://127.0.0.1:8000/hmi',{waitUntil:'domcontentloaded'});
+  await page.goto((process.env.HMI_BASE_URL||'http://127.0.0.1:8000')+'/hmi',{waitUntil:'domcontentloaded'});
   await page.locator('#hmi-ambience[data-renderer=ready] canvas').waitFor();
   for(const name of ['overview','print-bay','models','observations','controls','settings']){
    await page.locator('nav [data-go='+name+']').click();
@@ -58,6 +58,32 @@ const fs=require('node:fs');
   assert.deepEqual(writes,[]);
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollHeight>innerHeight||document.documentElement.scrollWidth>innerWidth),false);
+  // Backend-specific regression: OctoPrint mode must expose the shared guarded catalog.
+  const ops=await browser.newPage({viewport:{width:1280,height:400},hasTouch:true});
+  const opsWrites=[];ops.on('request',r=>{if(r.url().includes('/api/')&&!['GET','HEAD'].includes(r.method()))opsWrites.push(new URL(r.url()).pathname);});
+  await ops.route('**/api/printer/status',async route=>{
+   const response=await route.fetch(),data=await response.json();data.printer_backend='octoprint';
+   await route.fulfill({response,json:data});
+  });
+  await ops.route('**/api/control/catalog',async route=>{
+   const response=await route.fetch(),data=await response.json();data.printer_backend='octoprint';
+   data.control.configured=true;data.control.session_armed=false;
+   await route.fulfill({response,json:data});
+  });
+  await ops.route('**/api/printer/sdcard?refresh=true',route=>route.fulfill({json:{status:'available',entries:[{name:'reviewed-test.gcode',kind:'file',size_bytes:100}],local_index:{files:[]}}}));
+  await ops.goto((process.env.HMI_BASE_URL||'http://127.0.0.1:8000')+'/?presentation=hmi-operations&view=machine');
+  const motor=ops.locator('[data-macro-id=motors_enable] button');await motor.waitFor();
+  assert.equal(await ops.locator('#control-cards').isVisible(),true);
+  assert.equal(await ops.locator('#control-arm').isEnabled(),true);
+  await motor.click();await ops.locator('#execute-dialog[open]').waitFor();
+  assert.ok((await ops.locator('#execute-commands').textContent()).includes('M17'));
+  await ops.locator('#cancel-execute').click();
+  await ops.locator('[data-machine-panel=calibration]').click();
+  await ops.locator('#calibration-cards button').first().click();
+  await ops.locator('#macro-dialog[open]').waitFor();
+  assert.equal(await ops.locator('#parameter-filename').inputValue(),'reviewed-test.gcode');
+  assert.deepEqual(opsWrites,['/api/control/preview'],'Only non-actuating command preview is permitted');
+  await ops.close();
   console.log('Six HMI routes, persistent settings, manual preview, safe wake, gallery filtering and diagnostics passed');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

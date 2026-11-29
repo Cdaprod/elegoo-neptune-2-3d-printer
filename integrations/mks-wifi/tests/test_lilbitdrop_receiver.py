@@ -52,6 +52,7 @@ def test_wireless_http_to_completed_to_canonical_archive(tmp_path, monkeypatch):
             with pytest.raises(HTTPError) as error:
                 send(**bad)
             assert error.value.code == code
+            assert not list(server.partial.iterdir()), "Response preceded upload cleanup"
         assert not list(server.completed.iterdir())
         from concurrent.futures import ThreadPoolExecutor
 
