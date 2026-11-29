@@ -699,6 +699,7 @@
   <script>
     (() => {
       const $ = (id) => document.getElementById(id);
+      let catalogLoading = null;
       const state = { terminal: null, terminalPaused: false, terminalFilter: "all", terminalUpdated: null, snapshot: null, history: [], motion: null, selectedTime: null, diagnostics: null, sd: null, sdUpload: null, selectedSdFile: null, selectedUploadFile: null, catalog: null, pendingMacro: null, pendingCommissioning: false, pendingOriginCard: null, lastPreview: null, operationResults: {}, reopenPreviewAfterArm: false, operatorModeArmed: false, activeOperationId: null, range: 15, feedRange: 5, feedPanMs: 0, feedScrubMs: null, feedDemo: false, feedDemoData: null, feedSession: null, socket: null, retry: 1000, fallback: null, toastTimer: null, printHistory: null, octoprintCapabilities: null };
       let twinModulePromise = null;
       const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -1718,7 +1719,6 @@
         });
         document.querySelectorAll(".machine-panel").forEach((panel) => panel.classList.toggle("active", panel.id === `machine-panel-${name}`));
       }
-      let catalogLoading = null;
       async function loadCatalog() {
         if (catalogLoading) return catalogLoading;
         catalogLoading = loadCatalogOnce();
