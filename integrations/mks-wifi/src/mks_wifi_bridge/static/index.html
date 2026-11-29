@@ -1071,9 +1071,12 @@
         const card = [...document.querySelectorAll(".operation-card[data-macro-id]")].find((item) => item.dataset.macroId === operation.macro_id);
         const status=card?.querySelector('.operation-head .tag');
         if(status){status.textContent=({queued:'Queued',running:'Sending',transport_acknowledged:'Accepted',failed:'Failed',outcome_unknown:'Unknown',cancelled_before_next_command:'Cancelled'}[operation.state]||operation.state);status.title=operation.error||'Transport acceptance does not establish physical completion';}
+        if(status){status.setAttribute('aria-label',status.textContent);status.dataset.state=operation.state;}
         const history=$('operation-history');if(!history||!operation.id)return;
         let host=document.getElementById('operation-log-'+operation.id);
         if(!host){host=document.createElement('article');host.id='operation-log-'+operation.id;host.className='operation-inline-status';history.prepend(host);}
+        host.dataset.createdAt=operation.created_at||'';
+        [...history.children].sort((a,b)=>(b.dataset.createdAt||'').localeCompare(a.dataset.createdAt||'')||b.id.localeCompare(a.id)).forEach(entry=>history.append(entry));
         while(history.children.length>100)history.lastElementChild.remove();
         const detailsWereOpen = Boolean(host.querySelector("details")?.open);
         host.hidden = false;
@@ -1580,6 +1583,75 @@
       }
       function drawMotionCharts() { drawMotionPosition();drawMotionPosition("chart-home-motion","empty-home-motion");drawMotionFeedrate("chart-motion-feedrate","empty-motion-feedrate");drawMotionFeedrate("chart-home-feedrate","empty-home-feedrate",true);renderMotionActivity(); }
       function drawCharts() { drawChart($("chart-overview"),"empty-overview"); drawChart($("chart-temperature"),"empty-temperature"); drawMotionCharts(); }
+      let operationGlyphSequence = 0;
+      function operationGlyph(identity) {
+        const axis = /(?:home_|jog_)([xyz])/.exec(identity)?.[1];
+        const paths = {
+          x:'M10 50H90M28 30L8 50L28 70M72 30L92 50L72 70',
+          y:'M18 82L82 18M18 56V82H44M56 18H82V44',
+          z:'M50 10V90M30 28L50 8L70 28M30 72L50 92L70 72',
+          home:'M12 46L50 12L88 46V88H62V62H38V88H12Z',
+          temperature:'M42 60V20A8 8 0 0 1 16 0V60A22 22 0 1 1 42 60M50 36V76',
+          fan:'M50 50C8 46 16 10 40 18C54 22 54 38 50 50C54 8 90 16 82 40C78 54 62 54 50 50C92 54 84 90 60 82C46 78 46 62 50 50C46 92 10 84 18 60C22 46 38 46 50 50',
+          extrusion:'M24 16H76V42L62 58H38L24 42ZM38 58V72H62V58M50 80V94M30 94H70',
+          calibration:'M14 14H86V86H14ZM14 38H86M38 14V86M62 14V86M14 62H86',
+          generic:'M50 10L90 50L50 90L10 50ZM30 50H70M50 30V70'
+        };
+        const kind = axis || (/home/.test(identity)?'home':/temperature|preheat|cooldown/.test(identity)?'temperature':/fan/.test(identity)?'fan':/filament|purge/.test(identity)?'extrusion':/calibration/.test(identity)?'calibration':'generic');
+        const id = 'operation-gradient-' + (++operationGlyphSequence);
+        return `<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><defs><linearGradient id="${id}" x1="95%" y1="0%" x2="10%" y2="95%"><stop offset="0" stop-color="#75dcff" stop-opacity=".95"/><stop offset=".45" stop-color="#4bb5df" stop-opacity=".62"/><stop offset="1" stop-color="#22637d" stop-opacity="0"/></linearGradient></defs><path d="${paths[kind]}" fill="none" stroke="url(#${id})" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      }
+      function renderOperationCollection(items, target) {
+        if (!document.body.classList.contains('hmi-operations')) { items.forEach(item=>renderOperationCard(item,target)); return; }
+        const grouped = new Set();
+        const jogs = items.filter(item=>/^jog_[xyz]_(positive|negative)$/.test(item.id));
+        if (jogs.length) {
+          const settings=document.createElement('article');settings.className='card jog-settings';
+          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<input data-jog-feed type="number"></label><p>Each direction is a separate action. Runtime bounds and home references remain required.</p>';
+          const options=jogs.map(m=>m.parameters.find(p=>p.name==='distance_mm').options.map(Number).map(Math.abs));
+          const distances=options[0].filter(value=>options.every(list=>list.includes(value)));
+          const distance=settings.querySelector('[data-jog-distance]');for(const value of distances){const option=new Option(String(value),String(value));distance.add(option);}distance.value=distances.includes(1)?'1':String(distances[0]);
+          const feed=settings.querySelector('[data-jog-feed]');const limits=jogs.map(m=>m.parameters.find(p=>p.name==='feed_mm_min'));
+          feed.min=Math.max(...limits.map(p=>p.minimum));feed.max=Math.min(...limits.map(p=>p.maximum));feed.value=feed.max;feed.step='1';target.append(settings);
+          for(const axis of ['x','y','z']) {
+            const pair=['negative','positive'].map(direction=>items.find(m=>m.id===`jog_${axis}_${direction}`));if(pair.some(m=>!m))continue;
+            const card=document.createElement('article');card.className='card operation-card axis-controller';card.dataset.axis=axis;
+            card.innerHTML=`<div class="operation-head"><strong>${axis.toUpperCase()} AXIS</strong><span title="Position not measured">Position —</span></div><div class="axis-art">${operationGlyph('jog_'+axis)}</div><h3>Jog ${axis.toUpperCase()}</h3><div class="axis-directions"></div><div class="axis-previews"></div>`;
+            for(const [index,macro] of pair.entries()){
+              grouped.add(macro.id);const button=document.createElement('button');button.type='button';button.className='btn axis-direction';button.dataset.macroId=macro.id;button.textContent=axis.toUpperCase()+(index?' +':' −');button.disabled=macro.compatibility==='unknown';
+              button.onclick=async()=>{if(!feed.reportValidity())return;const selected=Number(distance.value)*(index?1:-1);const directions=card.querySelectorAll('.axis-direction');directions.forEach(b=>b.disabled=true);try{await runFixedAction(macro,{distance_mm:String(selected),feed_mm_min:Number(feed.value)},card);}finally{directions.forEach((b,i)=>b.disabled=pair[i].compatibility==='unknown');}};card.querySelector('.axis-directions').append(button);
+              const preview=document.createElement('button');preview.type='button';preview.className='btn axis-preview';preview.textContent='Preview '+axis.toUpperCase()+(index?'+':'−');preview.onclick=()=>openMacroDialog(macro,false,card,true);card.querySelector('.axis-previews').append(preview);
+            }
+            target.append(card);
+          }
+        }
+        const paired=[['Filament transport','filament_load','filament_unload'],['Part cooling','set_fan_speed','fan_off'],['Temperature targets','set_nozzle_temperature','set_bed_temperature']];
+        for(const [label,...ids] of paired){const members=ids.map(id=>items.find(m=>m.id===id));if(members.some(m=>!m))continue;
+          const group=document.createElement('article');group.className='card operation-card paired-controller';
+          group.innerHTML=`<div class="operation-head"><strong>${esc(label)}</strong></div><div class="axis-art">${operationGlyph(ids[0])}</div><div class="paired-actions"></div>`;
+          if (ids[0] !== 'filament_load') {
+            group.classList.add('setpoint-controller');
+            for (const macro of members) {
+              grouped.add(macro.id);const parameter=macro.parameters[0];
+              if (!parameter) { const off=document.createElement('button');off.className='btn';off.type='button';off.textContent=macro.name;off.onclick=()=>openMacroDialog(macro,false,group);group.querySelector('.paired-actions').append(off);continue; }
+              const row=document.createElement('div');row.className='setpoint-row';
+              row.innerHTML=`<label>${esc(parameter.label)}<input type="number" min="${parameter.minimum}" max="${parameter.maximum}" step="1" value="${parameter.default}"></label><div class="setpoint-actions"><button type="button" class="btn" aria-label="Decrease ${esc(parameter.label)}">−</button><button type="button" class="btn" aria-label="Increase ${esc(parameter.label)}">+</button><button type="button" class="btn">Apply</button><button type="button" class="btn">Preview</button></div>`;
+              const input=row.querySelector('input'), buttons=row.querySelectorAll('button');
+              buttons[0].onclick=()=>input.stepDown();buttons[1].onclick=()=>input.stepUp();
+              buttons[2].onclick=()=>{if(input.reportValidity())runFixedAction(macro,{[parameter.name]:Number(input.value)},group);};
+              buttons[2].disabled=macro.compatibility==='unknown';
+              buttons[3].onclick=async()=>{await openMacroDialog(macro,false,group,true);$('parameter-'+parameter.name).value=input.value;};
+              group.querySelector('.paired-actions').append(row);
+            }
+            target.append(group);continue;
+          }
+          for(const macro of members){grouped.add(macro.id);const button=document.createElement('button');button.type='button';button.className='btn';button.dataset.macroId=macro.id;button.textContent=macro.name;button.disabled=macro.compatibility==='unknown';button.onclick=()=>openMacroDialog(macro,false,group);group.querySelector('.paired-actions').append(button);
+            const preview=document.createElement('button');preview.type='button';preview.className='btn paired-preview';preview.textContent='Preview '+macro.name.toLowerCase();preview.onclick=()=>openMacroDialog(macro,false,group,true);group.querySelector('.paired-actions').append(preview);}
+          target.append(group);
+        }
+        items.filter(item=>!grouped.has(item.id)).forEach(item=>renderOperationCard(item,target));
+        target.addEventListener('scroll',()=>target.style.setProperty('--scroll-progress',`${100*(target.scrollLeft+target.clientWidth)/target.scrollWidth}%`),{passive:true});
+      }
       // Shared appliance tile; desktop cards and execution handlers stay intact.
       function applyOperationTile(card, label, icon, category) {
         if (!document.body.classList.contains('hmi-operations')) return;
@@ -1594,7 +1666,7 @@
         primary.replaceChildren();
         const symbol = document.createElement('span');
         symbol.className = 'operation-primary-icon'; symbol.setAttribute('aria-hidden', 'true');
-        symbol.textContent = icon || '◈';
+        symbol.innerHTML = operationGlyph(card.dataset.macroId || 'calibration');
         const name = document.createElement('span'); name.textContent = label;
         name.className = 'operation-primary-label';
         primary.append(symbol, name);
@@ -1604,6 +1676,8 @@
           subtitle.className = 'operation-primary-subtitle'; subtitle.textContent = 'Return to origin';
           primary.append(subtitle);
         }
+        const status = head.querySelector('.tag');
+        if (status) { status.classList.add('operation-state-dot'); status.dataset.state = card.dataset.readiness || 'available'; status.title = status.textContent; status.setAttribute('aria-label', status.textContent); }
         const secondary = card.querySelector('.operation-preview');
         if (secondary) secondary.classList.add('operation-secondary');
       }
@@ -1624,7 +1698,7 @@
           not_implemented: "NOT IMPLEMENTED",
         }[macro.readiness?.status] || (unavailable ? "UNSUPPORTED" : "AVAILABLE IN OPERATOR MODE"));
         const card = document.createElement("article"); card.className = "card operation-card";
-        card.dataset.macroId = macro.id;
+        card.dataset.macroId = macro.id; card.dataset.readiness = macro.readiness?.status || "unknown";
         card.innerHTML = `<div class="operation-head"><div class="operation-icon" aria-hidden="true">${esc(macro.icon)}</div><span class="tag preview">${esc(commissioningLabel)}</span></div><h3>${esc(macro.name)}</h3><p>${esc(macro.description)}</p><div class="operation-meta"><span class="tag">${esc(macro.risk)} risk</span></div><p class="disabled-note">${esc(macro.readiness?.reason || "Select to review the exact operation and run it when safety checks pass.")}</p><button class="btn primary preview-btn" type="button" ${unavailable ? "disabled title=\"Safe sequence unavailable\"" : ""}>${unavailable ? "Unavailable" : buttonLabel}</button>`;
         const action = card.querySelector("button");
         if(!unavailable)action.textContent=macro.parameters.length?'Configure '+macro.name:macro.name;
@@ -1633,7 +1707,7 @@
           const preview=document.createElement('button');preview.className='btn operation-preview';preview.textContent='Preview operation';
           preview.onclick=()=>openMacroDialog(macro,false,card,true);card.append(preview);
         }
-        applyOperationTile(card, action.textContent, macro.icon, macro.category === 'control' ? 'Machine' : 'Macro');
+        applyOperationTile(card, macro.name, macro.icon, macro.category === 'control' ? 'Machine' : 'Macro');
         target.append(card);
         if (state.operationResults[macro.id]) renderOperationHistory(state.operationResults[macro.id]);
       }
@@ -1652,8 +1726,13 @@
           renderOctoprintControls();
           const controls = state.catalog.macros.filter((item) => item.category === "control");
           const macros = state.catalog.macros.filter((item) => item.category === "macro");
-          controls.forEach((item) => renderOperationCard(item, $("control-cards")));
-          macros.forEach((item) => renderOperationCard(item, $("macro-cards")));
+          renderOperationCollection(controls, $("control-cards"));
+          if (document.body.classList.contains('hmi-operations')) {
+            const positioning=document.createElement('div');positioning.id='motion-jog-controls';positioning.className='catalog-grid';
+            $('view-motion').prepend(positioning);
+            renderOperationCollection(controls.filter(item=>/^jog_[xyz]_/.test(item.id)),positioning);
+          }
+          renderOperationCollection(macros, $("macro-cards"));
           for (const item of state.catalog.calibrations) {
             const card = document.createElement("article"); card.className = "card operation-card calibration-card";
             const steps = item.steps.map((step) => `<li>${esc(step)}</li>`).join("");
@@ -1718,8 +1797,9 @@
         renderControlAuthorization(latest.control);
         $("control-cards").replaceChildren();
         $("macro-cards").replaceChildren();
-        latest.macros.filter((item) => item.category === "control").forEach((item) => renderOperationCard(item, $("control-cards")));
-        latest.macros.filter((item) => item.category === "macro").forEach((item) => renderOperationCard(item, $("macro-cards")));
+        renderOperationCollection(latest.macros.filter((item) => item.category === "control"), $("control-cards"));
+        if ($('motion-jog-controls')) { $('motion-jog-controls').replaceChildren();renderOperationCollection(latest.macros.filter(item=>/^jog_[xyz]_/.test(item.id)),$('motion-jog-controls')); }
+        renderOperationCollection(latest.macros.filter((item) => item.category === "macro"), $("macro-cards"));
         renderCapabilityList(latest.capabilities);
         await refreshSdUploadStatus();
       }

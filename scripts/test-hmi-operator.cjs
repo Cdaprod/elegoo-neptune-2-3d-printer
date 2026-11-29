@@ -74,8 +74,31 @@ const fs=require('node:fs');
   await ops.route('**/api/control/execute',route=>route.fulfill({status:202,json:{id:'fixture-operation',macro_id:'motors_enable',state:'transport_acknowledged',commands:['M17'],command_results:[],physical_completion_confirmed:false}}));
   await ops.route('**/api/control/operations/fixture-operation',route=>route.fulfill({json:{id:'fixture-operation',macro_id:'motors_enable',state:'transport_acknowledged',commands:['M17']}}));
   await ops.route('**/api/printer/sdcard?refresh=true',route=>route.fulfill({json:{status:'available',entries:[{name:'reviewed-test.gcode',kind:'file',size_bytes:100}],local_index:{files:[]}}}));
+  const savedOperations=[1,2,3].map(n=>({id:'saved-'+n,macro_id:'home_x',state:'transport_acknowledged',commands:['G28 X'],created_at:`2026-11-28T0${n}:00:00Z`}));
+  await ops.route('**/api/control/state',route=>route.fulfill({json:{operations:savedOperations}}));
+  await ops.route('**/api/control/audit',route=>route.fulfill({json:{operations:savedOperations,entries:[]}}));
   await ops.goto((process.env.HMI_BASE_URL||'http://127.0.0.1:8000')+'/?presentation=hmi-operations&view=machine');
   const motor=ops.locator('[data-macro-id=motors_enable] button').first();await motor.waitFor();
+  await ops.waitForFunction(()=>document.querySelectorAll('#operation-history>article').length===3);
+  assert.deepEqual(await ops.locator('#operation-history>article').evaluateAll(nodes=>nodes.map(n=>n.id)),['operation-log-saved-3','operation-log-saved-2','operation-log-saved-1'],'Merged existing history stays newest first');
+  assert.equal(await ops.locator('#control-cards .axis-controller').count(),3,'One controller per axis');
+  assert.equal(await ops.locator('#control-cards .axis-direction').count(),6,'Directions remain separate targets');
+  assert.equal(await ops.locator('.action-tile[data-macro-id^=jog_]').count(),0);
+  const jogRequests=[];
+  await ops.route('**/api/control/execute',route=>{
+   jogRequests.push(route.request().postDataJSON());
+   return route.fulfill({status:202,json:{id:'fixture-operation',macro_id:route.request().postDataJSON().macro_id,state:'transport_acknowledged',commands:['M17'],created_at:'2026-11-29T12:00:00Z'}});
+  });
+  for(const axis of ['x','y','z'])for(const direction of ['negative','positive']){
+   const request=ops.waitForRequest(r=>r.url().endsWith('/api/control/execute'));
+   await ops.locator(`#control-cards .axis-direction[data-macro-id="jog_${axis}_${direction}"]`).click();await request;
+   const payload=jogRequests.at(-1);assert.equal(payload.macro_id,`jog_${axis}_${direction}`);
+   assert.equal(Number(payload.parameters.distance_mm),direction==='negative'?-1:1);
+   assert.ok(payload.parameters.feed_mm_min<=120,'Shared feed respects Z bounds');
+  }
+  opsWrites.length=0;
+  await ops.route('**/api/control/execute',route=>route.fulfill({status:202,json:{id:'fixture-operation',macro_id:'motors_enable',state:'transport_acknowledged',commands:['M17'],command_results:[],physical_completion_confirmed:false}}));
+
   assert.equal(await ops.locator('#control-cards').isVisible(),true);
   assert.equal(await ops.locator('#control-arm').isVisible(),false);
   assert.equal(await ops.locator('#arm-dialog').count(),0);

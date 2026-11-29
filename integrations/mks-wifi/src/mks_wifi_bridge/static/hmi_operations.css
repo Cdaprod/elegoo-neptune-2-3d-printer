@@ -143,3 +143,45 @@ body.hmi-operations .action-tile>.operation-secondary{border:0;border-top:1px so
 body.hmi-operations .operation-secondary::after{content:'›';font-size:28px;color:#82d4fa}
 body.hmi-operations .action-tile>.operation-primary:disabled{background:#182c3b;color:#c4d4df}
 body.hmi-operations .action-tile>.operation-primary:focus-visible,body.hmi-operations .action-tile>.operation-secondary:focus-visible{outline:2px solid #88d8ff;outline-offset:-3px}
+
+/* SVG composition uses independent directional alpha, not font glyph opacity. */
+body.hmi-operations .action-tile>.operation-primary{background:linear-gradient(120deg,#0c1e2e 0%,#153e52 100%)}
+body.hmi-operations .action-tile>.operation-primary::after{content:'';position:absolute;inset:0;background:linear-gradient(0deg,#0b2034e6 0%,#0b203433 48%,transparent 75%);z-index:-1;pointer-events:none}
+body.hmi-operations .action-tile .operation-primary-icon{width:300px;height:300px;right:-64px;top:-75px;font-size:initial;opacity:1;z-index:-2}
+body.hmi-operations .operation-primary-icon svg,body.hmi-operations .axis-art svg{width:100%;height:100%;display:block}
+body.hmi-operations .operation-primary-label{font-size:32px;font-weight:750;letter-spacing:-.035em;line-height:1.05}
+body.hmi-operations .action-tile .operation-head .operation-state-dot{display:block;flex:0 0 8px;width:8px;height:8px;min-width:8px;padding:0;border:0;border-radius:50%;background:#e8ba66;font-size:0;overflow:hidden}
+body.hmi-operations .catalog-grid{scrollbar-width:none;padding-bottom:7px;background:linear-gradient(to right,#6ec7e9 var(--scroll-progress,12%),#294355 0) left bottom/100% 2px no-repeat}
+body.hmi-operations .catalog-grid::-webkit-scrollbar{display:none}
+body.hmi-operations .jog-settings{height:100%;padding:12px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+body.hmi-operations .jog-settings h3{font-size:22px;margin:0}
+body.hmi-operations .jog-settings label{display:grid;gap:4px;font-size:12px}
+body.hmi-operations .jog-settings :is(input,select){min-height:44px;width:100%}
+body.hmi-operations .jog-settings p{font-size:11px;color:var(--muted);margin:0}
+body.hmi-operations .operation-card:is(.axis-controller,.paired-controller){position:relative;isolation:isolate;display:flex;flex-direction:column;padding:10px;gap:8px;background:linear-gradient(120deg,#0c1e2e,#153e52)}
+body.hmi-operations .axis-art{position:absolute;width:280px;height:280px;right:-50px;top:-35px;z-index:-1;pointer-events:none}
+body.hmi-operations .axis-controller .operation-head,body.hmi-operations .paired-controller .operation-head{display:flex;justify-content:space-between;font-size:11px}
+body.hmi-operations .axis-controller h3{display:block;margin:auto 0 0;font-size:32px;line-height:1}
+body.hmi-operations .axis-directions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+body.hmi-operations .operation-card .axis-direction{height:76px;min-height:76px;margin:0;font-size:30px;background:#17374dd9}
+body.hmi-operations .operation-card .axis-preview{min-height:44px;height:44px;margin:0;font-size:14px}
+body.hmi-operations .paired-actions{display:grid;grid-template-columns:1fr;gap:5px;margin-top:auto;min-height:0}
+body.hmi-operations .paired-actions>.btn{margin:0;min-height:48px;font-size:18px;padding:4px}
+body.hmi-operations .paired-actions>.paired-preview{min-height:32px;font-size:12px}
+
+body.hmi-operations .jog-settings{scroll-snap-align:start}
+body.hmi-operations .paired-actions>.paired-preview{min-height:44px}
+body.hmi-operations .setpoint-controller .paired-actions{gap:8px}
+body.hmi-operations .setpoint-row label{display:flex;align-items:center;justify-content:space-between;font-size:12px;gap:5px}
+body.hmi-operations .setpoint-row input{width:78px;min-height:44px;font-size:18px}
+body.hmi-operations .setpoint-actions{display:grid;grid-template-columns:44px 44px 1fr 1fr;gap:4px;margin-top:3px}
+body.hmi-operations .setpoint-actions .btn{height:44px;min-height:44px;padding:3px;font-size:12px}
+body.hmi-operations .setpoint-actions .btn:nth-child(-n+2){font-size:24px}
+body.hmi-operations .operation-state-dot[data-state=failed],body.hmi-operations .operation-state-dot[data-state=unsupported]{background:#ff8181!important}
+body.hmi-operations .operation-state-dot[data-state=ready_to_confirm],body.hmi-operations .operation-state-dot[data-state=verified]{background:#62ddb2!important}
+body.hmi-operations .operation-state-dot[data-state=transport_acknowledged]{background:#7cc8eb!important}
+
+body.hmi-operations #motion-jog-controls{flex:0 0 1101px;grid-auto-columns:270px}
+body.hmi-operations #view-motion #motion-jog-controls .card{width:auto;min-width:0;flex:none}
+
+body.hmi-operations .axis-previews{display:grid;grid-template-columns:1fr 1fr;gap:6px}
