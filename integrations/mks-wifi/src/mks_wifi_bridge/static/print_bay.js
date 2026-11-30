@@ -8,7 +8,7 @@ let presentationActive=window.parent===window||new URLSearchParams(location.sear
 window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==window.parent||event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
- if(changed){renderKey=null;if(!presentationActive)dispose();else renderPlates();}
+ if(changed){renderKey=null;if(!presentationActive){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();}else {renderPlates();schedulePreviewFrame();}}
 });
 async function api(path, body) {
   const r=await fetch('/api/manufacturing'+path, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -121,9 +121,12 @@ $('projects').onchange=()=>{selectedPlate=project()?.plates[0]?.name;renderPlate
 $('retry').onclick=()=>queue('build-slice-stage');$('deploy').onclick=()=>artifactAction('deploy');$('export-sd').onclick=()=>artifactAction('export-sd');
 for(const button of document.querySelectorAll('[data-action]'))button.onclick=()=>queue(button.dataset.action);
 $('inventory-panel').addEventListener('toggle',async e=>{if(e.target.open)try{const rows=await api('/inventory');$('inventory').replaceChildren(...rows.map(r=>text('p',`${r.root}/${r.file} · ${r.status}`)));if(!rows.length)$('inventory').textContent='No inventory roots configured or no candidate files found.';}catch(err){message(err.message);}});
-let lastRender=0;
+let lastRender=0,previewFrame=0;
+function schedulePreviewFrame(){if(!previewFrame&&presentationActive&&!document.hidden)previewFrame=requestAnimationFrame(animate);}
 function animate(now){
- requestAnimationFrame(animate);
+ previewFrame=0;
+ if(!presentationActive||document.hidden)return;
+ schedulePreviewFrame();
  if(!presentationActive||document.hidden||now-lastRender<1000/30)return;
  lastRender=now;
  for(const v of views){
@@ -134,7 +137,8 @@ function animate(now){
   if(v.drawn&&!resized&&!changed)continue;
   v.renderer.render(v.scene,v.camera);v.drawn=true;
  }
-}requestAnimationFrame(animate);refresh();setInterval(refresh,3000);
+}schedulePreviewFrame();refresh();setInterval(()=>{if(presentationActive&&!document.hidden)refresh();},3000);
+document.addEventListener('visibilitychange',schedulePreviewFrame);
 
 let archiveStageKey='';
 async function refreshArchiveStages(){
@@ -151,4 +155,4 @@ async function refreshArchiveStages(){
   }
  }catch(error){message('Archived staging unavailable: '+error.message);}
 }
-refreshArchiveStages();setInterval(refreshArchiveStages,3000);
+refreshArchiveStages();setInterval(()=>{if(presentationActive&&!document.hidden)refreshArchiveStages();},10000);
