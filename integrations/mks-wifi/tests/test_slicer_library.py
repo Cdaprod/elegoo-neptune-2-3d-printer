@@ -147,3 +147,44 @@ def test_shared_geometry_keeps_each_projects_configuration_context(tmp_path):
     metadata = registry.artifact_metadata(mesh_sha)["metadata"]
     assert set(metadata["source_3mf_candidates"]) == expected
     assert "source_3mf" not in metadata
+
+
+def test_resliced_same_source_reuses_exact_geometry_revision(tmp_path):
+    archive = FabricationArchive(SimpleNamespace(path=str(tmp_path / "shared.sqlite")))
+    registry = ModelRegistry(archive)
+    library = SlicerLibrary(archive)
+    service = FabricationIngestion(archive)
+    expected = set()
+    identities = []
+    mesh_sha = None
+    for index, layer in enumerate(["0.2", "0.3"]):
+        source = tmp_path / f"project{index}.3mf"
+        project(source, layer=layer)
+        manifest = extract_project(source, tmp_path / f"out{index}")
+        sha = service.submit(
+            ArtifactSubmission(
+                source.name, "orca_slicer", "orca-host:/project.3mf", artifact_kind="slicer_project"
+            ),
+            io.BytesIO(source.read_bytes()),
+        )
+        for body in manifest["bodies"]:
+            body["sha256"] = service.submit(
+                ArtifactSubmission(
+                    "body.stl",
+                    "orca_slicer",
+                    "derived:" + sha,
+                    artifact_kind="manufacturing_geometry",
+                ),
+                io.BytesIO((tmp_path / f"out{index}" / body["geometry_file"]).read_bytes()),
+            )
+            mesh_sha = body["sha256"]
+        identities.append(library.register(sha, manifest)["bodies"][0])
+        expected.add(sha)
+    assert identities[0] == identities[1]
+    revision = registry.manifest(identities[0]["revision_id"])
+    assert {r["sha256"] for r in revision["representations"]
+            if r["role"] == "slicer_configuration"} == expected
+    assert revision["authorities"] == []
+    with archive.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM slicer_bodies").fetchone()[0] == 2
