@@ -54,6 +54,8 @@ async function main() {
     });
     await page.goto("http://127.0.0.1:8000/hmi",{waitUntil:"domcontentloaded"});
     await page.locator('nav [data-go="models"]').click();
+    await page.locator("#gallery-quick").selectOption("advanced");
+    await page.locator("#storage-provider").selectOption("all");
     await page.locator(".model").first().waitFor();
     const width=await page.locator("#app").evaluate(el=>Math.round(el.getBoundingClientRect().width));
     const height=await page.locator("#app").evaluate(el=>Math.round(el.getBoundingClientRect().height));
