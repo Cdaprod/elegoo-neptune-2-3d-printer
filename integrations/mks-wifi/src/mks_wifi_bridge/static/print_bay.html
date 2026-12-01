@@ -127,7 +127,28 @@ body.hmi .incoming-review-flow:not([hidden]){display:grid;grid-template-rows:aut
 .review-monitor strong{font-size:22px;color:#e6f5fb}
 .review-monitor span{max-width:540px;font-size:12px;line-height:1.5;color:#a9cdd8}
 body.hmi #candidate-panel .candidate-item{border-radius:8px;background:linear-gradient(125deg,#182d3f,#102130);border-color:#2b4658;gap:8px}
-body.hmi #candidate-panel .candidate-item button{margin-top:auto;border-radius:7px;background:linear-gradient(135deg,#1e556d,#17394d);border-color:#4b8198}
+body.hmi #candidate-panel .candidate-item{width:270px;text-align:left;cursor:pointer;align-items:stretch;justify-content:space-between;outline-offset:-3px}
+body.hmi #candidate-panel .candidate-item:focus-visible{outline:2px solid #8bdeed}
+body.hmi #candidate-panel .candidate-item:disabled{cursor:default;opacity:.67}
+body.hmi #candidate-panel .candidate-item:not(:disabled):hover{border-color:#72bbd2;background:linear-gradient(125deg,#1f4359,#102b41)}
+.candidate-identity{min-width:0;display:grid;gap:8px;align-content:start}
+.candidate-identity strong{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.candidate-identity small{display:block;color:#8fb1c3;font-size:10px;overflow-wrap:anywhere}
+.candidate-action{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;min-height:42px;border-radius:7px;padding:9px 11px;background:linear-gradient(120deg,#266b83,#194658);border:1px solid #4b8aa1;color:#e4f4fb;font-size:12px;font-weight:700}
+.candidate-action:after{content:"›";font-size:22px;line-height:1;color:#b9ebf4}
+.candidate-item:disabled .candidate-action{background:#1b3744;color:#a7bfca;border-color:#36586b}
+body.hmi[data-workspace="cad"] #plates .plate{border-radius:8px;border-color:#304c5d;background:linear-gradient(150deg,#1d3544,#101d2b);padding:9px;gap:5px;overflow:hidden}
+body.hmi[data-workspace="cad"] #plates .plate.selected{border-color:#79c7df;box-shadow:inset 0 0 0 1px #79c7df55}
+body.hmi[data-workspace="cad"] #plates .plate h3{margin:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.hmi[data-workspace="cad"] #plates .plate .badge{font-size:10px;line-height:1.2}
+body.hmi[data-workspace="cad"] #selected{border-radius:8px;border-color:#304a5d;background:linear-gradient(145deg,#172a3c,#0d1b2a)}
+body.hmi[data-workspace="cad"] #selected button{border-radius:7px}
+@media(max-width:980px){
+ body.hmi[data-workspace="incoming"] #archive-stage-panel:not([hidden]){grid-template-columns:170px minmax(0,1fr)}
+ body.hmi #archive-stage-panel #incoming-selection:not([hidden]){grid-template-columns:minmax(0,1fr) minmax(225px,.85fr)}
+ .review-check{padding:6px 8px}
+ .review-footer #review-confirm{min-width:155px}
+}
 
 </style><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
 <body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><div id="bay-mode-switch" class="row" aria-label="Manufacturing workspace"><button id="bay-mode-incoming" type="button" aria-pressed="false">Incoming jobs</button><button id="bay-mode-archive" type="button" aria-pressed="true">Archived prints</button><button id="bay-mode-cad" type="button" aria-pressed="false">CAD builds</button></div><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
