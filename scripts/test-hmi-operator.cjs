@@ -97,8 +97,8 @@ const fs=require('node:fs');
   });
   for(const axis of ['x','y','z'])for(const direction of ['negative','positive']){
    const request=ops.waitForRequest(r=>r.url().endsWith('/api/control/execute'));
-   await ops.locator(`#control-cards .axis-direction[data-macro-id="jog_${axis}_${direction}"]`).click();await request;
-   const payload=jogRequests.at(-1);assert.equal(payload.macro_id,`jog_${axis}_${direction}`);
+   await ops.locator(`#control-cards .axis-direction[data-macro-id="jog_${axis}_${direction}"]`).click();
+   const payload=(await request).postDataJSON();assert.equal(payload.macro_id,`jog_${axis}_${direction}`);
    assert.equal(Number(payload.parameters.distance_mm),direction==='negative'?-1:1);
    assert.ok(payload.parameters.feed_mm_min<=120,'Shared feed respects Z bounds');
   }
