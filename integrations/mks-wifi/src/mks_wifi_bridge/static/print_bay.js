@@ -157,6 +157,7 @@ function animate(now){
 
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
+let pendingStages=[];
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='archive');}
 async function refreshExecutableCandidates(){
@@ -168,11 +169,14 @@ async function refreshExecutableCandidates(){
   if(!response.ok)throw Error('Archived executable inventory unavailable ('+response.status+')');
   const data=await response.json(), rows=data.items||[];
   const query=($('candidate-query').value||'').trim().toLowerCase();
-  const nextKey=JSON.stringify([rows,packageFilter,query]);
+  if(!archiveActive())return;
+  const nextKey=JSON.stringify([rows,packageFilter,query,pendingStages.map(stage=>[stage.sha256,stage.status])]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
   const scoped=rows.filter(item=>!packageFilter||(item.source_packages||[]).some(source=>source.source_sha256===packageFilter));
+  const pendingSha=new Set(pendingStages.filter(stage=>stage.status==='staged_requires_compatibility_confirmation').map(stage=>stage.sha256));
   const matched=scoped.filter(item=>!query||String(item.filename).toLowerCase().includes(query)||item.sha256.includes(query));
+  matched.sort((a,b)=>Number(pendingSha.has(b.sha256))-Number(pendingSha.has(a.sha256))||String(b.ingested_at||'').localeCompare(String(a.ingested_at||'')));
   $('candidate-scope').textContent=packageFilter
    ?'Exact 3MF package '+packageFilter.slice(0,12)+' · '+matched.length+' executable(s)'
    :matched.length+' archived executable(s) · newest first';
@@ -192,8 +196,9 @@ async function refreshExecutableCandidates(){
     text('strong',item.filename),
     text('small','SHA-256 '+item.sha256.slice(0,16)+(source?' · 3MF plate '+source.plate:' · archived G-code'))
    );
-   const button=text('button','Prepare print');button.className='primary';
-   button.disabled=!/^[0-9a-f]{64}$/.test(item.sha256);
+   const alreadyQueued=pendingSha.has(item.sha256);
+   const button=text('button',alreadyQueued?'Queued in Print Bay':'Prepare print');button.className=alreadyQueued?'':'primary';
+   button.disabled=alreadyQueued||!/^[0-9a-f]{64}$/.test(item.sha256);
    button.onclick=async()=>{
     if(!confirm('Stage this exact archived G-code? Verify printer compatibility, filament, orientation and supports before copying to OctoPrint. No heating, selection or printing will occur.'))return;
     button.disabled=true;
@@ -214,9 +219,15 @@ async function refreshArchiveStages(){
  if(!archiveActive()||stagesRefreshing)return;
  stagesRefreshing=true;
  try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;return;}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
-  const data=await response.json();const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation'));const key=JSON.stringify(data);
+  const data=await response.json();
+  if(!archiveActive())return;
+  const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  pendingStages=items;
+  const error=$('archive-error');error.hidden=true;error.textContent='';
+  const key=JSON.stringify(data);
   if(key===archiveStageKey)return;archiveStageKey=key;
   $('archive-stage-panel').hidden=!items.length;document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
+  candidateKey='';refreshExecutableCandidates();
   for(const item of items){const card=text('article','');card.className='plate';
    const image=document.createElement('img');image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
@@ -246,7 +257,11 @@ async function refreshArchiveStages(){
    }
    $('archive-stage-cards').append(card);
   }
- }catch(error){message('Archived staging unavailable: '+error.message);}finally{stagesRefreshing=false;}
+ }catch(error){
+   const health=$('archive-error');health.hidden=false;
+   health.textContent='Unable to refresh pending submissions: '+error.message+' · Retrying automatically';
+   if(!pendingStages.length){$('archive-stage-panel').hidden=false;document.body.classList.add('has-archive-stages');}
+  }finally{stagesRefreshing=false;}
 }
 async function refreshLiveJob(){
  if(!archiveActive()||telemetryRefreshing)return;
