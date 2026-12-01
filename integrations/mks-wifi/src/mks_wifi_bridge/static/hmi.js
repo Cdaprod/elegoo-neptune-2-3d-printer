@@ -303,7 +303,12 @@
      (Number.isFinite(file.size_bytes??file.size)?" · "+Number(file.size_bytes??file.size).toLocaleString()+" B":"")+
      (file.source_present===false?" · cached/offline":"");
    if(file.archive_collection)info.textContent=file.archive_collection==='history'?(file.state||'Unknown'):file.archive_collection==='discovered'?'Metadata only':file.bytes_available?'Archived':'Source only';
-   if(file.is_plate)info.textContent=file.body_count+' bodies · '+file.plate_count+' plates · Archived original';
+   if(file.is_plate)info.textContent=[
+    file.body_count+' unique bodies',
+    file.instance_count!=null?file.instance_count+' placed instances':file.plate_count+' plates',
+    file.processing_state==='complete'&&file.executable_count?file.executable_count+' archived executable(s)':'G-code not confirmed',
+    'Original preserved',
+   ].join(' · ');
    else if(file.model_id)info.textContent=(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
    else if(file.artifact_kind)info.textContent=file.artifact_kind.replaceAll('_',' ')+' · '+(file.bytes_available?'Archived':'Not archived');
    button.append(image,name,info);
@@ -443,7 +448,7 @@
 
    if(collection==='slicer_projects'){
     delete host.dataset.layout;host.replaceChildren();const result=await api('/api/fabrication/slicer-projects');
-    for(const row of result.items)host.append(card({filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,plate_count:row.plate_count,engineering:true,archive:true,source_present:!!row.preview_sha256,bytes_available:true,metadata:{source_3mf:row.sha256},print_metadata:{},identity_state:'candidate'},'archive'));
+    for(const row of result.items)host.append(card({filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,plate_count:row.plate_count,instance_count:row.instance_count,executable_count:row.executable_count,processing_state:row.processing_state,engineering:true,archive:true,source_present:!!row.preview_sha256,bytes_available:true,metadata:{source_3mf:row.sha256},print_metadata:{},identity_state:'candidate'},'archive'));
     if(!result.items.length)host.textContent='No processed 3MF projects yet. Published originals remain archived independently of geometry.';
     return;
    }
