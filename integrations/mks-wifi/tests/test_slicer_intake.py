@@ -76,3 +76,59 @@ def test_slicer_intake_disabled_without_scoped_token(tmp_path, monkeypatch):
     app = create_app(make_service(), timeline=MotionTimeline(tmp_path / "disabled.sqlite"))
     with TestClient(app) as client:
         assert client.get("/api/version").status_code == 503
+
+
+def test_bundled_project_keeps_geometry_executable_identity_and_retries(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    from test_slicer_library import project
+
+    monkeypatch.setenv("NEPTUNE_INGESTION_TOKEN", "slicer-scoped-test-token")
+    source = tmp_path / "manufacturing.gcode.3mf"
+    project(source)
+    gcode = b"G90\nG1 X10 Y10 E1\n"
+    with ZipFile(source, "a") as package:
+        package.writestr("[Content_Types].xml", "<Types/>")
+        package.writestr("Metadata/plate_1.gcode", gcode)
+    timeline = MotionTimeline(tmp_path / "bundle.sqlite")
+    app = create_app(make_service(), timeline=timeline)
+    with TestClient(app) as client:
+        headers = {"X-Api-Key": "slicer-scoped-test-token"}
+
+        def upload():
+            return client.post(
+                "/api/files/local",
+                headers=headers,
+                files={"file": (source.name, source.read_bytes())},
+                data={"print": "false", "plateindex": "1"},
+            )
+
+        first = upload()
+        assert first.status_code == 201, first.text
+        result = first.json()
+        processed = result["project_processing"]
+        assert processed["state"] == "complete"
+        assert processed["bodies"] == 1
+        execution = processed["executables"][0]
+        assert execution["sha256"] == hashlib.sha256(gcode).hexdigest()
+        assert execution["model_revisions"]
+        assert result["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+        assert upload().json()["project_processing"] == processed
+        custody = client.get(
+            "/api/fabrication/ingestion/receipts/" + result["receipt_id"], headers=headers
+        )
+        assert custody.json()["processing"] == "complete"
+        assert custody.json()["project_processing"] == processed
+        assert not result["staged"] and not result["selected"] and not result["printing"]
+        assert client.get("/api/fabrication/staging/queue").json()["items"] == []
+        # Immutable representations remain available after the application restarts.
+    import sqlite3
+
+    with sqlite3.connect(timeline.path) as db:
+        assert db.execute("SELECT count(*) FROM models").fetchone()[0] == 1
+        assert (
+            db.execute(
+                "SELECT count(*) FROM model_representations WHERE sha256=?", (execution["sha256"],)
+            ).fetchone()[0]
+            == 1
+        )

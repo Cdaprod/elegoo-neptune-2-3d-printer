@@ -66,3 +66,37 @@ evidence. Distinguish no recorded executions from a known unprinted state.
 The existing Mac publication script prefers the scoped credential for original
 and derivative byte uploads when configured, while retaining explicit operator
 credentials for registration. This does not expand the scope of the ingestion key.
+
+
+## OrcaSlicer default destination and bundled jobs
+
+Use a separate **Neptune Observatory** preset inheriting the existing Neptune 2
+preset. Host type is **Octo/Klipper (OctoPrint)**; host is
+`http://127.0.0.1:18000`, device UI is `http://127.0.0.1:18000/hmi`, and the API
+key is the private scoped ingestion credential. Set the printer option `use_3mf`
+to true so Orca sends a sliced `.gcode.3mf`, including original mesh bodies,
+plate arrangements, settings and `Metadata/plate_N.gcode`. Existing MKS,
+filament and process presets are retained. Use **Upload**, never Upload and Print;
+Observatory rejects selection/printing flags even if a client sends them.
+
+The Mac LaunchAgent `com.cdaprod.neptune-orca-tunnel` runs at login, reconnects
+on SSH failure, and forwards only IPv4 loopback port 18000 to Pi loopback port
+8000. Its SSH options require BatchMode, StrictHostKeyChecking,
+ExitOnForwardFailure and server-alive probes. No LAN HTTP listener, credential
+in URL/argv, or daily manual tunnel command is needed. macOS must be logged in
+and able to reach the Pi; sleeping/offline Macs naturally cannot upload.
+
+After canonical custody, the Orca intake runs the existing bounded 3MF processor
+(one worker at a time) and model registry. Mesh bodies, plate geometry and exact
+embedded G-code become separate content-addressed artifacts. Original package
+bytes remain intact. Object/component and plate references establish associations;
+filenames alone never establish identity. Repeated submissions reuse registrations
+and original bytes. Resulting models remain candidates with unapproved authority.
+Processing/registration status is persisted in existing artifact metadata and
+exposed in submission receipts. Failures retain archived original bytes and may
+be retried; no upload stages, selects, delivers, or executes an artifact.
+
+Plain G-code still works and receives toolpath previews, but cannot supply missing
+source geometry. Native design documents are not magically recovered from meshes:
+publish FCStd/STEP/CadQuery sources through the existing model publication workflow
+when available. Source provenance does not establish design authorship.

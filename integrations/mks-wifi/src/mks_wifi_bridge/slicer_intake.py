@@ -17,6 +17,7 @@ from .octoprint_local_import import MAX_IMPORT_BYTES
 
 def install(app, archive):
     gate = admission_gate(app)
+    processing_gate = asyncio.Semaphore(1)
 
     @app.get("/api/version", dependencies=[Depends(scoped_authorized)])
     def version():
@@ -104,6 +105,19 @@ def install(app, archive):
                     except asyncio.CancelledError:
                         await task
                         raise
+                    processing = None
+                    if kind == "slicer_project":
+                        from .slicer_library import ingest_sliced_project
+
+                        async with processing_gate:
+                            processor = asyncio.create_task(
+                                asyncio.to_thread(ingest_sliced_project, archive, sha)
+                            )
+                            try:
+                                processing = await asyncio.shield(processor)
+                            except asyncio.CancelledError:
+                                await processor
+                                raise
                     resource = "/api/fabrication/artifacts/" + sha + "/original"
                     identity = receipt_id(
                         sha, submission.provider, submission.source_uri, submission.filename
@@ -112,6 +126,7 @@ def install(app, archive):
                     return JSONResponse(
                         {
                             **custody,
+                            "project_processing": processing,
                             "done": True,
                             "archived": True,
                             "sha256": sha,

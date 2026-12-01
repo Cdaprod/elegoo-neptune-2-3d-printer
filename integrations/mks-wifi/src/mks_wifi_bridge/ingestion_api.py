@@ -61,7 +61,8 @@ def receipt_id(sha, provider, source_uri, filename):
 def receipt(archive, sha, identity):
     with archive.db() as db:
         rows = db.execute(
-            "SELECT p.*,a.size,c.archived FROM artifact_provenance p "
+            "SELECT p.*,a.size,a.metadata AS archive_metadata,c.archived "
+            "FROM artifact_provenance p "
             "JOIN fabrication_artifacts a ON a.sha256=p.sha256 "
             "JOIN artifact_custody c ON c.sha256=p.sha256 WHERE p.sha256=?",
             (sha,),
@@ -77,6 +78,7 @@ def receipt(archive, sha, identity):
     if row is None or not row["archived"]:
         raise HTTPException(404, "Archived submission receipt not found")
     archive.verified(sha)
+    processing = json.loads(row["archive_metadata"]).get("slicer_intake_processing")
     return {
         "schema_version": 1,
         "receipt_id": identity,
@@ -86,8 +88,11 @@ def receipt(archive, sha, identity):
         "size": row["size"],
         "archived": True,
         "canonical_archive": "verified",
-        "processing": "not_confirmed",
-        "gallery": "not_confirmed",
+        "processing": processing["state"] if processing else "not_confirmed",
+        "gallery": "models_registered"
+        if processing and processing.get("bodies")
+        else "not_confirmed",
+        **({"project_processing": processing} if processing else {}),
         "first_seen": row["first_seen"],
         "last_seen": row["last_seen"],
         "printer_command_sent": False,
