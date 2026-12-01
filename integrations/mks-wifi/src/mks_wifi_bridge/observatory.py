@@ -1538,23 +1538,27 @@ def create_app(
         for row in rows:
             metadata = json.loads(row["metadata"])
             packages = metadata.get("slicer_package_sources", [])
-            items.append({
-                "sha256": row["sha256"],
-                "filename": row["filename"],
-                "ingested_at": row["ingested_at"],
-                "size": row["size"],
-                "source_packages": [
-                    {
-                        "source_sha256": source["source_sha256"],
-                        "plate": str(source.get("plate", "")),
-                        "member": source.get("member", ""),
-                    }
-                    for source in packages
-                    if isinstance(source, dict)
-                    and isinstance(source.get("source_sha256"), str)
-                    and len(source["source_sha256"]) == 64
-                ] if isinstance(packages, list) else [],
-            })
+            items.append(
+                {
+                    "sha256": row["sha256"],
+                    "filename": row["filename"],
+                    "ingested_at": row["ingested_at"],
+                    "size": row["size"],
+                    "source_packages": [
+                        {
+                            "source_sha256": source["source_sha256"],
+                            "plate": str(source.get("plate", "")),
+                            "member": source.get("member", ""),
+                        }
+                        for source in packages
+                        if isinstance(source, dict)
+                        and isinstance(source.get("source_sha256"), str)
+                        and len(source["source_sha256"]) == 64
+                    ]
+                    if isinstance(packages, list)
+                    else [],
+                }
+            )
         return {"items": items}
 
     @app.get("/api/fabrication/staging/queue", dependencies=[Depends(require_auth)])
@@ -1680,9 +1684,9 @@ def create_app(
                     listing = await printer.backend.get("/api/files/local")
                     files = listing.get("files", [])
                     matching = [
-                        entry for entry in files
-                        if isinstance(entry, dict)
-                        and entry.get("name") == delivered_filename
+                        entry
+                        for entry in files
+                        if isinstance(entry, dict) and entry.get("name") == delivered_filename
                     ]
                     if (
                         len(matching) != 1
