@@ -1,0 +1,77 @@
+/* Browser acceptance: native Orca stages, failure recovery and gallery facets at 1280x400.
+ * All submission records below are simulated. This test never sends printer writes. */
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+
+(async()=>{
+ const browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader']});
+ try{
+  const page=await browser.newPage({viewport:{width:1280,height:400},hasTouch:true});
+  const errors=[],writes=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',request=>{if(request.url().includes('/api/')&&!['GET','HEAD'].includes(request.method()))writes.push(request.url());});
+  const executable='a'.repeat(64),packageSha='b'.repeat(64),legacy='c'.repeat(64);
+  const filename='Neptune 2(V010_printed_parts.3mf)_0.2.gcode';
+  let failStageRefresh=false;
+  const stages=[
+   {id:'1'.repeat(32),sha256:executable,filename,created_at:'2026-12-01T19:00:00Z',status:'staged_requires_compatibility_confirmation'},
+   {id:'2'.repeat(32),sha256:legacy,filename:'Legacy.gcode',created_at:'2026-11-30T19:00:00Z',status:'delivered_octoprint_local'},
+  ];
+  await page.route('**/api/fabrication/staging/queue',route=>failStageRefresh
+   ?route.fulfill({status:503,json:{detail:'Transient read failure'}})
+   :route.fulfill({json:{items:stages,usb_delivery_enabled:false}}));
+  await page.route('**/api/fabrication/library/executables',route=>route.fulfill({json:{items:[
+   {sha256:executable,filename,ingested_at:'2026-12-01T19:00:00Z',source_packages:[{source_sha256:packageSha,plate:'1'}]},
+   {sha256:legacy,filename:'Legacy.gcode',ingested_at:'2026-11-30T19:00:00Z',source_packages:[]}
+  ]}}));
+  await page.route('**/api/fabrication/slicer-projects',route=>route.fulfill({json:{items:[
+   {sha256:packageSha,preview_sha256:'d'.repeat(64),filename:'V010_printed_parts.gcode.3mf',
+    body_count:8,instance_count:11,plate_count:1,executable_count:1,
+    processing_state:'complete',registered_at:'2026-12-01T19:00:00Z'}
+  ]}}));
+  await page.route('**/api/printer/status',route=>route.fulfill({json:{
+   stale:false,connection:{connected:true,transport:'OctoPrint API'},
+   print_job:{status:'unknown',source:'OctoPrint API telemetry',filename:{status:'unavailable'},
+    progress_percent:{status:'unavailable'},elapsed_seconds:{status:'unavailable'}},
+   telemetry:{nozzle_temperature:{status:'available',value:25},bed_temperature:{status:'available',value:24}}
+  }}));
+  await page.goto('http://127.0.0.1:8000/hmi',{waitUntil:'domcontentloaded'});
+  await page.locator('nav [data-go="print-bay"]').click();
+  const bay=page.frameLocator('#print-bay-frame');
+  await bay.locator('#archive-stage-cards .plate').first().waitFor();
+  const names=await bay.locator('#archive-stage-cards .plate h3').allTextContents();
+  assert.ok(names[0].includes('V010'),names.join(', '));
+  await bay.locator('.candidate-item').first().waitFor();
+  assert.match(await bay.locator('.candidate-item').first().innerText(),/Queued in Print Bay/);
+  assert.match(await bay.locator('#live-job').innerText(),/Printer connected · no verified active print/);
+  const bounds=await bay.locator('body').evaluate(()=>({
+   height:document.documentElement.scrollHeight,viewportHeight:innerHeight,
+   width:document.documentElement.scrollWidth,viewportWidth:innerWidth
+  }));
+  assert.ok(bounds.height<=bounds.viewportHeight+3,'Print Bay clips viewport: '+JSON.stringify(bounds));
+  assert.ok(bounds.width<=bounds.viewportWidth+3,'Print Bay overflows horizontally: '+JSON.stringify(bounds));
+  failStageRefresh=true;
+  await bay.locator('#refresh-candidates').click();
+  await bay.locator('#archive-error:not([hidden])').waitFor();
+  assert.equal(await bay.locator('#archive-stage-cards .plate').count(),2,'Transient failure discarded cards');
+  failStageRefresh=false;
+  await bay.locator('#refresh-candidates').click();
+  await bay.locator('#archive-error[hidden]').waitFor();
+  await page.locator('nav [data-go="models"]').click();
+  await page.locator('#models .model').first().waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('#models .model').length===3);
+  await page.locator('#gallery-type').selectOption('project');
+  assert.equal(await page.locator('#models .model:visible').count(),1);
+  await page.locator('#gallery-type').selectOption('gcode');
+  assert.equal(await page.locator('#models .model:visible').count(),2);
+  await page.locator('#gallery-source').selectOption('printer');
+  assert.equal(await page.locator('#models .model:visible').count(),0);
+  await page.locator('#gallery-source').selectOption('archive');
+  assert.equal(await page.locator('#models .model:visible').count(),2);
+  await page.locator('#gallery-sort').selectOption('name');
+  assert.match(await page.locator('#models .model:visible').first().innerText(),/Legacy/);
+  assert.deepEqual(writes,[],'Browser tests must not dispatch any printer or archive mutation');
+  assert.deepEqual(errors,[]);
+  console.log('Orca pending queue, transient staging recovery, embedded viewport and independent gallery filters passed');
+ }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
