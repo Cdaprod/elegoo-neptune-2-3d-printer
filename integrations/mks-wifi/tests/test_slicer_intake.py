@@ -146,7 +146,7 @@ def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
     from zipfile import ZipFile
     import sqlite3
 
-    from mks_wifi_bridge import slicer_library
+    from mks_wifi_bridge import ingestion_api
     from test_slicer_library import project
 
     monkeypatch.setenv("NEPTUNE_INGESTION_TOKEN", "slicer-scoped-test-token")
