@@ -12,14 +12,16 @@ const assert=require('node:assert/strict');
   page.on('request',request=>{if(request.url().includes('/api/')&&!['GET','HEAD'].includes(request.method()))writes.push(request.url());});
   const executable='a'.repeat(64),packageSha='b'.repeat(64),legacy='c'.repeat(64);
   const filename='Neptune 2(V010_printed_parts.3mf)_0.2.gcode';
-  let failStageRefresh=false;
+  let failStageRefresh=false, emptyQueue=false, controlsEnabled=false;
   const stages=[
-   {id:'1'.repeat(32),sha256:executable,filename,created_at:'2026-12-01T19:00:00Z',status:'staged_requires_compatibility_confirmation'},
+   {id:'1'.repeat(32),sha256:executable,filename,created_at:'2026-12-01T19:00:00Z',status:'staged_requires_compatibility_confirmation',slicer_submission_key:'orca:'+packageSha+':'+executable},
    {id:'2'.repeat(32),sha256:legacy,filename:'Legacy.gcode',created_at:'2026-11-30T19:00:00Z',status:'delivered_octoprint_local'},
   ];
   await page.route('**/api/fabrication/staging/queue',route=>failStageRefresh
    ?route.fulfill({status:503,json:{detail:'Transient read failure'}})
-   :route.fulfill({json:{items:stages,usb_delivery_enabled:false}}));
+   :route.fulfill({json:{items:emptyQueue?[]:stages,usb_delivery_enabled:true}}));
+  await page.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:controlsEnabled}}));
+  await page.route('**/api/fabrication/artifacts/*/thumbnail',route=>route.fulfill({status:404,body:'No preview'}));
   await page.route('**/api/fabrication/library/executables',route=>route.fulfill({json:{items:[
    {sha256:executable,filename,ingested_at:'2026-12-01T19:00:00Z',source_packages:[{source_sha256:packageSha,plate:'1'}]},
    {sha256:legacy,filename:'Legacy.gcode',ingested_at:'2026-11-30T19:00:00Z',source_packages:[]}
@@ -44,7 +46,8 @@ const assert=require('node:assert/strict');
   await bay.locator('#bay-mode-incoming[aria-pressed="true"]').waitFor();
   await bay.locator('#incoming-selection:visible').waitFor();
   assert.match(await bay.locator('#incoming-title').innerText(),/V010/);
-  assert.match(await bay.locator('#incoming-provenance').innerText(),/unverified/i);
+  assert.match(await bay.locator('#incoming-provenance').innerText(),/Exact submitted 3MF/);
+  await bay.locator('#incoming-preview-caption').filter({hasText:'Preview unavailable'}).waitFor();
   assert.equal(await bay.locator('#incoming-actions button').count(),2);
   assert.equal(await bay.locator('#incoming-actions .primary').isDisabled(),true);
   const incomingGeometry=await bay.locator('body').evaluate(()=>{
@@ -60,6 +63,11 @@ const assert=require('node:assert/strict');
    assert.ok(part.left>=incomingGeometry.root.left-3&&part.right<=incomingGeometry.root.right+3&&part.top>=incomingGeometry.root.top-3&&part.bottom<=incomingGeometry.root.bottom+3,
     'Incoming control clipped: '+JSON.stringify(part));
   }
+  await bay.locator('#archive-stage-cards .incoming-queue-item').nth(1).click();
+  assert.match(await bay.locator('#incoming-title').innerText(),/Legacy/);
+  assert.match(await bay.locator('#incoming-provenance').innerText(),/unverified/i);
+  await bay.locator('#archive-stage-cards .incoming-queue-item').first().click();
+  assert.match(await bay.locator('#incoming-title').innerText(),/V010/);
   await bay.locator('#bay-mode-archive').click();
   await bay.locator('.candidate-item').first().waitFor();
   assert.match(await bay.locator('.candidate-item').first().innerText(),/Queued in Print Bay/);
@@ -75,13 +83,21 @@ const assert=require('node:assert/strict');
   await bay.locator('#bay-mode-incoming').click();
   await bay.locator('#archive-error:not([hidden])').waitFor();
   assert.equal(await bay.locator('#archive-stage-cards .incoming-queue-item').count(),2,'Transient failure discarded queue');
+  assert.equal(await bay.locator('#incoming-actions .primary').isDisabled(),true);
   failStageRefresh=false;
+  controlsEnabled=true;
   await bay.locator('#archive-error').waitFor({state:'hidden',timeout:12000});
+  await bay.locator('#incoming-actions .primary:enabled').waitFor({timeout:12000});
+  controlsEnabled=false;
+  await bay.locator('#incoming-actions .primary:disabled').waitFor({timeout:12000});
   await bay.locator('#bay-mode-cad').click();
   assert.equal(await bay.locator('#candidate-panel:visible').count(),0);
   assert.equal(await bay.locator('#archive-stage-panel:visible').count(),0);
   await bay.locator('#bay-mode-incoming').click();
   await bay.locator('#incoming-selection:visible').waitFor();
+  emptyQueue=true;
+  await bay.locator('#incoming-title').filter({hasText:'No incoming submission'}).waitFor({timeout:12000});
+  assert.equal(await bay.locator('#incoming-actions button').count(),0);
   await page.locator('nav [data-go="models"]').click();
   await page.locator('#models .model').first().waitFor();
   assert.equal(await page.locator('#view-models>.models-head').count(),1);
