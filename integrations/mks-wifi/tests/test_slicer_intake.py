@@ -121,11 +121,13 @@ def test_bundled_project_keeps_geometry_executable_identity_and_retries(tmp_path
         assert custody.json()["project_processing"] == processed
         library = client.get("/api/fabrication/library/executables").json()["items"]
         candidate = next(item for item in library if item["sha256"] == execution["sha256"])
-        assert candidate["source_packages"] == [{
-            "source_sha256": result["sha256"],
-            "plate": "1",
-            "member": "Metadata/plate_1.gcode",
-        }]
+        assert candidate["source_packages"] == [
+            {
+                "source_sha256": result["sha256"],
+                "plate": "1",
+                "member": "Metadata/plate_1.gcode",
+            }
+        ]
         assert not result["staged"] and not result["selected"] and not result["printing"]
         assert client.get("/api/fabrication/staging/queue").json()["items"] == []
         # Immutable representations remain available after the application restarts.
@@ -139,6 +141,7 @@ def test_bundled_project_keeps_geometry_executable_identity_and_retries(tmp_path
             ).fetchone()[0]
             == 1
         )
+
 
 def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
     tmp_path, monkeypatch
@@ -173,7 +176,8 @@ def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
 
         def upload():
             return client.post(
-                "/api/files/local", headers=headers,
+                "/api/files/local",
+                headers=headers,
                 files={"file": (source.name, payload)},
                 data={"print": "false"},
             )
