@@ -110,6 +110,7 @@ const fs=require('node:fs');
   const swipeLane=ops.locator('#control-cards');await swipeLane.evaluate(e=>e.scrollLeft=0);
   const laneBox=await swipeLane.boundingBox(),gesture=await ops.context().newCDPSession(ops),swipeUrl=ops.url();
   await gesture.send('Input.synthesizeScrollGesture',{x:Math.round(laneBox.x+Math.min(500,laneBox.width-30)),y:Math.round(laneBox.y+12),xDistance:-300,yDistance:0,speed:800,gestureSourceType:'touch'});
+  await ops.waitForFunction(()=>document.getElementById('control-cards').scrollLeft>0,{timeout:5000});
   assert.ok(await swipeLane.evaluate(e=>e.scrollLeft)>0,'Horizontal touch swipe still scrolls');
   for(const direction of [500,-500]){
    await swipeLane.evaluate((e,d)=>e.scrollLeft=d>0?0:e.scrollWidth,direction);
