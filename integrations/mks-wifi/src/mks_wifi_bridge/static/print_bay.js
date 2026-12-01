@@ -11,7 +11,7 @@ function setBayMode(mode){
  document.body.dataset.workspace=mode==='cad'?'cad':'archive';
  $('bay-mode-archive').setAttribute('aria-pressed',String(mode!=='cad'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
- if(mode==='cad'){renderKey=null;renderPlates();}else{dispose();}
+ if(mode==='cad'){renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();refreshExecutableCandidates();}
 }
 window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==window.parent)return;
@@ -22,9 +22,14 @@ window.addEventListener('message',event=>{
   }
   return;
  }
+ if(event.data?.type==='neptune:printer-snapshot'){
+  lastParentTelemetry=Date.now();
+  paintLiveJob(event.data.snapshot);
+  return;
+ }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
- if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace==='archive')dispose();else renderPlates();}
+ if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace==='archive')dispose();else renderPlates();if(presentationActive)refreshWorkspace();}
 });
 async function api(path, body) {
   const r=await fetch('/api/manufacturing'+path, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -119,7 +124,7 @@ function renderArtifacts(){
   $('artifacts').replaceChildren(table);if(!artifacts.length)$('artifacts').append(text('p','No prepared revisions yet.'));
 }
 async function refresh(){
-  if(refreshing)return;refreshing=true;
+  if(!presentationActive||document.hidden||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='cad')||refreshing)return;refreshing=true;
   try{
     const [ps,as,js,ws]=await Promise.all([api('/projects'),api('/artifacts'),api('/jobs'),api('/worker')]);projects=ps.filter(p=>!p.error);artifacts=as;jobs=js;worker=ws;$('login').hidden=true;
     const prior=$('projects').value;$('projects').replaceChildren(...projects.map(p=>{const o=text('option',p.name);o.value=p.name;return o;}));if(projects.some(p=>p.name===prior))$('projects').value=prior;
@@ -135,7 +140,7 @@ async function refresh(){
 async function queue(action){
   try{await api(`/projects/${encodeURIComponent(project().name)}/jobs`,{plate:selectedPlate,action});message('Preparation queued. This plate will become ready automatically.');await refresh();}catch(e){message(e.message);}
 }
-$('login').onsubmit=async e=>{e.preventDefault();try{const r=await fetch('/api/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:$('token').value})});if(!r.ok)throw Error('Sign-in failed');$('token').value='';$('login').hidden=true;message('Signed in');await refresh();}catch(e){message(e.message);}};
+$('login').onsubmit=async e=>{e.preventDefault();try{const r=await fetch('/api/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:$('token').value})});if(!r.ok)throw Error('Sign-in failed');$('token').value='';$('login').hidden=true;message('Signed in');refreshWorkspace();}catch(e){message(e.message);}};
 $('projects').onchange=()=>{selectedPlate=project()?.plates[0]?.name;renderPlates();renderArtifacts();};$('refresh').onclick=refresh;
 $('retry').onclick=()=>queue('build-slice-stage');$('deploy').onclick=()=>artifactAction('deploy');$('export-sd').onclick=()=>artifactAction('export-sd');
 for(const button of document.querySelectorAll('[data-action]'))button.onclick=()=>queue(button.dataset.action);
@@ -153,22 +158,32 @@ function animate(now){
   if(v.drawn&&!resized&&!changed)continue;
   v.renderer.render(v.scene,v.camera);v.drawn=true;
  }
-}requestAnimationFrame(animate);refresh();setInterval(refresh,3000);
+}requestAnimationFrame(animate);
 
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
+let pendingStages=[];
+let lastParentTelemetry=0;
+let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
+function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='archive');}
 async function refreshExecutableCandidates(){
+ if(!archiveActive()||candidatesRefreshing)return;
+ candidatesRefreshing=true;
  try{
   const response=await fetch('/api/fabrication/library/executables',{credentials:'same-origin'});
   if(response.status===401){$('login').hidden=false;message('Operator authentication required to browse archived prints.');return;}
   if(!response.ok)throw Error('Archived executable inventory unavailable ('+response.status+')');
+  $('login').hidden=true;
   const data=await response.json(), rows=data.items||[];
   const query=($('candidate-query').value||'').trim().toLowerCase();
-  const nextKey=JSON.stringify([rows,packageFilter,query]);
+  if(!archiveActive())return;
+  const nextKey=JSON.stringify([rows,packageFilter,query,pendingStages.map(stage=>[stage.sha256,stage.status])]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
   const scoped=rows.filter(item=>!packageFilter||(item.source_packages||[]).some(source=>source.source_sha256===packageFilter));
+  const pendingSha=new Set(pendingStages.filter(stage=>stage.status==='staged_requires_compatibility_confirmation').map(stage=>stage.sha256));
   const matched=scoped.filter(item=>!query||String(item.filename).toLowerCase().includes(query)||item.sha256.includes(query));
+  matched.sort((a,b)=>Number(pendingSha.has(b.sha256))-Number(pendingSha.has(a.sha256))||String(b.ingested_at||'').localeCompare(String(a.ingested_at||'')));
   $('candidate-scope').textContent=packageFilter
    ?'Exact 3MF package '+packageFilter.slice(0,12)+' · '+matched.length+' executable(s)'
    :matched.length+' archived executable(s) · newest first';
@@ -188,8 +203,9 @@ async function refreshExecutableCandidates(){
     text('strong',item.filename),
     text('small','SHA-256 '+item.sha256.slice(0,16)+(source?' · 3MF plate '+source.plate:' · archived G-code'))
    );
-   const button=text('button','Prepare print');button.className='primary';
-   button.disabled=!/^[0-9a-f]{64}$/.test(item.sha256);
+   const alreadyQueued=pendingSha.has(item.sha256);
+   const button=text('button',alreadyQueued?'Queued in Print Bay':'Prepare print');button.className=alreadyQueued?'':'primary';
+   button.disabled=alreadyQueued||!/^[0-9a-f]{64}$/.test(item.sha256);
    button.onclick=async()=>{
     if(!confirm('Stage this exact archived G-code? Verify printer compatibility, filament, orientation and supports before copying to OctoPrint. No heating, selection or printing will occur.'))return;
     button.disabled=true;
@@ -204,27 +220,56 @@ async function refreshExecutableCandidates(){
    card.append(label,button);host.append(card);
   }
   if(matched.length>60)host.append(text('p','Showing 60 of '+matched.length+' matches. Refine the search to find an older exact artifact.'));
- }catch(error){message('Archived candidates unavailable: '+error.message);}
+ }catch(error){message('Archived candidates unavailable: '+error.message);}finally{candidatesRefreshing=false;}
 }
 async function refreshArchiveStages(){
+ if(!archiveActive()||stagesRefreshing)return;
+ stagesRefreshing=true;
  try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;return;}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
-  const data=await response.json();const items=data.items||[];const key=JSON.stringify(data);
+  $('login').hidden=true;
+  const data=await response.json();
+  if(!archiveActive())return;
+  const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  pendingStages=items;
+  const error=$('archive-error');error.hidden=true;error.textContent='';
+  const key=JSON.stringify(data);
   if(key===archiveStageKey)return;archiveStageKey=key;
+  const capabilities=items.length?await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):null;
   $('archive-stage-panel').hidden=!items.length;document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
+  candidateKey='';refreshExecutableCandidates();
   for(const item of items){const card=text('article','');card.className='plate';
    const image=document.createElement('img');image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
     button.disabled=true;try{const result=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});const body=await result.json();if(!result.ok)throw Error(body.detail||'Delivery rejected');message('Verified archived copy delivered to OctoPrint local storage. No print selected or started.');}catch(error){message(error.message);}finally{archiveStageKey='';refreshArchiveStages();}};
    card.append(image,text('h3',item.filename),text('p',item.status.replaceAll('_',' ')));
-   if(item.status==='staged_requires_compatibility_confirmation')card.append(button);
+   if(item.status==='staged_requires_compatibility_confirmation'){
+    const review=text('button','Review & Start Print');review.className='primary';
+    review.disabled=capabilities?.enabled!==true||!data.usb_delivery_enabled;
+    review.title=review.disabled
+     ?'Requires enabled OctoPrint operator controls and verified local delivery'
+     :'Explicit operator approval will deliver this exact G-code and start the printer';
+    review.onclick=async()=>{
+     if(!confirm('PHYSICAL PRINT START: This will copy the exact archived G-code to OctoPrint and then initiate heating and motion. Confirm the Neptune 2 plate is clear, filament loaded, slicer settings compatible and the first layer supervised. Continue?'))return;
+     review.disabled=true;button.disabled=true;
+     try{
+      const delivery=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});
+      const delivered=await delivery.json().catch(()=>({}));
+      if(!delivery.ok)throw Error(delivered.detail||'Verified delivery rejected ('+delivery.status+')');
+      if(delivered.selected||delivered.print_started)throw Error('Unexpected delivery side effect: inspect machine state');
+      const response=await fetch('/api/fabrication/staging/'+item.id+'/start',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'START '+item.id})});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok)throw Error(result.detail||'Physical start rejected ('+response.status+')');
+      message('Start request accepted; verify actual printer activity and supervise the first layer.');
+     }catch(error){message('Print preparation or start was not confirmed: '+error.message+' · Inspect current stage before retrying.');}
+     finally{archiveStageKey='';refreshArchiveStages();}
+    };
+    card.append(review,button);
+   }
    if(item.status==='delivered_octoprint_local'){
     const start=text('button','Start print · confirm');start.className='primary';
-    start.disabled=true;start.title='Checking explicit OctoPrint operator control capability';
-    fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(capabilities=>{
-     start.disabled=capabilities?.enabled!==true;
-     start.title=start.disabled?'Enable existing OctoPrint operator controls before starting':'Operator confirmation required before physical printing';
-    }).catch(()=>{start.disabled=true;});
+    start.disabled=capabilities?.enabled!==true;
+    start.title=start.disabled?'Enable existing OctoPrint operator controls before starting':'Operator confirmation required before physical printing';
     start.onclick=async()=>{
      if(!confirm('PHYSICAL PRINT START: Is the build plate clear, filament loaded, first layer supervised and the exact G-code suitable for Neptune 2? This will start printer motion and heating.'))return;
      start.disabled=true;
@@ -240,25 +285,35 @@ async function refreshArchiveStages(){
    }
    $('archive-stage-cards').append(card);
   }
- }catch(error){message('Archived staging unavailable: '+error.message);}
+ }catch(error){
+   const health=$('archive-error');health.hidden=false;
+   health.textContent='Unable to refresh pending submissions: '+error.message+' · Retrying automatically';
+   if(!pendingStages.length){$('archive-stage-panel').hidden=false;document.body.classList.add('has-archive-stages');}
+  }finally{stagesRefreshing=false;}
+}
+function paintLiveJob(snapshot){
+ const job=snapshot?.print_job||{};
+ const fresh=!!snapshot?.connection?.connected&&!snapshot?.stale;
+ const state=job.status||'unknown';
+ const filename=job.filename?.status==='available'?job.filename.value:null;
+ const progress=job.progress_percent?.status==='available'?Number(job.progress_percent.value):null;
+ const elapsed=job.elapsed_seconds?.status==='available'?Math.max(0,Number(job.elapsed_seconds.value)):null;
+ const progressText=Number.isFinite(progress)?progress.toFixed(1)+'%':'progress not reported';
+ const elapsedText=Number.isFinite(elapsed)?Math.floor(elapsed/60)+'m elapsed':'elapsed not reported';
+ $('live-job').textContent=!fresh
+  ?'Printer telemetry stale or disconnected · do not assume idle'
+  :state==='unknown'||state==='unavailable'
+  ?'Printer connected · no verified active print · '+(job.source||'read-only telemetry')
+  :'Printer '+state+' · '+(filename||'No verified file')+' · '+progressText+' · '+elapsedText;
 }
 async function refreshLiveJob(){
+ if(!archiveActive()||telemetryRefreshing||Date.now()-lastParentTelemetry<8000)return;
+ telemetryRefreshing=true;
  try{
   const response=await fetch('/api/printer/status',{credentials:'same-origin'});
   if(!response.ok)throw Error(response.status===401?'Operator authentication required':'Printer telemetry unavailable');
-  const snapshot=await response.json();
-  const job=snapshot.print_job||{};
-  const state=job.status||'unknown';
-  const fresh=!!snapshot.connection?.connected&&!snapshot.stale;
-  const file=job.filename?.status==='available'?job.filename.value:'File unverified';
-  const progress=job.progress_percent?.status==='available'?Number(job.progress_percent.value):null;
-  const elapsed=job.elapsed_seconds?.status==='available'?Math.max(0,Number(job.elapsed_seconds.value)):null;
-  const progressText=Number.isFinite(progress)?progress.toFixed(1)+'%':'progress unavailable';
-  const elapsedText=Number.isFinite(elapsed)?Math.floor(elapsed/60)+'m elapsed':'elapsed unavailable';
-  $('live-job').textContent=fresh
-   ?'Printer '+state+' · '+file+' · '+progressText+' · '+elapsedText+' · '+(job.source||'reported telemetry')
-   :'Printer status stale or disconnected · do not assume a print is idle or finished';
- }catch(error){$('live-job').textContent='Live printer telemetry unavailable · '+error.message;}
+  if(archiveActive())paintLiveJob(await response.json());
+ }catch(error){if(!lastParentTelemetry)$('live-job').textContent='Live printer telemetry unavailable · '+error.message;}finally{telemetryRefreshing=false;}
 }
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 $('candidate-query').oninput=()=>{candidateKey='';refreshExecutableCandidates();};
@@ -266,4 +321,6 @@ $('clear-candidate-filter').onclick=()=>{packageFilter='';candidateKey='';refres
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');
 setBayMode('archive');
-refreshArchiveStages();refreshExecutableCandidates();refreshLiveJob();setInterval(()=>{refreshArchiveStages();refreshExecutableCandidates();},3000);setInterval(refreshLiveJob,4000);
+function refreshWorkspace(){if(!presentationActive||document.hidden)return;refresh();refreshArchiveStages();refreshExecutableCandidates();refreshLiveJob();}
+refreshWorkspace();setInterval(refreshWorkspace,4000);
+document.addEventListener('visibilitychange',refreshWorkspace);

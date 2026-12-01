@@ -93,10 +93,12 @@ const path=require('node:path');
   }
   await page.locator('#models').evaluate(e=>e.scrollLeft=0);
   if(screenshots)await page.screenshot({path:screenshots+'/hmi-gallery-1280x400.png'});
-  // A hidden background refresh must not prevent preview reconstruction on return.
+  // Hidden workspaces suspend background polling; returning to CAD must
+  // explicitly refresh the preparation state without leaving preview contexts.
+  await frame.locator('#refresh').evaluate(button=>button.click());
   const refreshed=page.waitForResponse(r=>r.url().endsWith('/api/manufacturing/artifacts'));
-  await frame.locator('#refresh').evaluate(button=>button.click());await refreshed;
   await page.locator('nav [data-go="print-bay"]').tap();
+  await refreshed;
   await frame.locator('body[data-preview-contexts="3"]').waitFor();
   await page.locator('nav [data-go="models"]').tap();
   await frame.locator('body[data-preview-contexts="0"]').waitFor({state:'attached'});
