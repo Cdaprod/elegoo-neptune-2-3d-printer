@@ -132,3 +132,70 @@ def test_bundled_project_keeps_geometry_executable_identity_and_retries(tmp_path
             ).fetchone()[0]
             == 1
         )
+
+def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
+    tmp_path, monkeypatch
+):
+    from zipfile import ZipFile
+    import sqlite3
+
+    from mks_wifi_bridge import slicer_library
+    from test_slicer_library import project
+
+    monkeypatch.setenv("NEPTUNE_INGESTION_TOKEN", "slicer-scoped-test-token")
+    source = tmp_path / "partial.gcode.3mf"
+    project(source)
+    with ZipFile(source, "a") as package:
+        package.writestr("Metadata/plate_1.gcode", b"G90\\nG1 X10 Y10 E1\\n")
+    payload = source.read_bytes()
+    sha = hashlib.sha256(payload).hexdigest()
+    timeline = MotionTimeline(tmp_path / "partial.sqlite")
+    app = create_app(make_service(), timeline=timeline)
+    original_submit = slicer_library.submit_stream
+
+    def fail_executable(archive, submission, stream):
+        if submission.artifact_kind == "execution_gcode":
+            raise ValueError("Deliberate embedded toolpath validation failure")
+        return original_submit(archive, submission, stream)
+
+    with TestClient(app) as client:
+        headers = {"X-Api-Key": "slicer-scoped-test-token"}
+        monkeypatch.setattr(slicer_library, "submit_stream", fail_executable)
+
+        def upload():
+            return client.post(
+                "/api/files/local", headers=headers,
+                files={"file": (source.name, payload)},
+                data={"print": "false"},
+            )
+
+        failed = upload()
+        assert failed.status_code == 201, failed.text
+        record = failed.json()
+        outcome = record["project_processing"]
+        assert record["sha256"] == sha
+        assert record["canonical_archive"] == "verified"
+        assert outcome["state"] == "failed"
+        assert outcome["error_type"] == "ValueError"
+        assert "Deliberate embedded toolpath" in outcome["reason"]
+        assert len(outcome["registered_bodies"]) == 1
+        assert outcome["registered_executables"] == []
+        assert not record["printing"] and not record["staged"]
+        receipt = client.get(
+            "/api/fabrication/ingestion/receipts/" + record["receipt_id"], headers=headers
+        ).json()
+        assert receipt["processing"] == "failed"
+        assert receipt["gallery"] == "models_registered"
+        assert receipt["canonical_archive"] == "verified"
+        assert receipt["project_processing"] == outcome
+
+        # A content-identical retry can finish after the downstream fault is cleared.
+        monkeypatch.setattr(slicer_library, "submit_stream", original_submit)
+        retried = upload()
+        assert retried.status_code == 201, retried.text
+        assert retried.json()["project_processing"]["state"] == "complete"
+        assert retried.json()["sha256"] == sha
+        assert client.get("/api/fabrication/staging/queue").json()["items"] == []
+
+    with sqlite3.connect(timeline.path) as db:
+        assert db.execute("SELECT count(*) FROM models").fetchone()[0] == 1
