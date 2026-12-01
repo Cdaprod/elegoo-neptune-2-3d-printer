@@ -148,6 +148,7 @@ jobs:
           node scripts/test-sculpture-browser.cjs
           node scripts/test-hmi-operator.cjs
           node scripts/test-hmi-gcode-import.cjs
+          node scripts/test-hmi-orca-workflow.cjs
           node scripts/test-native-sd-hmi.cjs
           node scripts/test-fabrication-lifecycle-hmi.cjs
           node scripts/test-model-registry-hmi.cjs
