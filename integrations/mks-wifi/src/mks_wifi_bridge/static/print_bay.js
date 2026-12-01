@@ -8,8 +8,9 @@ let packageFilter='';
 let presentationActive=window.parent===window||new URLSearchParams(location.search).get('presentation')!=='hmi';
 function setBayMode(mode){
  if(!document.body.classList.contains('hmi'))return;
- document.body.dataset.workspace=mode==='cad'?'cad':'archive';
- $('bay-mode-archive').setAttribute('aria-pressed',String(mode!=='cad'));
+ document.body.dataset.workspace=mode==='cad'?'cad':mode==='incoming'?'incoming':'archive';
+ $('bay-mode-archive').setAttribute('aria-pressed',String(mode==='archive'));
+ $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
  if(mode==='cad'){renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();refreshExecutableCandidates();}
 }
@@ -29,7 +30,7 @@ window.addEventListener('message',event=>{
  }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
- if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace==='archive')dispose();else renderPlates();if(presentationActive)refreshWorkspace();}
+ if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace!=='cad')dispose();else renderPlates();if(presentationActive)refreshWorkspace();}
 });
 async function api(path, body) {
   const r=await fetch('/api/manufacturing'+path, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -165,9 +166,9 @@ let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[];
 let lastParentTelemetry=0;
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
-function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='archive');}
+function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad');}
 async function refreshExecutableCandidates(){
- if(!archiveActive()||candidatesRefreshing)return;
+ if(!archiveActive()||candidatesRefreshing||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
  candidatesRefreshing=true;
  try{
   const response=await fetch('/api/fabrication/library/executables',{credentials:'same-origin'});
@@ -235,8 +236,9 @@ async function refreshArchiveStages(){
   const key=JSON.stringify(data);
   if(key===archiveStageKey)return;archiveStageKey=key;
   const capabilities=items.length?await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):null;
-  $('archive-stage-panel').hidden=!items.length;document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
+  $('archive-stage-panel').hidden=!items.length&&!document.body.classList.contains('hmi');document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
   candidateKey='';refreshExecutableCandidates();
+  if(!items.length)$('archive-stage-cards').append(text('p','No incoming submissions. Send a sliced plate from OrcaSlicer.'));
   for(const item of items){const card=text('article','');card.className='plate';
    const image=document.createElement('img');image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
@@ -318,9 +320,10 @@ async function refreshLiveJob(){
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 $('candidate-query').oninput=()=>{candidateKey='';refreshExecutableCandidates();};
 $('clear-candidate-filter').onclick=()=>{packageFilter='';candidateKey='';refreshExecutableCandidates();};
+$('bay-mode-incoming').onclick=()=>setBayMode('incoming');
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');
-setBayMode('archive');
+setBayMode('incoming');
 function refreshWorkspace(){if(!presentationActive||document.hidden)return;refresh();refreshArchiveStages();refreshExecutableCandidates();refreshLiveJob();}
 refreshWorkspace();setInterval(refreshWorkspace,4000);
 document.addEventListener('visibilitychange',refreshWorkspace);
