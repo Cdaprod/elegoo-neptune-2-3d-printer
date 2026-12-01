@@ -700,13 +700,15 @@ def ingest_sliced_project(archive, sha):
         with archive.db() as db:
             rows = db.execute(
                 "SELECT model_id,revision_id,mesh_sha256 FROM slicer_bodies "
-                "WHERE source_sha256=? ORDER BY resource,object_id", (sha,),
+                "WHERE source_sha256=? ORDER BY resource,object_id",
+                (sha,),
             ).fetchall()
             executable_rows = db.execute(
                 "SELECT r.parent_sha256 FROM artifact_relationships r "
                 "JOIN artifact_custody c ON c.sha256=r.parent_sha256 "
                 "WHERE r.child_sha256=? AND r.relationship='derived_from' "
-                "AND c.artifact_kind='execution_gcode' ORDER BY r.parent_sha256", (sha,),
+                "AND c.artifact_kind='execution_gcode' ORDER BY r.parent_sha256",
+                (sha,),
             ).fetchall()
         failed = {
             "state": "failed",
@@ -715,14 +717,14 @@ def ingest_sliced_project(archive, sha):
             "error_type": type(error).__name__,
             "reason": str(error)[:240],
             "registered_bodies": [
-                {"model_id": row[0], "revision_id": row[1], "sha256": row[2]}
-                for row in rows
+                {"model_id": row[0], "revision_id": row[1], "sha256": row[2]} for row in rows
             ],
             "registered_executables": [row[0] for row in executable_rows],
             "printer_command_sent": False,
         }
         persist_processing(failed)
         return failed
+
 
 def install(app, read_auth, write_auth, archive):
     import asyncio
