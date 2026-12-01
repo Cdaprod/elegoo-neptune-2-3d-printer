@@ -29,7 +29,7 @@ window.addEventListener('message',event=>{
  }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
- if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace==='archive')dispose();else renderPlates();}
+ if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace==='archive')dispose();else renderPlates();if(presentationActive)refreshWorkspace();}
 });
 async function api(path, body) {
   const r=await fetch('/api/manufacturing'+path, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
