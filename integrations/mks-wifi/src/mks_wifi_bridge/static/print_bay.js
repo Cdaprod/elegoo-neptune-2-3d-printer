@@ -164,6 +164,7 @@ function animate(now){
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[];
+let selectedStageId='';
 let lastParentTelemetry=0;
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad');}
@@ -235,10 +236,24 @@ async function refreshArchiveStages(){
   const error=$('archive-error');error.hidden=true;error.textContent='';
   const key=JSON.stringify(data);
   if(key===archiveStageKey)return;archiveStageKey=key;
+  if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
   const capabilities=items.length?await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):null;
   $('archive-stage-panel').hidden=!items.length&&!document.body.classList.contains('hmi');document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
   candidateKey='';refreshExecutableCandidates();
   if(!items.length)$('archive-stage-cards').append(text('p','No incoming submissions. Send a sliced plate from OrcaSlicer.'));
+  const selectedHost=$('incoming-selection');
+  const selectedImage=$('incoming-thumbnail');
+  const selectedTitle=$('incoming-title'),selectedStatus=$('incoming-status'),selectedProvenance=$('incoming-provenance');
+  const selectedActions=$('incoming-actions');selectedActions.replaceChildren();
+  const selected=items.find(item=>item.id===selectedStageId);
+  selectedHost.hidden=!selected;
+  if(selected){
+   selectedImage.src='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail';
+   selectedTitle.textContent=selected.filename;
+   selectedStatus.textContent=selected.status.replaceAll('_',' ')+' · SHA-256 '+selected.sha256.slice(0,12);
+   selectedProvenance.textContent='Sliced executable archived · exact source 3MF association unverified';
+   $('incoming-preview-caption').textContent='G-code deposition preview · source geometry association not asserted';
+  }
   for(const item of items){const card=text('article','');card.className='plate';
    const image=document.createElement('img');image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
@@ -285,7 +300,14 @@ async function refreshArchiveStages(){
     };
     card.append(start);
    }
-   $('archive-stage-cards').append(card);
+   if(document.body.classList.contains('hmi')){
+    const entry=text('button',item.filename);entry.type='button';entry.className='incoming-queue-item';entry.dataset.stageId=item.id;
+    entry.setAttribute('aria-pressed',String(item.id===selectedStageId));
+    entry.title=item.status.replaceAll('_',' ')+' · '+item.filename;
+    entry.onclick=()=>{selectedStageId=item.id;archiveStageKey='';refreshArchiveStages();};
+    $('archive-stage-cards').append(entry);
+    if(item.id===selectedStageId)selectedActions.append(...Array.from(card.querySelectorAll('button')));
+   }else $('archive-stage-cards').append(card);
   }
  }catch(error){
    const health=$('archive-error');health.hidden=false;
