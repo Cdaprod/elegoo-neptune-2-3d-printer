@@ -56,7 +56,7 @@ const assert=require('node:assert/strict');
   assert.equal(await bay.locator('#archive-stage-cards .plate').count(),2,'Transient failure discarded cards');
   failStageRefresh=false;
   await bay.locator('#refresh-candidates').click();
-  await bay.locator('#archive-error[hidden]').waitFor();
+  await bay.locator('#archive-error').waitFor({state:'hidden'});
   await page.locator('nav [data-go="models"]').click();
   await page.locator('#models .model').first().waitFor();
   await page.waitForFunction(()=>document.querySelectorAll('#models .model').length===3);
