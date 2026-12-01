@@ -173,6 +173,7 @@ async function refreshExecutableCandidates(){
   const response=await fetch('/api/fabrication/library/executables',{credentials:'same-origin'});
   if(response.status===401){$('login').hidden=false;message('Operator authentication required to browse archived prints.');return;}
   if(!response.ok)throw Error('Archived executable inventory unavailable ('+response.status+')');
+  $('login').hidden=true;
   const data=await response.json(), rows=data.items||[];
   const query=($('candidate-query').value||'').trim().toLowerCase();
   if(!archiveActive())return;
@@ -225,6 +226,7 @@ async function refreshArchiveStages(){
  if(!archiveActive()||stagesRefreshing)return;
  stagesRefreshing=true;
  try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;return;}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
+  $('login').hidden=true;
   const data=await response.json();
   if(!archiveActive())return;
   const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
