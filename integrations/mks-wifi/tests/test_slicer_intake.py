@@ -143,11 +143,12 @@ def test_bundled_project_keeps_geometry_executable_identity_and_retries(tmp_path
 def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
     tmp_path, monkeypatch
 ):
-    from zipfile import ZipFile
     import sqlite3
+    from zipfile import ZipFile
+
+    from test_slicer_library import project
 
     from mks_wifi_bridge import ingestion_api
-    from test_slicer_library import project
 
     monkeypatch.setenv("NEPTUNE_INGESTION_TOKEN", "slicer-scoped-test-token")
     source = tmp_path / "partial.gcode.3mf"
@@ -159,7 +160,6 @@ def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
     sha = hashlib.sha256(payload).hexdigest()
     timeline = MotionTimeline(tmp_path / "partial.sqlite")
     app = create_app(make_service(), timeline=timeline)
-    from mks_wifi_bridge import ingestion_api
     original_submit = ingestion_api.submit_stream
 
     def fail_executable(archive, submission, stream):
