@@ -452,7 +452,8 @@ class SlicerLibrary:
                         (
                             identity,
                             "candidate",
-                            "Extracted body observation; model equivalence and authority unapproved",
+                            "Extracted body observation; model equivalence "
+                            "and authority unapproved",
                         ),
                     )
                 for artifact, role in [
