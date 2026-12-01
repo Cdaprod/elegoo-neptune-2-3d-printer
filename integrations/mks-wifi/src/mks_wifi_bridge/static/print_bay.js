@@ -266,11 +266,8 @@ async function refreshArchiveStages(){
    }
    if(item.status==='delivered_octoprint_local'){
     const start=text('button','Start print · confirm');start.className='primary';
-    start.disabled=true;start.title='Checking explicit OctoPrint operator control capability';
-    fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(capabilities=>{
-     start.disabled=capabilities?.enabled!==true;
-     start.title=start.disabled?'Enable existing OctoPrint operator controls before starting':'Operator confirmation required before physical printing';
-    }).catch(()=>{start.disabled=true;});
+    start.disabled=capabilities?.enabled!==true;
+    start.title=start.disabled?'Enable existing OctoPrint operator controls before starting':'Operator confirmation required before physical printing';
     start.onclick=async()=>{
      if(!confirm('PHYSICAL PRINT START: Is the build plate clear, filament loaded, first layer supervised and the exact G-code suitable for Neptune 2? This will start printer motion and heating.'))return;
      start.disabled=true;
