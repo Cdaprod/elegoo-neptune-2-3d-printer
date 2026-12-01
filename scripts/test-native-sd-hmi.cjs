@@ -58,7 +58,13 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/native-sd-inspector-1280x400.png'});}
   await page.locator('#inspector-close').tap();
   await page.locator('#storage-provider').selectOption('native_cache');
+  // Refresh now lives in the single contextual Gallery toolbar.
+  const galleryMenu=page.locator('.gallery-actions');
+  await galleryMenu.locator('summary').tap();
+  assert.equal(await galleryMenu.evaluate(el=>el.open),true);
   await page.locator('#refresh-files').tap();
+  await galleryMenu.locator('summary').tap();
+  assert.equal(await galleryMenu.evaluate(el=>el.open),false);
   await page.locator('.model[data-provider="native_cache"]').waitFor();
   await page.locator('.model[data-provider="native_cache"] img').evaluate(async img=>{img.loading='eager';await img.decode();if(!img.naturalWidth)throw new Error('Empty native SD thumbnail');});
   if(screenshots)await page.screenshot({path:screenshots+'/native-sd-gallery-1280x400.png'});
