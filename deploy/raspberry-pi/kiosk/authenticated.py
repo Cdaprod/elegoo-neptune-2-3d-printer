@@ -42,7 +42,8 @@ def main():
             chromium_sandbox=True,
             ignore_default_args=["--enable-automation"],
             args=["--ozone-platform=wayland", "--kiosk", "--no-first-run",
-                  "--no-default-browser-check", "--password-store=basic", "--disable-pinch", *inspection_args],
+                  "--no-default-browser-check", "--password-store=basic", "--disable-pinch",
+                  "--disable-features=OverscrollHistoryNavigation", *inspection_args],
         )
         try:
             page = context.pages[0] if context.pages else context.new_page()

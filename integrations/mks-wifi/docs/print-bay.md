@@ -81,3 +81,61 @@ Observatory's existing PNG/JPEG extractor reads these previews without firmware 
 Print Bay is an artifact arrival point. The main card presents a fresh, validated and staged revision with explicit upload/SD delivery choices. Geometry rebuilds, slicing, preview/checksum generation and staging happen before that state in the native worker. The UI polls progress automatically without resetting interactive model cameras. Preparation phases, worker disconnection and failures are visible; a stale or unstaged revision never enables delivery. Build tools, logs and older revisions are available in collapsed diagnostic sections.
 
 Automatic reconciliation is persisted in SQLite, so worker restarts neither create duplicate preparation jobs for current artifacts nor repeatedly retry failed inputs. A changed source/configuration or slicer version creates new preparation work and reuses unaffected G-code. Automation never uploads, exports to removable storage or starts a print. The worker must be running for new changes to become prepared; cached staged revisions remain available offline.
+
+
+## Operator fabrication workspace (OrcaSlicer and archived G-code)
+
+The 1280×400 Waveshare `/hmi` Print Bay opens in **Archived prints** mode.
+**CAD builds** remains available as a separate workspace for declarative
+`manufacturing.yaml` projects. A manifest is **not required** to print an
+artifact already ingested from OrcaSlicer.
+
+1. Slice the plate in OrcaSlicer using the Neptune 2 presets and choose
+   **Upload** to the saved `Neptune Observatory` device, never
+   **Upload and Print**. The scoped upload adapter is archive-only.
+2. A `.gcode.3mf` package is retained byte-for-byte in the canonical archive.
+   Extracted geometry and exact embedded G-code are independently SHA-256
+   addressed. Failed processing leaves the original safely archived, records
+   its error and partial registrations, and permits a content-idempotent retry.
+3. In **Fabrication Gallery → Recent fabrications** inspect received projects
+   and toolpaths. The **Find sliced G-code in Print Bay** action carries the
+   exact parent 3MF SHA-256; it does **not** guess associations by filename.
+   Unconfirmed executable relationships are shown as such.
+4. In **Print Bay → Archived prints** inspect a candidate's filename, exact
+   SHA-256 and originating 3MF plate when known. **Prepare print** creates
+   an immutable, compatibility-pending stage; it does not send commands.
+5. **Copy to OctoPrint local** is explicitly confirmed by the operator. The
+   backend checks a fresh USB-owned connection, current printer profile and
+   G-code deposited envelope, and verifies the delivered OctoPrint file's
+   SHA-1 against the canonical archive before storing its exact delivered
+   filename. Unknown deliveries stay quarantined; no automatic retry.
+6. **Start print · confirm** is only available for an exactly verified
+   delivery when both `NEPTUNE_HMI_IMPORT_ENABLED=true` and
+   `NEPTUNE_OCTOPRINT_CONTROLS_ENABLED=true` are deliberately configured.
+   The operator must affirm the physical machine is ready. The backend
+   rechecks idle, fresh telemetry, USB ownership, exact file content and a
+   single-use stage; it records the request before dispatch to avoid duplicate
+   starts. An ambiguous outcome is never retried automatically.
+7. Observe live print state and the first layer. An accepted OctoPrint request
+   is **not** proof of physical completion; existing session recording and
+   exact-content reconciliation associate execution with the canonical SHA
+   only when trustworthy telemetry provides the necessary evidence.
+
+### Operator endpoints
+
+- `GET /api/fabrication/library/executables`: authenticated exact executable
+  candidates, including verified `source_packages` link evidence and
+  ingestion timestamps
+- `POST /api/fabrication/artifacts/{sha}/stage`: operator-authenticated,
+  non-actuating stage request
+- `GET /api/fabrication/staging/queue`: durable stage states
+- `POST /api/fabrication/staging/{stage_id}/deliver`: guarded delivery only
+- `POST /api/fabrication/staging/{stage_id}/start`: separately guarded physical
+  start, exact JSON confirmation `{"confirmation":"START <stage_id>"}`,
+  no implicit retry and no claim of hardware-verified completion
+
+The scoped `NEPTUNE_INGESTION_TOKEN` **cannot** use operator execution APIs.
+Browser login remains separate from OctoPrint application authorization.
+The workstation must be supervised and the physical power switch accessible.
+Production commissioning and Pi deployment must be verified on the target;
+repository CI validates simulated paths, not physical printer readiness.

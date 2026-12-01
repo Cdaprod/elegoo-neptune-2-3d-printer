@@ -1520,14 +1520,46 @@ def create_app(
 
     @app.get("/api/fabrication/library/executables", dependencies=[Depends(require_auth)])
     def archived_executables():
+        # Exact executable hashes, not inferred project identities or filename matches.
+        # Older archived G-code without typed custody remains discoverable by extension;
+        # the staging and delivery gates independently verify its bytes.
         with fabrication_archive.db() as db:
             rows = db.execute(
-                "SELECT a.sha256,a.filename FROM fabrication_artifacts a "
+                "SELECT a.sha256,a.filename,a.ingested_at,a.size,a.metadata "
+                "FROM fabrication_artifacts a "
                 "LEFT JOIN artifact_custody c ON c.sha256=a.sha256 "
-                "WHERE c.sha256 IS NULL OR (c.archived=1 AND c.artifact_kind='execution_gcode') "
+                "WHERE (c.archived=1 AND c.artifact_kind='execution_gcode') "
+                "OR (c.sha256 IS NULL AND "
+                "(lower(a.filename) LIKE '%.gcode' OR lower(a.filename) LIKE '%.gco' "
+                "OR lower(a.filename) LIKE '%.gc' OR lower(a.filename) LIKE '%.g')) "
                 "ORDER BY a.ingested_at DESC,a.sha256 DESC LIMIT 1000"
             ).fetchall()
-        return {"items": [dict(row) for row in rows]}
+        items = []
+        for row in rows:
+            metadata = json.loads(row["metadata"])
+            packages = metadata.get("slicer_package_sources", [])
+            items.append(
+                {
+                    "sha256": row["sha256"],
+                    "filename": row["filename"],
+                    "ingested_at": row["ingested_at"],
+                    "size": row["size"],
+                    "source_packages": [
+                        {
+                            "source_sha256": source["source_sha256"],
+                            "plate": str(source.get("plate", "")),
+                            "member": source.get("member", ""),
+                        }
+                        for source in packages
+                        if isinstance(source, dict)
+                        and isinstance(source.get("source_sha256"), str)
+                        and len(source["source_sha256"]) == 64
+                    ]
+                    if isinstance(packages, list)
+                    else [],
+                }
+            )
+        return {"items": items}
 
     @app.get("/api/fabrication/staging/queue", dependencies=[Depends(require_auth)])
     async def archive_stages():
@@ -1643,10 +1675,38 @@ def create_app(
                     raise ValueError(
                         "Delivery outcome unknown; inspect OctoPrint, never retry automatically"
                     ) from None
+                # Persist only a verified exact file identity. A reported upload by
+                # itself does not establish that OctoPrint retained the intended bytes.
+                try:
+                    if result.get("status") not in {"imported", "already_imported"}:
+                        raise ValueError("OctoPrint file identity was not verified")
+                    delivered_filename = result["filename"]
+                    listing = await printer.backend.get("/api/files/local")
+                    files = listing.get("files", [])
+                    matching = [
+                        entry
+                        for entry in files
+                        if isinstance(entry, dict) and entry.get("name") == delivered_filename
+                    ]
+                    if (
+                        len(matching) != 1
+                        or matching[0].get("hash") != hashlib.sha1(payload).hexdigest()
+                    ):
+                        raise ValueError("Delivered OctoPrint file hash is unverified")
+                except (ValueError, KeyError, TypeError, OctoPrintError):
+                    with fabrication_archive.db() as db:
+                        db.execute(
+                            "UPDATE artifact_stages SET status='delivery_unknown' WHERE id=?",
+                            (stage_id,),
+                        )
+                    raise ValueError(
+                        "Delivery identity unverified; inspect OctoPrint, never retry automatically"
+                    ) from None
                 with fabrication_archive.db() as db:
                     db.execute(
-                        "UPDATE artifact_stages SET status='delivered_octoprint_local' WHERE id=?",
-                        (stage_id,),
+                        "UPDATE artifact_stages SET status='delivered_octoprint_local',"
+                        "delivered_filename=? WHERE id=? AND status='delivery_in_progress'",
+                        (delivered_filename, stage_id),
                     )
                 return {
                     **result,
@@ -1657,6 +1717,111 @@ def create_app(
                     "print_started": False,
                 }
             except (OSError, ValueError, KeyError, TypeError, OctoPrintError) as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+    @app.post(
+        "/api/fabrication/staging/{stage_id}/start",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def archive_start_print(stage_id: str, request: Request):
+        """One explicit operator action; never an automatic startup or retry."""
+        if (
+            not app.state.hmi_import_enabled
+            or not octoprint_mode
+            or printer.backend is None
+            or os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() != "true"
+        ):
+            raise HTTPException(423, "OctoPrint operator print controls are disabled")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                raise HTTPException(413, "Start confirmation exceeds limit")
+        try:
+            confirmation = json.loads(raw)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "Explicit operator confirmation required") from exc
+        if confirmation != {"confirmation": "START " + stage_id}:
+            raise HTTPException(422, "Exact stage start confirmation required")
+        async with app.state.octoprint_control_lock, printer.io_lock:
+            if command_executor.active_id:
+                raise HTTPException(409, "Complete the current operation before printing")
+            snapshot = printer.status_payload()
+            if (
+                snapshot.get("stale")
+                or not snapshot.get("connection", {}).get("connected")
+                or snapshot.get("data_age_seconds") is None
+                or snapshot["data_age_seconds"] > 5
+                or (snapshot.get("telemetry") or {}).get("printer_state", {}).get("value") != "idle"
+            ):
+                raise HTTPException(409, "Fresh, idle printer telemetry is required")
+            try:
+                connection = (await printer.backend.get("/api/connection")).get("current", {})
+                if str(connection.get("state", "")).lower() != "operational" or not str(
+                    connection.get("port", "")
+                ).startswith(("/dev/ttyUSB", "/dev/serial/")):
+                    raise ValueError("An operational OctoPrint USB owner is required")
+                job = await printer.backend.get("/api/job")
+                if (job.get("state") or "").lower() not in {"operational", "idle", "ready"}:
+                    raise ValueError("OctoPrint does not report an idle print job")
+                with fabrication_archive.db() as db:
+                    row = db.execute(
+                        "SELECT sha256,status,delivered_filename FROM artifact_stages WHERE id=?",
+                        (stage_id,),
+                    ).fetchone()
+                if row is None or row["status"] != "delivered_octoprint_local":
+                    raise ValueError("Stage is not verified as delivered or was already started")
+                filename = row["delivered_filename"]
+                if not filename:
+                    raise ValueError("Older delivery lacks an exact verified OctoPrint name")
+                path = await asyncio.to_thread(fabrication_archive.verified, row["sha256"])
+                with path.open("rb") as stream:
+                    expected_sha1 = hashlib.file_digest(stream, "sha1").hexdigest()
+                listing = await printer.backend.get("/api/files/local")
+                matching = [
+                    entry
+                    for entry in listing.get("files", [])
+                    if isinstance(entry, dict) and entry.get("name") == filename
+                ]
+                if len(matching) != 1 or matching[0].get("hash") != expected_sha1:
+                    raise ValueError("Exact OctoPrint file content could not be verified")
+                # Reserve the stage durably before sending the single physical action.
+                with fabrication_archive.db() as db:
+                    updated = db.execute(
+                        "UPDATE artifact_stages SET status='print_start_pending' "
+                        "WHERE id=? AND status='delivered_octoprint_local'",
+                        (stage_id,),
+                    ).rowcount
+                if updated != 1:
+                    raise ValueError("Print start already in progress")
+                try:
+                    dispatched = await printer.backend.start_local_file(filename)
+                    if not isinstance(dispatched, dict) or dispatched.get("accepted") is not True:
+                        raise ValueError("OctoPrint did not confirm acceptance")
+                except Exception:
+                    with fabrication_archive.db() as db:
+                        db.execute(
+                            "UPDATE artifact_stages SET status='print_start_unknown' WHERE id=?",
+                            (stage_id,),
+                        )
+                    raise ValueError(
+                        "Print start outcome is unknown. Inspect printer and OctoPrint; "
+                        "never retry this stage automatically"
+                    ) from None
+                with fabrication_archive.db() as db:
+                    db.execute(
+                        "UPDATE artifact_stages SET status='print_start_requested' WHERE id=?",
+                        (stage_id,),
+                    )
+                return {
+                    "stage_id": stage_id,
+                    "sha256": row["sha256"],
+                    "accepted": True,
+                    "print_start_requested": True,
+                    "verified_complete": False,
+                    "execution_association": "pending_observed_telemetry",
+                }
+            except (OSError, ValueError, TypeError, KeyError, OctoPrintError) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
     @app.post(

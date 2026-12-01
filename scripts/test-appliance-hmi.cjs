@@ -52,6 +52,9 @@ const path=require('node:path');
   await swipe(700,180,-180,0);
   await page.locator('#view-print-bay.active').waitFor();
   const frame=page.frameLocator('#print-bay-frame');
+  await frame.locator('#candidate-panel').waitFor();
+  assert.equal(await frame.locator('#candidate-panel').isVisible(),true);
+  await frame.locator('#bay-mode-cad').click();
   await frame.locator('.plate canvas').first().waitFor();
   await frame.getByText('Ready to send',{exact:true}).first().waitFor();
   await page.waitForTimeout(500);
@@ -66,6 +69,8 @@ const path=require('node:path');
   const screenshots=process.env.HMI_SCREENSHOT_DIR;
   if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/hmi-print-bay-1280x400.png'});}
   await page.locator('nav [data-go="models"]').tap();
+  await page.locator('#gallery-quick').selectOption('advanced');
+  await page.locator('#storage-provider').selectOption('all');
   await page.locator('.model').first().waitFor();
   await frame.locator('body[data-rendering="suspended"][data-preview-contexts="0"]').waitFor({state:'attached'});
   const first=page.locator('.model').first();
@@ -162,11 +167,11 @@ const path=require('node:path');
   }
   await page.frameLocator('#operations-frame').locator('#view-sdcard.active').waitFor();
   assert.deepEqual(await overflow(),{x:false,y:false});
-  await page.locator('nav [data-go="controls"]').tap();
+  if(await page.locator('nav [data-go="controls"]').isVisible())await page.locator('nav [data-go="controls"]').tap();
   const operations=page.frameLocator('#operations-frame');
   await operations.locator('body.hmi-operations').waitFor();
   for(const name of ['machine','motion','sdcard','history','console']){
-   await operations.locator(`.nav [data-view="${name}"]`).tap();
+   await page.locator(`[data-operation-view="${name}"]`).tap();
    await operations.locator(`#view-${name}.active`).waitFor();
   }
   assert.equal(await operations.locator('body').evaluate(()=>document.documentElement.scrollHeight>innerHeight),false);

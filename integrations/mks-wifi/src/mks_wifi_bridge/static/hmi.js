@@ -15,8 +15,19 @@
  function finishDeparture(){if(departingPanel){for(const key of ['display','position','inset','zIndex','pointerEvents'])departingPanel.style[key]='';departingPanel.inert=false;departingPanel=null;}}
  function updateEmbeddedRendering(){const frame=$("print-bay-frame");frame?.contentWindow?.postMessage({type:"neptune:presentation",active:state.view==="print-bay"},location.origin);}
  $("print-bay-frame").addEventListener("load",updateEmbeddedRendering);
- function route(view){if(!["overview","print-bay","models","observations","controls","settings"].includes(view))return;leaveAnimation?.cancel();finishDeparture();const prior=state.view,oldPanel=$('view-'+prior),oldDisplay=getComputedStyle(oldPanel).display;state.view=view;document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active",el.id==="view-"+view));document.querySelectorAll("[data-go]").forEach(el=>{if(el.tagName==="BUTTON"){if(el.dataset.go===view)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");}});if(prior!==view&&!matchMedia('(prefers-reduced-motion: reduce)').matches){routeAnimation?.cancel();const panel=$('view-'+view);const order=['overview','print-bay','models','observations','controls'];const direction=order.indexOf(view)>order.indexOf(prior)?1:-1;departingPanel=oldPanel;Object.assign(oldPanel.style,{display:oldDisplay,position:'absolute',inset:'0',zIndex:'2',pointerEvents:'none'});oldPanel.inert=true;leaveAnimation=oldPanel.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${-direction*22}px,-4px,0) scale(.985)`}],{duration:230,easing:'cubic-bezier(.4,0,1,1)'});leaveAnimation.finished.then(finishDeparture,()=>{});routeAnimation=panel.animate([{opacity:0,transform:`translate3d(${direction*34}px,8px,0) scale(.975)`,filter:'blur(3px)'},{opacity:1,transform:'translate3d(0,0,0) scale(1)',filter:'blur(0)'}],{duration:480,easing:'cubic-bezier(.16,1,.3,1)'});}window.dispatchEvent(new CustomEvent('hmi:view',{detail:{view}}));updateEmbeddedRendering();if(view==="models")loadFiles();if(view==="controls"&&!$("operations-frame").getAttribute("src"))$("operations-frame").src="/?presentation=hmi-operations&view=machine";}
+ function route(view){if(!["overview","print-bay","models","observations","controls","settings"].includes(view))return;leaveAnimation?.cancel();finishDeparture();const prior=state.view,oldPanel=$('view-'+prior),oldDisplay=getComputedStyle(oldPanel).display;state.view=view;$('app').classList.toggle('operations-menu',view==='controls');document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active",el.id==="view-"+view));document.querySelectorAll("[data-go]").forEach(el=>{if(el.tagName==="BUTTON"){if(el.dataset.go===view)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");}});if(prior!==view&&!matchMedia('(prefers-reduced-motion: reduce)').matches){routeAnimation?.cancel();const panel=$('view-'+view);const order=['overview','print-bay','models','observations','controls'];const direction=order.indexOf(view)>order.indexOf(prior)?1:-1;departingPanel=oldPanel;Object.assign(oldPanel.style,{display:oldDisplay,position:'absolute',inset:'0',zIndex:'2',pointerEvents:'none'});oldPanel.inert=true;leaveAnimation=oldPanel.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${-direction*22}px,-4px,0) scale(.985)`}],{duration:230,easing:'cubic-bezier(.4,0,1,1)'});leaveAnimation.finished.then(finishDeparture,()=>{});routeAnimation=panel.animate([{opacity:0,transform:`translate3d(${direction*34}px,8px,0) scale(.975)`,filter:'blur(3px)'},{opacity:1,transform:'translate3d(0,0,0) scale(1)',filter:'blur(0)'}],{duration:480,easing:'cubic-bezier(.16,1,.3,1)'});}window.dispatchEvent(new CustomEvent('hmi:view',{detail:{view}}));updateEmbeddedRendering();if(view==="models")loadFiles();if(view==="controls"&&!$("operations-frame").getAttribute("src"))$("operations-frame").src="/?presentation=hmi-operations&view=machine";}
  document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>route(b.dataset.go)));
+ const operationsViews=[['machine','Machine'],['macros','Macros'],['calibration','Calibration'],['motion','Motion'],['history','Print history'],['sdcard','SD card'],['console','Console']];
+ const navigation=document.querySelector('#app>nav');
+ const back=document.createElement('button');back.className='operations-context operations-back';back.textContent='‹ Main menu';back.onclick=()=>$('app').classList.remove('operations-menu');navigation.append(back);
+ const operationButtons=new Map();let operationView='machine';
+ function operationMessage(view){return {type:'neptune:operations-view',view:['macros','calibration'].includes(view)?'machine':view,panel:view==='macros'?'macros':view==='calibration'?'calibration':'control'};}
+ function selectOperation(view){if(!operationsViews.some(v=>v[0]===view))return;operationView=view;for(const [key,button] of operationButtons){if(key===view)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');}}
+ for(const [view,label] of operationsViews){const button=document.createElement('button');button.className='operations-context';button.dataset.operationView=view;button.textContent=label;button.onclick=()=>{selectOperation(view);$('operations-frame').contentWindow?.postMessage(operationMessage(view),location.origin);};operationButtons.set(view,button);navigation.append(button);}
+ selectOperation('machine');
+ $('operations-frame').addEventListener('load',()=>$('operations-frame').contentWindow?.postMessage(operationMessage(operationView),location.origin));
+ window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===$('operations-frame').contentWindow&&event.data?.type==='neptune:operations-view')selectOperation(event.data.view==='machine'&&['macros','calibration'].includes(event.data.panel)?event.data.panel:event.data.view);});
+
  let gesture=null;
  document.querySelector("main").addEventListener("pointercancel",()=>{gesture=null;});
  document.querySelector("main").addEventListener("pointerdown",e=>{if(e.pointerType==="touch"&&!e.target.closest("#models,button,a,input,canvas,dialog,iframe"))gesture={x:e.clientX,y:e.clientY};});
@@ -35,7 +46,7 @@
   text("nozzle",value(t.nozzle_temperature));text("bed",value(t.bed_temperature));
   text("nozzle-large",value(t.nozzle_temperature));text("bed-large",value(t.bed_temperature));
   const job=s.print_job||{};
-  text("job-state",job.status==="unknown"?"SD status unverified":job.status||"Awaiting job status");
+  text("job-state",job.status==="unknown"?"Print status unknown":job.status||"Awaiting job status");
   text("job-file",job.filename?.status==="available"?job.filename.value:"No verified printer SD job");
   const percent=job.progress_percent?.status==="available"?number(job.progress_percent.value):null;
   $("progress").hidden=percent===null;
@@ -196,8 +207,14 @@
    document.querySelector('.inspector-actions').style.display=hasGeometry(file,source)?'flex':'none';$('geometry-guide').hidden=!hasGeometry(file,source);
    document.querySelectorAll('[data-view-angle]').forEach(button=>button.disabled=!hasGeometry(file,source));
    if(!hasGeometry(file,source)){text('inspector-status','Metadata only · no reconstructed model');text('inspector-details','Directory or history observation · original bytes not acquired');}
-   $("print-again").hidden=!(file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||""));
-   $("print-again").textContent=file.started_at?"Print again · stage copy":"Stage archived artifact";
+   const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
+   $("print-again").hidden=!executableFile;
+   $("print-again").textContent=file.started_at?"Prepare reprint":"Prepare exact G-code in Print Bay";
+   const packageSha=file.source_project_sha||file.metadata?.source_3mf||
+     (/\.gcode\.3mf$|\.3mf$/i.test(file.filename||"")?file.sha256:null);
+   $("prepare-package").hidden=!packageSha||!/^[a-f0-9]{64}$/.test(packageSha);
+   $("prepare-package").dataset.packageSha=packageSha||"";
+
    if(file.archive)text("inspector-details",[file.state||"No recorded executions",file.started_at||file.ingested_at,file.ended_at||"Outcome not recorded",file.source||"Archived bytes"].join(" · "));
    $("factory-select-file").hidden=!["printer","printer_native"].includes(source);
    $("factory-select-file").disabled=!(factoryUsb.available&&factoryUsb.selection_enabled);
@@ -286,7 +303,12 @@
      (Number.isFinite(file.size_bytes??file.size)?" · "+Number(file.size_bytes??file.size).toLocaleString()+" B":"")+
      (file.source_present===false?" · cached/offline":"");
    if(file.archive_collection)info.textContent=file.archive_collection==='history'?(file.state||'Unknown'):file.archive_collection==='discovered'?'Metadata only':file.bytes_available?'Archived':'Source only';
-   if(file.is_plate)info.textContent=file.body_count+' bodies · '+file.plate_count+' plates · Archived original';
+   if(file.is_plate)info.textContent=[
+    file.body_count+' unique bodies',
+    file.instance_count!=null?file.instance_count+' placed instances':file.plate_count+' plates',
+    file.processing_state==='complete'&&file.executable_count?file.executable_count+' archived executable(s)':'G-code not confirmed',
+    'Original preserved',
+   ].join(' · ');
    else if(file.model_id)info.textContent=(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
    else if(file.artifact_kind)info.textContent=file.artifact_kind.replaceAll('_',' ')+' · '+(file.bytes_available?'Archived':'Not archived');
    button.append(image,name,info);
@@ -315,8 +337,21 @@
   if(models.length)text('model-count',shown+' of '+models.length+' files');
  }
  window.addEventListener('hmi:filter-models',filterModels);
- $('storage-provider').addEventListener('change',()=>{localStorage.setItem('neptune.gallery.provider',$('storage-provider').value);filterModels();loadFiles();});
- const savedProvider=localStorage.getItem('neptune.gallery.provider');if([...$('storage-provider').options].some(option=>option.value===savedProvider))$('storage-provider').value=savedProvider;
+ const provider=$('storage-provider'),quick=$('gallery-quick');
+ provider.addEventListener('change',()=>{
+  localStorage.setItem('neptune.gallery.provider',provider.value);
+  if(quick.value!=='advanced'&&[...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
+  filterModels();loadFiles();
+ });
+ const savedProvider=localStorage.getItem('neptune.gallery.provider')||'recent';
+ provider.value=[...provider.options].some(option=>option.value===savedProvider)?savedProvider:'recent';
+ if([...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
+ else{quick.value='advanced';provider.hidden=false;}
+ quick.addEventListener('change',()=>{
+  const advanced=quick.value==='advanced';
+  provider.hidden=!advanced;
+  if(!advanced){provider.value=quick.value;provider.dispatchEvent(new Event('change'));}
+ });
  async function registryAction(operation,data={}){return api('/api/model-registry/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,...data})});}
  let registryEpoch=0;
  async function populateRegistry(file){
@@ -424,9 +459,44 @@
     return;
    }
 
+   if(collection==='recent'){
+    delete host.dataset.layout;host.replaceChildren();
+    const [slicer,executable]=await Promise.all([
+     api('/api/fabrication/slicer-projects'),
+     api('/api/fabrication/library/executables'),
+    ]);
+    const candidates=[
+     ...(slicer.items||[]).map(row=>({
+      stamp:row.registered_at||'',type:'project',row,
+     })),
+     ...(executable.items||[]).map(row=>({
+      stamp:row.ingested_at||'',type:'executable',row,
+     })),
+    ].sort((a,b)=>b.stamp.localeCompare(a.stamp));
+    for(const entry of candidates.slice(0,60)){
+     const row=entry.row;
+     if(entry.type==='project')host.append(card({
+      filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,
+      source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,
+      plate_count:row.plate_count,instance_count:row.instance_count,
+      executable_count:row.executable_count,processing_state:row.processing_state,
+      engineering:true,archive:true,source_present:!!row.preview_sha256,
+      bytes_available:true,metadata:{source_3mf:row.sha256},identity_state:'candidate',
+     },'archive'));
+     else host.append(card({
+      filename:row.filename,display_name:row.filename,sha256:row.sha256,
+      archive:true,source_present:true,bytes_available:true,
+      artifact_kind:'execution_gcode',ingested_at:row.ingested_at,
+      metadata:{slicer_package_sources:row.source_packages||[]},
+     },'archive'));
+    }
+    if(!candidates.length)host.textContent='No received manufacturing artifacts. Upload a sliced 3MF or G-code file from OrcaSlicer.';
+    text('model-count',Math.min(candidates.length,60)+' of '+candidates.length+' recent artifacts');
+    return;
+   }
    if(collection==='slicer_projects'){
     delete host.dataset.layout;host.replaceChildren();const result=await api('/api/fabrication/slicer-projects');
-    for(const row of result.items)host.append(card({filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,plate_count:row.plate_count,engineering:true,archive:true,source_present:!!row.preview_sha256,bytes_available:true,metadata:{source_3mf:row.sha256},print_metadata:{},identity_state:'candidate'},'archive'));
+    for(const row of result.items)host.append(card({filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,plate_count:row.plate_count,instance_count:row.instance_count,executable_count:row.executable_count,processing_state:row.processing_state,engineering:true,archive:true,source_present:!!row.preview_sha256,bytes_available:true,metadata:{source_3mf:row.sha256},print_metadata:{},identity_state:'candidate'},'archive'));
     if(!result.items.length)host.textContent='No processed 3MF projects yet. Published originals remain archived independently of geometry.';
     return;
    }
@@ -466,6 +536,15 @@
  };
  $('save-quality').addEventListener('click',async()=>{if(!(inspected?.file?.started_at||inspected?.file?.archive_collection==='history'))return;try{const result=await api('/api/fabrication/executions/'+encodeURIComponent(inspected.file.id)+'/quality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:$('quality-result').value,notes:$('quality-notes').value})});text('execution-record','Physical quality '+result.result+' · operator supplied; machine outcome unchanged');}catch(error){text('execution-record',error.message);}});
  $('archive-files').addEventListener('click',async()=>{try{const result=await api('/api/fabrication/reconcile',{method:'POST'});text('model-count',result.archived+' immutable artifacts preserved');}catch(error){text('model-count',error.message);}});
+ $('prepare-package').addEventListener('click',()=>{
+  const sha=$('prepare-package').dataset.packageSha;
+  if(!sha||!/^[a-f0-9]{64}$/.test(sha))return;
+  closeInspector();route('print-bay');
+  const frame=$('print-bay-frame');
+  const focus=()=>frame.contentWindow?.postMessage({type:'neptune:focus-package',sha256:sha},location.origin);
+  if(frame.contentDocument?.readyState==='complete')focus();
+  else frame.addEventListener('load',focus,{once:true});
+ });
  $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
   const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
   await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});closeInspector();route('print-bay');

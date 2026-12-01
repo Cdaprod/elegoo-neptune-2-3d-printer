@@ -95,6 +95,11 @@ class FabricationArchive:
                     source_execution_id TEXT, status TEXT NOT NULL DEFAULT 'staged',
                     FOREIGN KEY(sha256) REFERENCES fabrication_artifacts(sha256));
             """)
+            if not any(
+                row["name"] == "delivered_filename"
+                for row in db.execute("PRAGMA table_info(artifact_stages)")
+            ):
+                db.execute("ALTER TABLE artifact_stages ADD COLUMN delivered_filename TEXT")
 
     def reconcile(self, indexer, limit=4):
         """Bounded automatic ingestion; missing sources never delete the archive."""
@@ -706,7 +711,8 @@ class FabricationArchive:
         identity = uuid.uuid4().hex
         with self.db() as db:
             db.execute(
-                "INSERT INTO artifact_stages VALUES(?,?,?,?,?)",
+                "INSERT INTO artifact_stages(id,sha256,created_at,source_execution_id,status) "
+                "VALUES(?,?,?,?,?)",
                 (
                     identity,
                     sha,
