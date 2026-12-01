@@ -146,7 +146,7 @@ async function refreshExecutableCandidates(){
   const data=await response.json(), rows=data.items||[];
   const nextKey=JSON.stringify(rows);
   if(nextKey===candidateKey)return;
-  candidateKey=nextKey;executableCandidates=rows;
+  candidateKey=nextKey;
   const host=$('candidate-list');host.replaceChildren();
   if(!rows.length){host.append(text('p','No archived executable G-code yet. Slice and upload from OrcaSlicer; the original package remains in the Fabrication Gallery.'));return;}
   for(const item of rows){
@@ -161,7 +161,7 @@ async function refreshExecutableCandidates(){
      const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage',{method:'POST',credentials:'same-origin'});
      const body=await result.json().catch(()=>({}));
      if(!result.ok)throw Error(body.detail||'Staging rejected ('+result.status+')');
-     selectedExecutable=item.sha256;message('Exact artifact staged. Review compatibility before delivery; no print started.');
+     message('Exact artifact staged. Review compatibility before delivery; no print started.');
      await refreshArchiveStages();
     }catch(error){message(error.message);}finally{button.disabled=false;}
    };
