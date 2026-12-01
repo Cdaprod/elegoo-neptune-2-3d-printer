@@ -100,6 +100,16 @@ class FabricationArchive:
                 for row in db.execute("PRAGMA table_info(artifact_stages)")
             ):
                 db.execute("ALTER TABLE artifact_stages ADD COLUMN delivered_filename TEXT")
+            if not any(
+                row["name"] == "slicer_submission_key"
+                for row in db.execute("PRAGMA table_info(artifact_stages)")
+            ):
+                db.execute("ALTER TABLE artifact_stages ADD COLUMN slicer_submission_key TEXT")
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS artifact_stages_slicer_submission_key "
+                "ON artifact_stages(slicer_submission_key) "
+                "WHERE slicer_submission_key IS NOT NULL"
+            )
 
     def reconcile(self, indexer, limit=4):
         """Bounded automatic ingestion; missing sources never delete the archive."""
@@ -758,14 +768,15 @@ class FabricationArchive:
                 ).fetchone()
                 if source is None:
                     raise ValueError("Executable is not derived from this exact sliced package")
-            # Serialise read + write in one SQLite transaction. The source marker
-            # is a canonical SHA-256 package identity, never untrusted filename.
+            # Submission identity must not occupy source_execution_id: that
+            # column denotes a physical execution, not an Orca request.
+            # One stable key makes retries atomic without confusing history.
+            submission_key = "orca:" + (package_sha or executable_sha) + ":" + executable_sha
             db.execute("BEGIN IMMEDIATE")
             prior = db.execute(
                 "SELECT id,sha256,status FROM artifact_stages "
-                "WHERE source_execution_id=? AND sha256=? "
-                "ORDER BY created_at DESC,id DESC LIMIT 1",
-                ("slicer-submission:" + (package_sha or executable_sha), executable_sha),
+                "WHERE slicer_submission_key=?",
+                (submission_key,),
             ).fetchone()
             if prior is not None:
                 return {
@@ -778,9 +789,9 @@ class FabricationArchive:
             identity = uuid.uuid4().hex
             status = "staged_requires_compatibility_confirmation"
             db.execute(
-                "INSERT INTO artifact_stages(id,sha256,created_at,source_execution_id,status) "
+                "INSERT INTO artifact_stages(id,sha256,created_at,slicer_submission_key,status) "
                 "VALUES(?,?,?,?,?)",
-                (identity, executable_sha, now(), "slicer-submission:" + (package_sha or executable_sha), status),
+                (identity, executable_sha, now(), submission_key, status),
             )
         return {
             "id": identity,
