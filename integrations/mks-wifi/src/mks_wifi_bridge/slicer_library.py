@@ -505,7 +505,7 @@ class SlicerLibrary:
     def projects(self):
         with self.archive.db() as db:
             rows = db.execute(
-                "SELECT p.sha256,p.registered_at,a.filename,p.manifest FROM slicer_projects p "
+                "SELECT p.sha256,p.registered_at,a.filename,a.metadata,p.manifest FROM slicer_projects p "
                 "JOIN fabrication_artifacts a ON a.sha256=p.sha256 "
                 "ORDER BY p.registered_at DESC,p.sha256 DESC LIMIT 200"
             ).fetchall()
@@ -513,6 +513,7 @@ class SlicerLibrary:
         for row in rows:
             data = json.loads(row["manifest"])
             preview = next((p.get("sha256") for p in data["plates"] if p.get("sha256")), None)
+            processing = json.loads(row["metadata"]).get("slicer_intake_processing") or {}
             result.append(
                 {
                     "sha256": row["sha256"],
@@ -520,6 +521,9 @@ class SlicerLibrary:
                     "registered_at": row["registered_at"],
                     "body_count": len(data["bodies"]),
                     "plate_count": len(data["plates"]),
+                    "instance_count": sum(len(p.get("instances", [])) for p in data["plates"]),
+                    "executable_count": len(processing.get("executables", [])),
+                    "processing_state": processing.get("state", "not_confirmed"),
                     "preview_sha256": preview,
                 }
             )
