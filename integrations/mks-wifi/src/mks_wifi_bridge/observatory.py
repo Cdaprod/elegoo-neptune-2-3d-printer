@@ -1671,10 +1671,35 @@ def create_app(
                     raise ValueError(
                         "Delivery outcome unknown; inspect OctoPrint, never retry automatically"
                     ) from None
+                # Persist only a verified exact file identity. A reported upload by
+                # itself does not establish that OctoPrint retained the intended bytes.
+                try:
+                    if result.get("status") not in {"imported", "already_imported"}:
+                        raise ValueError("OctoPrint file identity was not verified")
+                    delivered_filename = result["filename"]
+                    listing = await printer.backend.get("/api/files/local")
+                    files = listing.get("files", [])
+                    matching = [
+                        entry for entry in files
+                        if isinstance(entry, dict)
+                        and entry.get("name") == delivered_filename
+                    ]
+                    if len(matching) != 1 or matching[0].get("hash") != hashlib.sha1(payload).hexdigest():
+                        raise ValueError("Delivered OctoPrint file hash is unverified")
+                except (ValueError, KeyError, TypeError, OctoPrintError):
+                    with fabrication_archive.db() as db:
+                        db.execute(
+                            "UPDATE artifact_stages SET status='delivery_unknown' WHERE id=?",
+                            (stage_id,),
+                        )
+                    raise ValueError(
+                        "Delivery identity unverified; inspect OctoPrint, never retry automatically"
+                    ) from None
                 with fabrication_archive.db() as db:
                     db.execute(
-                        "UPDATE artifact_stages SET status='delivered_octoprint_local' WHERE id=?",
-                        (stage_id,),
+                        "UPDATE artifact_stages SET status='delivered_octoprint_local',"
+                        "delivered_filename=? WHERE id=? AND status='delivery_in_progress'",
+                        (delivered_filename, stage_id),
                     )
                 return {
                     **result,
