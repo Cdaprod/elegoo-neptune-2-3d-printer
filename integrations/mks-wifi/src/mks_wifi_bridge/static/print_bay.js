@@ -216,7 +216,29 @@ async function refreshArchiveStages(){
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
     button.disabled=true;try{const result=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});const body=await result.json();if(!result.ok)throw Error(body.detail||'Delivery rejected');message('Verified archived copy delivered to OctoPrint local storage. No print selected or started.');}catch(error){message(error.message);}finally{archiveStageKey='';refreshArchiveStages();}};
-   card.append(image,text('h3',item.filename),text('p',item.status.replaceAll('_',' ')),button);$('archive-stage-cards').append(card);
+   card.append(image,text('h3',item.filename),text('p',item.status.replaceAll('_',' ')));
+   if(item.status==='staged_requires_compatibility_confirmation')card.append(button);
+   if(item.status==='delivered_octoprint_local'){
+    const start=text('button','Start print · confirm');start.className='primary';
+    start.disabled=true;start.title='Checking explicit OctoPrint operator control capability';
+    fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(capabilities=>{
+     start.disabled=capabilities?.enabled!==true;
+     start.title=start.disabled?'Enable existing OctoPrint operator controls before starting':'Operator confirmation required before physical printing';
+    }).catch(()=>{start.disabled=true;});
+    start.onclick=async()=>{
+     if(!confirm('PHYSICAL PRINT START: Is the build plate clear, filament loaded, first layer supervised and the exact G-code suitable for Neptune 2? This will start printer motion and heating.'))return;
+     start.disabled=true;
+     try{
+      const response=await fetch('/api/fabrication/staging/'+item.id+'/start',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'START '+item.id})});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok)throw Error(result.detail||'Printer start rejected ('+response.status+')');
+      message('Start request accepted. Physical execution is not yet confirmed; monitor the first layer and live telemetry.');
+      archiveStageKey='';await refreshArchiveStages();
+     }catch(error){message(error.message);archiveStageKey='';await refreshArchiveStages();}
+    };
+    card.append(start);
+   }
+   $('archive-stage-cards').append(card);
   }
  }catch(error){message('Archived staging unavailable: '+error.message);}
 }
