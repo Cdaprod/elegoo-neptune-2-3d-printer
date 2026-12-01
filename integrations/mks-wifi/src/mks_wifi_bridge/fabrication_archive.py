@@ -774,8 +774,7 @@ class FabricationArchive:
             submission_key = "orca:" + (package_sha or executable_sha) + ":" + executable_sha
             db.execute("BEGIN IMMEDIATE")
             prior = db.execute(
-                "SELECT id,sha256,status FROM artifact_stages "
-                "WHERE slicer_submission_key=?",
+                "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
                 (submission_key,),
             ).fetchone()
             if prior is not None:
