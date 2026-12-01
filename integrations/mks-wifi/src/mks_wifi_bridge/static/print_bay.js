@@ -137,8 +137,41 @@ function animate(now){
 }requestAnimationFrame(animate);refresh();setInterval(refresh,3000);
 
 let archiveStageKey='';
+let executableCandidates=[], candidateKey='', selectedExecutable='';
+async function refreshExecutableCandidates(){
+ try{
+  const response=await fetch('/api/fabrication/library/executables',{credentials:'same-origin'});
+  if(response.status===401){$('login').hidden=false;message('Operator authentication required to browse archived prints.');return;}
+  if(!response.ok)throw Error('Archived executable inventory unavailable ('+response.status+')');
+  const data=await response.json(), rows=data.items||[];
+  const nextKey=JSON.stringify(rows);
+  if(nextKey===candidateKey)return;
+  candidateKey=nextKey;executableCandidates=rows;
+  const host=$('candidate-list');host.replaceChildren();
+  if(!rows.length){host.append(text('p','No archived executable G-code yet. Slice and upload from OrcaSlicer; the original package remains in the Fabrication Gallery.'));return;}
+  for(const item of rows){
+   const card=text('article','');card.className='candidate-item';
+   const label=text('div','');label.append(text('strong',item.filename),text('small','SHA-256 · '+item.sha256.slice(0,16)+' · archived executable'));
+   const button=text('button','Prepare print');button.className='primary';
+   button.disabled=!/^[0-9a-f]{64}$/.test(item.sha256);
+   button.onclick=async()=>{
+    if(!confirm('Stage this exact archived G-code? Confirm its machine, material, orientation and supports before copying to OctoPrint. This will not heat, select or print.'))return;
+    button.disabled=true;
+    try{
+     const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage',{method:'POST',credentials:'same-origin'});
+     const body=await result.json().catch(()=>({}));
+     if(!result.ok)throw Error(body.detail||'Staging rejected ('+result.status+')');
+     selectedExecutable=item.sha256;message('Exact artifact staged. Review compatibility before delivery; no print started.');
+     await refreshArchiveStages();
+    }catch(error){message(error.message);}finally{button.disabled=false;}
+   };
+   card.append(label,button);host.append(card);
+  }
+ }catch(error){message('Archived candidates unavailable: '+error.message);}
+}
+
 async function refreshArchiveStages(){
- try{const response=await fetch('/api/fabrication/staging/queue');if(!response.ok)return;
+ try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;return;}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
   const data=await response.json();const items=data.items||[];const key=JSON.stringify(data);
   if(key===archiveStageKey)return;archiveStageKey=key;
   $('archive-stage-panel').hidden=!items.length;$('archive-stage-cards').replaceChildren();
@@ -151,4 +184,4 @@ async function refreshArchiveStages(){
   }
  }catch(error){message('Archived staging unavailable: '+error.message);}
 }
-refreshArchiveStages();setInterval(refreshArchiveStages,3000);
+refreshArchiveStages();refreshExecutableCandidates();setInterval(()=>{refreshArchiveStages();refreshExecutableCandidates();},3000);
