@@ -124,10 +124,14 @@ def install(app, archive):
                     staged = []
                     if print_requested:
                         if kind == "slicer_project":
-                            if not isinstance(processing, dict) or processing.get("state") != "complete":
+                            if (
+                                not isinstance(processing, dict)
+                                or processing.get("state") != "complete"
+                            ):
                                 raise HTTPException(
                                     409,
-                                    "Package archived but executable processing failed; no print job staged",
+                                    "Package archived but executable processing failed; "
+                                    "no print job staged",
                                 )
                             executables = processing.get("executables", [])
                             if not executables:
