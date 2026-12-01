@@ -129,6 +129,7 @@ const fs=require('node:fs');
   }
   await gesture.detach();
   const card=ops.locator('[data-macro-id=motors_enable]');
+  await card.waitFor({state:'visible',timeout:10000});
   const cardHeight=(await card.boundingBox()).height;
   assert.ok((await card.locator('.operation-primary').boundingBox()).height > cardHeight * .5,'Primary action dominates tile');
   assert.ok((await card.locator('.operation-secondary').boundingBox()).height >= 44,'Secondary touch target');
