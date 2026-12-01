@@ -67,7 +67,11 @@ def install(app, archive):
                     print_value = str(form.get("print", "false")).lower()
                     select_value = str(form.get("select", "false")).lower()
                     if print_value not in {"true", "1", "false", "0", ""} or select_value not in {
-                        "true", "1", "false", "0", ""
+                        "true",
+                        "1",
+                        "false",
+                        "0",
+                        "",
                     }:
                         raise HTTPException(422, "Invalid OrcaSlicer print/select request flag")
                     # The native Print action submits a pending job. Neither flag
