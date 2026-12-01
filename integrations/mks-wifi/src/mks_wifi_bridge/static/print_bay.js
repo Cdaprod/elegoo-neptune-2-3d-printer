@@ -232,6 +232,7 @@ async function refreshArchiveStages(){
   const error=$('archive-error');error.hidden=true;error.textContent='';
   const key=JSON.stringify(data);
   if(key===archiveStageKey)return;archiveStageKey=key;
+  const capabilities=items.length?await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):null;
   $('archive-stage-panel').hidden=!items.length;document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
   candidateKey='';refreshExecutableCandidates();
   for(const item of items){const card=text('article','');card.className='plate';
@@ -240,7 +241,29 @@ async function refreshArchiveStages(){
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
     button.disabled=true;try{const result=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});const body=await result.json();if(!result.ok)throw Error(body.detail||'Delivery rejected');message('Verified archived copy delivered to OctoPrint local storage. No print selected or started.');}catch(error){message(error.message);}finally{archiveStageKey='';refreshArchiveStages();}};
    card.append(image,text('h3',item.filename),text('p',item.status.replaceAll('_',' ')));
-   if(item.status==='staged_requires_compatibility_confirmation')card.append(button);
+   if(item.status==='staged_requires_compatibility_confirmation'){
+    const review=text('button','Review & Start Print');review.className='primary';
+    review.disabled=capabilities?.enabled!==true||!data.usb_delivery_enabled;
+    review.title=review.disabled
+     ?'Requires enabled OctoPrint operator controls and verified local delivery'
+     :'Explicit operator approval will deliver this exact G-code and start the printer';
+    review.onclick=async()=>{
+     if(!confirm('PHYSICAL PRINT START: This will copy the exact archived G-code to OctoPrint and then initiate heating and motion. Confirm the Neptune 2 plate is clear, filament loaded, slicer settings compatible and the first layer supervised. Continue?'))return;
+     review.disabled=true;button.disabled=true;
+     try{
+      const delivery=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});
+      const delivered=await delivery.json().catch(()=>({}));
+      if(!delivery.ok)throw Error(delivered.detail||'Verified delivery rejected ('+delivery.status+')');
+      if(delivered.selected||delivered.print_started)throw Error('Unexpected delivery side effect: inspect machine state');
+      const response=await fetch('/api/fabrication/staging/'+item.id+'/start',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'START '+item.id})});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok)throw Error(result.detail||'Physical start rejected ('+response.status+')');
+      message('Start request accepted; verify actual printer activity and supervise the first layer.');
+     }catch(error){message('Print preparation or start was not confirmed: '+error.message+' · Inspect current stage before retrying.');}
+     finally{archiveStageKey='';refreshArchiveStages();}
+    };
+    card.append(review,button);
+   }
    if(item.status==='delivered_octoprint_local'){
     const start=text('button','Start print · confirm');start.className='primary';
     start.disabled=true;start.title='Checking explicit OctoPrint operator control capability';
