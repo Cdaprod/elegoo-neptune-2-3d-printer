@@ -337,8 +337,21 @@
   if(models.length)text('model-count',shown+' of '+models.length+' files');
  }
  window.addEventListener('hmi:filter-models',filterModels);
- $('storage-provider').addEventListener('change',()=>{localStorage.setItem('neptune.gallery.provider',$('storage-provider').value);filterModels();loadFiles();});
- const savedProvider=localStorage.getItem('neptune.gallery.provider');if([...$('storage-provider').options].some(option=>option.value===savedProvider))$('storage-provider').value=savedProvider;
+ const provider=$('storage-provider'),quick=$('gallery-quick');
+ provider.addEventListener('change',()=>{
+  localStorage.setItem('neptune.gallery.provider',provider.value);
+  if(quick.value!=='advanced'&&[...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
+  filterModels();loadFiles();
+ });
+ const savedProvider=localStorage.getItem('neptune.gallery.provider')||'recent';
+ provider.value=[...provider.options].some(option=>option.value===savedProvider)?savedProvider:'recent';
+ if([...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
+ else{quick.value='advanced';provider.hidden=false;}
+ quick.addEventListener('change',()=>{
+  const advanced=quick.value==='advanced';
+  provider.hidden=!advanced;
+  if(!advanced){provider.value=quick.value;provider.dispatchEvent(new Event('change'));}
+ });
  async function registryAction(operation,data={}){return api('/api/model-registry/actions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,...data})});}
  let registryEpoch=0;
  async function populateRegistry(file){
@@ -446,6 +459,41 @@
     return;
    }
 
+   if(collection==='recent'){
+    delete host.dataset.layout;host.replaceChildren();
+    const [slicer,executable]=await Promise.all([
+     api('/api/fabrication/slicer-projects'),
+     api('/api/fabrication/library/executables'),
+    ]);
+    const candidates=[
+     ...(slicer.items||[]).map(row=>({
+      stamp:row.registered_at||'',type:'project',row,
+     })),
+     ...(executable.items||[]).map(row=>({
+      stamp:row.ingested_at||'',type:'executable',row,
+     })),
+    ].sort((a,b)=>b.stamp.localeCompare(a.stamp));
+    for(const entry of candidates.slice(0,60)){
+     const row=entry.row;
+     if(entry.type==='project')host.append(card({
+      filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,
+      source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,
+      plate_count:row.plate_count,instance_count:row.instance_count,
+      executable_count:row.executable_count,processing_state:row.processing_state,
+      engineering:true,archive:true,source_present:!!row.preview_sha256,
+      bytes_available:true,metadata:{source_3mf:row.sha256},identity_state:'candidate',
+     },'archive'));
+     else host.append(card({
+      filename:row.filename,display_name:row.filename,sha256:row.sha256,
+      archive:true,source_present:true,bytes_available:true,
+      artifact_kind:'execution_gcode',ingested_at:row.ingested_at,
+      metadata:{slicer_package_sources:row.source_packages||[]},
+     },'archive'));
+    }
+    if(!candidates.length)host.textContent='No received manufacturing artifacts. Upload a sliced 3MF or G-code file from OrcaSlicer.';
+    text('model-count',Math.min(candidates.length,60)+' of '+candidates.length+' recent artifacts');
+    return;
+   }
    if(collection==='slicer_projects'){
     delete host.dataset.layout;host.replaceChildren();const result=await api('/api/fabrication/slicer-projects');
     for(const row of result.items)host.append(card({filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,plate_count:row.plate_count,instance_count:row.instance_count,executable_count:row.executable_count,processing_state:row.processing_state,engineering:true,archive:true,source_present:!!row.preview_sha256,bytes_available:true,metadata:{source_3mf:row.sha256},print_metadata:{},identity_state:'candidate'},'archive'));
