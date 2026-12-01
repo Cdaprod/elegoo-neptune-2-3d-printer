@@ -81,8 +81,7 @@ def test_slicer_upload_is_content_addressed_and_never_a_printer_action(tmp_path,
         assert len(stages) == 1 and stages[0]["id"] == stage["id"]
         with sqlite3.connect(tmp_path / "intake.sqlite") as db:
             execution_id, submission_key = db.execute(
-                "SELECT source_execution_id,slicer_submission_key "
-                "FROM artifact_stages WHERE id=?",
+                "SELECT source_execution_id,slicer_submission_key FROM artifact_stages WHERE id=?",
                 (stage["id"],),
             ).fetchone()
         assert execution_id is None
