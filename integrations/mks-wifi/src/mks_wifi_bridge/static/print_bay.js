@@ -22,6 +22,11 @@ window.addEventListener('message',event=>{
   }
   return;
  }
+ if(event.data?.type==='neptune:printer-snapshot'){
+  lastParentTelemetry=Date.now();
+  paintLiveJob(event.data.snapshot);
+  return;
+ }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
  if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace==='archive')dispose();else renderPlates();}
@@ -158,6 +163,7 @@ function animate(now){
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[];
+let lastParentTelemetry=0;
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='archive');}
 async function refreshExecutableCandidates(){
@@ -263,25 +269,29 @@ async function refreshArchiveStages(){
    if(!pendingStages.length){$('archive-stage-panel').hidden=false;document.body.classList.add('has-archive-stages');}
   }finally{stagesRefreshing=false;}
 }
+function paintLiveJob(snapshot){
+ const job=snapshot?.print_job||{};
+ const fresh=!!snapshot?.connection?.connected&&!snapshot?.stale;
+ const state=job.status||'unknown';
+ const filename=job.filename?.status==='available'?job.filename.value:null;
+ const progress=job.progress_percent?.status==='available'?Number(job.progress_percent.value):null;
+ const elapsed=job.elapsed_seconds?.status==='available'?Math.max(0,Number(job.elapsed_seconds.value)):null;
+ const progressText=Number.isFinite(progress)?progress.toFixed(1)+'%':'progress not reported';
+ const elapsedText=Number.isFinite(elapsed)?Math.floor(elapsed/60)+'m elapsed':'elapsed not reported';
+ $('live-job').textContent=!fresh
+  ?'Printer telemetry stale or disconnected · do not assume idle'
+  :state==='unknown'||state==='unavailable'
+  ?'Printer connected · no verified active print · '+(job.source||'read-only telemetry')
+  :'Printer '+state+' · '+(filename||'No verified file')+' · '+progressText+' · '+elapsedText;
+}
 async function refreshLiveJob(){
- if(!archiveActive()||telemetryRefreshing)return;
+ if(!archiveActive()||telemetryRefreshing||Date.now()-lastParentTelemetry<8000)return;
  telemetryRefreshing=true;
  try{
   const response=await fetch('/api/printer/status',{credentials:'same-origin'});
   if(!response.ok)throw Error(response.status===401?'Operator authentication required':'Printer telemetry unavailable');
-  const snapshot=await response.json();
-  const job=snapshot.print_job||{};
-  const state=job.status||'unknown';
-  const fresh=!!snapshot.connection?.connected&&!snapshot.stale;
-  const file=job.filename?.status==='available'?job.filename.value:'File unverified';
-  const progress=job.progress_percent?.status==='available'?Number(job.progress_percent.value):null;
-  const elapsed=job.elapsed_seconds?.status==='available'?Math.max(0,Number(job.elapsed_seconds.value)):null;
-  const progressText=Number.isFinite(progress)?progress.toFixed(1)+'%':'progress unavailable';
-  const elapsedText=Number.isFinite(elapsed)?Math.floor(elapsed/60)+'m elapsed':'elapsed unavailable';
-  $('live-job').textContent=fresh
-   ?'Printer '+state+' · '+file+' · '+progressText+' · '+elapsedText+' · '+(job.source||'reported telemetry')
-   :'Printer status stale or disconnected · do not assume a print is idle or finished';
- }catch(error){$('live-job').textContent='Live printer telemetry unavailable · '+error.message;}finally{telemetryRefreshing=false;}
+  if(archiveActive())paintLiveJob(await response.json());
+ }catch(error){if(!lastParentTelemetry)$('live-job').textContent='Live printer telemetry unavailable · '+error.message;}finally{telemetryRefreshing=false;}
 }
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 $('candidate-query').oninput=()=>{candidateKey='';refreshExecutableCandidates();};
