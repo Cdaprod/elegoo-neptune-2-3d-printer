@@ -1,6 +1,7 @@
 """Actual multipart intake, scoped credentials and non-actuating compatibility."""
 
 import hashlib
+import sqlite3
 
 from fastapi.testclient import TestClient
 from test_observatory import make_service
@@ -78,6 +79,14 @@ def test_slicer_upload_is_content_addressed_and_never_a_printer_action(tmp_path,
         )
         stages = client.get("/api/fabrication/staging/queue").json()["items"]
         assert len(stages) == 1 and stages[0]["id"] == stage["id"]
+        with sqlite3.connect(tmp_path / "intake.sqlite") as db:
+            execution_id, submission_key = db.execute(
+                "SELECT source_execution_id,slicer_submission_key "
+                "FROM artifact_stages WHERE id=?",
+                (stage["id"],),
+            ).fetchone()
+        assert execution_id is None
+        assert submission_key == f"orca:{sha}:{sha}"
         # Scoped ingestion cannot turn a pending job into a physical command.
         assert client.post(
             f"/api/fabrication/staging/{stage['id']}/start",
