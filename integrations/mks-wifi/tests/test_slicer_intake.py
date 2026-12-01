@@ -146,7 +146,8 @@ def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
     source = tmp_path / "partial.gcode.3mf"
     project(source)
     with ZipFile(source, "a") as package:
-        package.writestr("Metadata/plate_1.gcode", b"G90\\nG1 X10 Y10 E1\\n")
+        package.writestr("[Content_Types].xml", "<Types/>")
+        package.writestr("Metadata/plate_1.gcode", b"G90\nG1 X10 Y10 E1\n")
     payload = source.read_bytes()
     sha = hashlib.sha256(payload).hexdigest()
     timeline = MotionTimeline(tmp_path / "partial.sqlite")
