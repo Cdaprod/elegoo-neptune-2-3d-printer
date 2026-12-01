@@ -159,7 +159,8 @@ def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
     sha = hashlib.sha256(payload).hexdigest()
     timeline = MotionTimeline(tmp_path / "partial.sqlite")
     app = create_app(make_service(), timeline=timeline)
-    original_submit = slicer_library.submit_stream
+    from mks_wifi_bridge import ingestion_api
+    original_submit = ingestion_api.submit_stream
 
     def fail_executable(archive, submission, stream):
         if submission.artifact_kind == "execution_gcode":
@@ -168,7 +169,7 @@ def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
 
     with TestClient(app) as client:
         headers = {"X-Api-Key": "slicer-scoped-test-token"}
-        monkeypatch.setattr(slicer_library, "submit_stream", fail_executable)
+        monkeypatch.setattr(ingestion_api, "submit_stream", fail_executable)
 
         def upload():
             return client.post(
@@ -198,7 +199,7 @@ def test_partial_bundle_processing_failure_preserves_archive_and_supports_retry(
         assert receipt["project_processing"] == outcome
 
         # A content-identical retry can finish after the downstream fault is cleared.
-        monkeypatch.setattr(slicer_library, "submit_stream", original_submit)
+        monkeypatch.setattr(ingestion_api, "submit_stream", original_submit)
         retried = upload()
         assert retried.status_code == 201, retried.text
         assert retried.json()["project_processing"]["state"] == "complete"
