@@ -41,6 +41,26 @@ const assert=require('node:assert/strict');
   await bay.locator('#archive-stage-cards .plate').first().waitFor();
   const names=await bay.locator('#archive-stage-cards .plate h3').allTextContents();
   assert.ok(names[0].includes('V010'),names.join(', '));
+  await bay.locator('#bay-mode-incoming[aria-pressed="true"]').waitFor();
+  await bay.locator('#incoming-selection:visible').waitFor();
+  assert.match(await bay.locator('#incoming-title').innerText(),/V010/);
+  assert.match(await bay.locator('#incoming-provenance').innerText(),/unverified/i);
+  assert.equal(await bay.locator('#incoming-actions button').count(),2);
+  assert.equal(await bay.locator('#incoming-actions .primary').isDisabled(),true);
+  const incomingGeometry=await bay.locator('body').evaluate(()=>{
+   const root=document.querySelector('main'),panels=['#archive-stage-cards','.incoming-preview','.incoming-review','#incoming-actions .primary'];
+   const container=root.getBoundingClientRect();
+   return {scrollWidth:document.documentElement.scrollWidth,clientWidth:innerWidth,scrollHeight:document.documentElement.scrollHeight,clientHeight:innerHeight,
+    parts:panels.map(selector=>{const box=document.querySelector(selector).getBoundingClientRect();return {selector,left:box.left,right:box.right,top:box.top,bottom:box.bottom}}),
+    root:{top:container.top,bottom:container.bottom,left:container.left,right:container.right}};
+  });
+  assert.ok(incomingGeometry.scrollWidth<=incomingGeometry.clientWidth+3,'incoming horizontal viewport overflow: '+JSON.stringify(incomingGeometry));
+  assert.ok(incomingGeometry.scrollHeight<=incomingGeometry.clientHeight+3,'incoming vertical viewport overflow: '+JSON.stringify(incomingGeometry));
+  for(const part of incomingGeometry.parts){
+   assert.ok(part.left>=incomingGeometry.root.left-3&&part.right<=incomingGeometry.root.right+3&&part.top>=incomingGeometry.root.top-3&&part.bottom<=incomingGeometry.root.bottom+3,
+    'Incoming control clipped: '+JSON.stringify(part));
+  }
+  await bay.locator('#bay-mode-archive').click();
   await bay.locator('.candidate-item').first().waitFor();
   assert.match(await bay.locator('.candidate-item').first().innerText(),/Queued in Print Bay/);
   assert.match(await bay.locator('#live-job').innerText(),/Printer connected · no verified active print/);
@@ -57,8 +77,24 @@ const assert=require('node:assert/strict');
   failStageRefresh=false;
   await bay.locator('#refresh-candidates').click();
   await bay.locator('#archive-error').waitFor({state:'hidden'});
+  await bay.locator('#bay-mode-cad').click();
+  assert.equal(await bay.locator('#candidate-panel:visible').count(),0);
+  assert.equal(await bay.locator('#archive-stage-panel:visible').count(),0);
+  await bay.locator('#bay-mode-incoming').click();
+  await bay.locator('#incoming-selection:visible').waitFor();
   await page.locator('nav [data-go="models"]').click();
   await page.locator('#models .model').first().waitFor();
+  assert.equal(await page.locator('#view-models>.models-head').count(),1);
+  assert.equal(await page.locator('#gallery-facets').count(),0);
+  const toolbar=await page.locator('#view-models .models-head').evaluate(el=>({
+   height:el.getBoundingClientRect().height,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,
+   controls:[...el.children].filter(child=>getComputedStyle(child).display!=='none').map(child=>({id:child.id||child.className,left:child.getBoundingClientRect().left,right:child.getBoundingClientRect().right}))
+  }));
+  assert.ok(toolbar.height<=44,'Gallery toolbar expanded to multiple rows '+JSON.stringify(toolbar));
+  assert.ok(toolbar.scrollWidth<=toolbar.clientWidth+3,'Gallery toolbar horizontal overflow '+JSON.stringify(toolbar));
+  await page.locator('.gallery-actions summary').click();
+  await page.locator('#refresh-files:visible').waitFor();
+  await page.locator('.gallery-actions summary').click();
   await page.waitForFunction(()=>document.querySelectorAll('#models .model').length===3);
   await page.locator('#gallery-type').selectOption('project');
   assert.equal(await page.locator('#models .model:visible').count(),1);
