@@ -1,6 +1,7 @@
 import hashlib
 """Archive invariants without physical printer activity."""
 
+import hashlib
 import sqlite3
 from types import SimpleNamespace
 
