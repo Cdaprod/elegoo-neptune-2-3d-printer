@@ -374,7 +374,8 @@
   if(quick.value!=='advanced'&&[...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
   loadFiles();
  });
- const savedProvider=localStorage.getItem('neptune.gallery.provider')||'recent';
+ const savedPreference=localStorage.getItem('neptune.gallery.provider')||'recent';
+ const savedProvider=['recent','slicer_projects','models','history'].includes(savedPreference)?savedPreference:'recent';
  provider.value=[...provider.options].some(option=>option.value===savedProvider)?savedProvider:'recent';
  if([...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
  else{quick.value='advanced';provider.hidden=false;}
@@ -469,16 +470,18 @@
   }
   await Promise.all(pending);
  }
+ let recentGalleryKey='';
  async function loadFiles(){
   if(state.loading)return;state.loading=true;const host=$("models");const requestedProvider=$("storage-provider").value,requestedFilter=$("model-filter").value;
   try{
    const collection=$('storage-provider').value;registryPager.style.display=registryPages[collection]?'inline-flex':'none';$('archive-files').hidden=!!registryPages[collection];
    $('new-model').hidden=!['models','models_source','unassigned'].includes(collection);
    if(['models','models_source','unassigned'].includes(collection)){
-    delete host.dataset.layout;host.replaceChildren();
+    delete host.dataset.layout;
     const pagination=registryPages[collection];
     const query=new URLSearchParams({limit:'24',q:requestedFilter});if(collection==='models_source')query.set('date_basis','source_modified');if(collection==='unassigned')query.set('unassigned','true');if(pagination.before)query.set('before',pagination.before);
     const result=await api('/api/model-registry/'+(collection!=='unassigned'?'models':'artifacts')+'?'+query);
+    host.replaceChildren();host.dataset.collection=collection;
     registryPrevious.disabled=!pagination.previous.length;registryNext.disabled=!result.next;
     registryPrevious.onclick=()=>{pagination.before=pagination.previous.pop();loadFiles();};registryNext.onclick=()=>{pagination.previous.push(pagination.before);pagination.before=result.next;loadFiles();};
     for(const row of result.items){
@@ -491,7 +494,7 @@
    }
 
    if(collection==='recent'){
-    delete host.dataset.layout;host.replaceChildren();
+    delete host.dataset.layout;
     const [slicer,executable]=await Promise.all([
      api('/api/fabrication/slicer-projects'),
      api('/api/fabrication/library/executables'),
@@ -504,29 +507,35 @@
       stamp:row.ingested_at||'',type:'executable',row,
      })),
     ].sort((a,b)=>b.stamp.localeCompare(a.stamp));
+    const nextKey=JSON.stringify(candidates.map(entry=>[entry.type,entry.row.sha256,entry.stamp]));
+    if(host.dataset.collection==='recent'&&recentGalleryKey===nextKey&&host.querySelector('.model'))return;
+    recentGalleryKey=nextKey;
+    const cards=document.createDocumentFragment();
     for(const entry of candidates.slice(0,60)){
      const row=entry.row;
-     if(entry.type==='project')host.append(card({
+     if(entry.type==='project')cards.append(card({
       filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,
-      source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,
+      source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,registered_at:row.registered_at,
       plate_count:row.plate_count,instance_count:row.instance_count,
       executable_count:row.executable_count,processing_state:row.processing_state,
       engineering:true,archive:true,source_present:!!row.preview_sha256,
       bytes_available:true,metadata:{source_3mf:row.sha256},identity_state:'candidate',
      },'archive'));
-     else host.append(card({
+     else cards.append(card({
       filename:row.filename,display_name:row.filename,sha256:row.sha256,
       archive:true,source_present:true,bytes_available:true,
       artifact_kind:'execution_gcode',ingested_at:row.ingested_at,
       metadata:{slicer_package_sources:row.source_packages||[]},
      },'archive'));
     }
+    host.replaceChildren(cards);host.dataset.collection='recent';
     if(!candidates.length)host.textContent='No received manufacturing artifacts. Upload a sliced 3MF or G-code file from OrcaSlicer.';
     text('model-count',Math.min(candidates.length,60)+' of '+candidates.length+' recent artifacts');
     return;
    }
    if(collection==='slicer_projects'){
-    delete host.dataset.layout;host.replaceChildren();const result=await api('/api/fabrication/slicer-projects');
+    delete host.dataset.layout;const result=await api('/api/fabrication/slicer-projects');
+    host.replaceChildren();host.dataset.collection=collection;
     for(const row of result.items)host.append(card({filename:row.filename,display_name:row.filename,sha256:row.preview_sha256,source_project_sha:row.sha256,is_plate:true,body_count:row.body_count,plate_count:row.plate_count,instance_count:row.instance_count,executable_count:row.executable_count,processing_state:row.processing_state,engineering:true,archive:true,source_present:!!row.preview_sha256,bytes_available:true,metadata:{source_3mf:row.sha256},print_metadata:{},identity_state:'candidate'},'archive'));
     if(!result.items.length)host.textContent='No processed 3MF projects yet. Published originals remain archived independently of geometry.';
     return;
@@ -551,9 +560,15 @@
    for(const asset of native.assets||[])if(asset.cache_available)host.append(card({...asset,name:asset.original_filename,source_present:true},"native_cache"));
    text("model-count",host.childElementCount+" files · "+(listing.local_index?.status||listing.status||"unknown"));
    if(!host.childElementCount){const empty=document.createElement("div");empty.className="tile";empty.textContent=listing.local_index?.error||listing.error||"No indexed G-code available. Configure a read-only source volume or refresh the printer SD listing.";host.append(empty);}
-  }catch(e){if(e.message!=="Authentication required"){host.replaceChildren();const error=document.createElement("div");error.className="tile";error.textContent="File listing unavailable: "+e.message;host.append(error);text("model-count","Unavailable");}}
+  }catch(e){if(e.message!=="Authentication required"){
+   if(!host.querySelector('.model')){host.replaceChildren();const error=document.createElement("div");error.className="tile";error.textContent="File listing unavailable: "+e.message;host.append(error);}
+   text("model-count","Refresh unavailable · showing last valid gallery");
+  }}
   finally{state.loading=false;filterModels();if(requestedProvider!==$("storage-provider").value||(registryPages[requestedProvider]&&requestedFilter!==$("model-filter").value))loadFiles();}
  }
+ // Refresh when visible so new Orca submissions are promoted automatically;
+ // never replace a model currently being inspected.
+ setInterval(()=>{if(!document.hidden&&state.view==='models'&&!state.loading&&!$('model-inspector').open)loadFiles();},15000);
  $('archive-original').onclick=()=>$('archive-original-file').click();
  $('archive-original-file').onchange=async()=>{const file=$('archive-original-file').files[0];if(!file)return;try{
   if(file.size>50*1024*1024)throw Error('G-code exceeds 50 MiB archive limit');
