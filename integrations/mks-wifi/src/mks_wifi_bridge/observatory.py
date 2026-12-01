@@ -1520,14 +1520,42 @@ def create_app(
 
     @app.get("/api/fabrication/library/executables", dependencies=[Depends(require_auth)])
     def archived_executables():
+        # Exact executable hashes, not inferred project identities or filename matches.
+        # Older archived G-code without typed custody remains discoverable by extension;
+        # the staging and delivery gates independently verify its bytes.
         with fabrication_archive.db() as db:
             rows = db.execute(
-                "SELECT a.sha256,a.filename FROM fabrication_artifacts a "
+                "SELECT a.sha256,a.filename,a.ingested_at,a.size,a.metadata "
+                "FROM fabrication_artifacts a "
                 "LEFT JOIN artifact_custody c ON c.sha256=a.sha256 "
-                "WHERE c.sha256 IS NULL OR (c.archived=1 AND c.artifact_kind='execution_gcode') "
+                "WHERE (c.archived=1 AND c.artifact_kind='execution_gcode') "
+                "OR (c.sha256 IS NULL AND "
+                "(lower(a.filename) LIKE '%.gcode' OR lower(a.filename) LIKE '%.gco' "
+                "OR lower(a.filename) LIKE '%.gc' OR lower(a.filename) LIKE '%.g')) "
                 "ORDER BY a.ingested_at DESC,a.sha256 DESC LIMIT 1000"
             ).fetchall()
-        return {"items": [dict(row) for row in rows]}
+        items = []
+        for row in rows:
+            metadata = json.loads(row["metadata"])
+            packages = metadata.get("slicer_package_sources", [])
+            items.append({
+                "sha256": row["sha256"],
+                "filename": row["filename"],
+                "ingested_at": row["ingested_at"],
+                "size": row["size"],
+                "source_packages": [
+                    {
+                        "source_sha256": source["source_sha256"],
+                        "plate": str(source.get("plate", "")),
+                        "member": source.get("member", ""),
+                    }
+                    for source in packages
+                    if isinstance(source, dict)
+                    and isinstance(source.get("source_sha256"), str)
+                    and len(source["source_sha256"]) == 64
+                ] if isinstance(packages, list) else [],
+            })
+        return {"items": items}
 
     @app.get("/api/fabrication/staging/queue", dependencies=[Depends(require_auth)])
     async def archive_stages():
