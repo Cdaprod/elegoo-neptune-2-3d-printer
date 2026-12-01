@@ -1779,7 +1779,8 @@ def create_app(
                     expected_sha1 = hashlib.file_digest(stream, "sha1").hexdigest()
                 listing = await printer.backend.get("/api/files/local")
                 matching = [
-                    entry for entry in listing.get("files", [])
+                    entry
+                    for entry in listing.get("files", [])
                     if isinstance(entry, dict) and entry.get("name") == filename
                 ]
                 if len(matching) != 1 or matching[0].get("hash") != expected_sha1:
