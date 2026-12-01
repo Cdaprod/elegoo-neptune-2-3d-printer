@@ -1,4 +1,4 @@
-"""Scoped, archive-only OctoPrint-protocol intake for OrcaSlicer. No printer backend."""
+"""Scoped OrcaSlicer submission intake; Print intent never actuates the printer."""
 
 import asyncio
 import os
@@ -29,7 +29,7 @@ def install(app, archive):
             "capabilities": {
                 "upload": True,
                 "select": False,
-                "print": False,
+                "print": "staging_only",
                 "archive_first": True,
             },
         }
@@ -64,12 +64,15 @@ def install(app, archive):
                     asyncio.timeout(300),
                     request.form(max_files=1, max_fields=8, max_part_size=16384) as form,
                 ):
-                    if str(form.get("print", "false")).lower() not in {"false", "0", ""} or str(
-                        form.get("select", "false")
-                    ).lower() not in {"false", "0", ""}:
-                        raise HTTPException(
-                            423, "Archive-only intake never selects, stages or starts a print"
-                        )
+                    print_value = str(form.get("print", "false")).lower()
+                    select_value = str(form.get("select", "false")).lower()
+                    if print_value not in {"true", "1", "false", "0", ""} or select_value not in {
+                        "true", "1", "false", "0", ""
+                    }:
+                        raise HTTPException(422, "Invalid OrcaSlicer print/select request flag")
+                    # The native Print action submits a pending job. Neither flag
+                    # may dispatch an OctoPrint command or select a physical file.
+                    print_requested = print_value in {"true", "1"}
                     file = form.get("file")
                     if not isinstance(file, UploadFile) or not file.filename:
                         raise HTTPException(422, "One named manufacturing file is required")
@@ -118,6 +121,41 @@ def install(app, archive):
                             except asyncio.CancelledError:
                                 await processor
                                 raise
+                    staged = []
+                    if print_requested:
+                        if kind == "slicer_project":
+                            if not isinstance(processing, dict) or processing.get("state") != "complete":
+                                raise HTTPException(
+                                    409,
+                                    "Package archived but executable processing failed; no print job staged",
+                                )
+                            executables = processing.get("executables", [])
+                            if not executables:
+                                raise HTTPException(
+                                    422, "Sliced package has no executable G-code to stage"
+                                )
+                            candidates = [
+                                entry["sha256"]
+                                for entry in executables
+                                if not plate or str(entry["plate"]) == plate
+                            ]
+                            if len(candidates) != (1 if plate else len(executables)):
+                                raise HTTPException(
+                                    422, "Requested plate has no exact registered executable"
+                                )
+                        else:
+                            candidates = [sha]
+                        # Exact executable identities, never filenames, determine stages.
+                        for candidate in candidates:
+                            try:
+                                stage = await asyncio.to_thread(
+                                    archive.stage_slicer_submission,
+                                    candidate,
+                                    sha if kind == "slicer_project" else None,
+                                )
+                            except (OSError, ValueError) as error:
+                                raise HTTPException(409, str(error)) from error
+                            staged.append(stage)
                     resource = "/api/fabrication/artifacts/" + sha + "/original"
                     identity = receipt_id(
                         sha, submission.provider, submission.source_uri, submission.filename
@@ -132,7 +170,9 @@ def install(app, archive):
                             "sha256": sha,
                             "selected": False,
                             "printing": False,
-                            "staged": False,
+                            "staged": bool(staged),
+                            "print_request_queued": bool(staged),
+                            "stages": staged,
                             "printer_command_sent": False,
                             "files": {
                                 "local": {
