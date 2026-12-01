@@ -345,11 +345,14 @@
   const status=$('gallery-status')?.value||'any';
   const sort=$('gallery-sort')?.value||'recent';
   const host=$('models');
-  const staleCollection=!!host.dataset.collection&&host.dataset.collection!==$('storage-provider').value;
+  const selectedCollection=$('storage-provider').value;
+  const staleCollection=!!host.dataset.collection&&host.dataset.collection!==selectedCollection;
+  const sourceOnly=['printer_sd','native_cache','local'].includes(selectedCollection);
   const models=Array.from(host.querySelectorAll('.model'));
   let shown=0;
   for(const item of models){
    item.hidden=staleCollection||
+    (sourceOnly&&item.dataset.provider!==selectedCollection)||
     (!!q&&!item.textContent.toLowerCase().includes(q))||
     (kind!=='any'&&item.dataset.kind!==kind)||
     (source!=='any'&&item.dataset.source!==source)||
