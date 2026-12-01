@@ -158,6 +158,30 @@ const assert=require('node:assert/strict');
   assert.match(await page.locator('#models .model:visible').first().innerText(),/Legacy/);
   assert.deepEqual(writes,[],'Browser tests must not dispatch any printer or archive mutation');
   assert.deepEqual(errors,[]);
-  console.log('Orca pending queue, transient staging recovery, embedded viewport and independent gallery filters passed');
+  // Positive execution lifecycle uses mocked HTTP responses ONLY; no physical printer is reachable.
+  const stageWrites=[];
+  await page.route('**/api/fabrication/staging/*/deliver',route=>{
+   stageWrites.push('deliver');
+   return route.fulfill({json:{selected:false,print_started:false,delivered:true}});
+  });
+  await page.route('**/api/fabrication/staging/*/start',route=>{
+   stageWrites.push('start');
+   return route.fulfill({json:{accepted:true}});
+  });
+  emptyQueue=false;controlsEnabled=true;
+  await page.locator('nav [data-go="print-bay"]').click();
+  await bay.locator('#archive-stage-cards .incoming-queue-item').first().waitFor({timeout:12000});
+  await bay.locator('#incoming-actions .primary').click();
+  await bay.locator('#incoming-selection[data-step="review"]').waitFor();
+  for(const check of await bay.locator('[data-review-check]').all())await check.check();
+  await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
+  assert.deepEqual(stageWrites,[],'Readiness acknowledgment alone must not start printing');
+  page.once('dialog',dialog=>dialog.accept());
+  await bay.locator('#review-confirm').click();
+  await bay.locator('#review-monitor:not([hidden])').waitFor();
+  assert.deepEqual(stageWrites,['deliver','start'],'Verified delivery precedes the single explicit start');
+  assert.match(await bay.locator('#review-monitor').innerText(),/not yet confirmed/i);
+  assert.deepEqual(errors,[]);
+  console.log('Orca review navigation, gated preflight, one explicitly confirmed mocked start, 1280x400 bounds and gallery filters passed');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
