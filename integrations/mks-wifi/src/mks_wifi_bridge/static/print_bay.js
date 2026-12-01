@@ -111,7 +111,7 @@ async function refresh(){
     renderPlates();renderArtifacts();$('jobs').replaceChildren(...js.map(j=>{let r={};try{r=JSON.parse(j.result||'{}');}catch{}return text('p',`${j.plate} · ${r.phase||j.status}${r.error?' — '+r.error:''}`);}));
     if(!js.length)$('jobs').append(text('p','No preparation jobs recorded.'));
     const invalid=ps.filter(p=>p.error);if(invalid.length)message(invalid.map(p=>p.name+': '+p.error).join('\n'));
-  }catch(e){if(e.status===401)$('login').hidden=false;message(e.message);}finally{refreshing=false;}
+  }catch(e){if(e.status===401){$('login').hidden=false;message('Operator authentication required for automated manufacturing projects. Archived print candidates remain available after sign-in.');}else message(e.message);}finally{refreshing=false;}
 }
 async function queue(action){
   try{await api(`/projects/${encodeURIComponent(project().name)}/jobs`,{plate:selectedPlate,action});message('Preparation queued. This plate will become ready automatically.');await refresh();}catch(e){message(e.message);}
