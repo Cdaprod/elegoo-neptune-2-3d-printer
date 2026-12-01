@@ -731,6 +731,58 @@ class FabricationArchive:
             "physical_execution": False,
         }
 
+    def stage_slicer_submission(self, executable_sha, package_sha):
+        """Idempotent, non-actuating staging for one exact slicer package/executable pair.
+
+        This is a scoped *submission* operation, not a machine-control operation.
+        Only a verified executable that was derived from the given canonical
+        package may enter the pending queue. An active stage is reused on retry;
+        previously delivered/started work is never silently rearmed.
+        """
+        self.verified(package_sha)
+        self.verified(executable_sha)
+        with self.db() as db:
+            source = db.execute(
+                "SELECT c.artifact_kind FROM artifact_custody c "
+                "JOIN artifact_relationships r ON r.parent_sha256=c.sha256 "
+                "WHERE c.sha256=? AND r.child_sha256=? "
+                "AND r.relationship='derived_from'",
+                (executable_sha, package_sha),
+            ).fetchone()
+            if source is None or source["artifact_kind"] != "execution_gcode":
+                raise ValueError("Executable is not derived from this exact sliced package")
+            # Serialise read + write in one SQLite transaction. The source marker
+            # is a canonical SHA-256 package identity, never untrusted filename.
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute(
+                "SELECT id,sha256,status FROM artifact_stages "
+                "WHERE source_execution_id=? AND sha256=? "
+                "ORDER BY created_at DESC,id DESC LIMIT 1",
+                ("slicer-package:" + package_sha, executable_sha),
+            ).fetchone()
+            if prior is not None:
+                return {
+                    "id": prior["id"],
+                    "sha256": prior["sha256"],
+                    "status": prior["status"],
+                    "reused": True,
+                    "physical_execution": False,
+                }
+            identity = uuid.uuid4().hex
+            status = "staged_requires_compatibility_confirmation"
+            db.execute(
+                "INSERT INTO artifact_stages(id,sha256,created_at,source_execution_id,status) "
+                "VALUES(?,?,?,?,?)",
+                (identity, executable_sha, now(), "slicer-package:" + package_sha, status),
+            )
+        return {
+            "id": identity,
+            "sha256": executable_sha,
+            "status": status,
+            "reused": False,
+            "physical_execution": False,
+        }
+
     def stage_again(self, execution_id):
         with self.db() as db:
             row = db.execute(
