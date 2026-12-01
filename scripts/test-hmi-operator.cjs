@@ -135,7 +135,12 @@ const fs=require('node:fs');
   await motor.tap();
   await ops.waitForFunction(()=>document.getElementById('operation-history')?.textContent.includes('M17'));
   assert.equal(await card.locator('pre,details,[data-operation-status]').count(),0,'Command output belongs in Console, not the action card');
-  assert.ok(Math.abs((await card.boundingBox()).height-cardHeight)<1,'Execution must not resize cards');
+  // The catalog may briefly rebuild tiles after an acknowledged action.
+  // Assert the original tile returns, rather than sampling a transient hidden state.
+  await card.waitFor({state:'visible',timeout:10000});
+  const afterBox=await card.boundingBox();
+  assert.ok(afterBox,'Motor action tile must remain available after execution');
+  assert.ok(Math.abs(afterBox.height-cardHeight)<1,'Execution must not resize cards');
   await card.getByText('Preview operation',{exact:true}).click();
   await ops.locator('#execute-dialog[open]').waitFor();
   assert.equal(await ops.locator('#execute-dialog input[type=checkbox]').count(),0);
