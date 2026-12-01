@@ -1,3 +1,4 @@
+import hashlib
 """Archive invariants without physical printer activity."""
 
 import sqlite3
