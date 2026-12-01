@@ -40,6 +40,8 @@ const assert=require('node:assert/strict');
   assert.ok(studio.nativeWidth>=studio.cssWidth,'Balanced studio must not downsample below native resolution');
   assert.ok(!studio.filter.includes('blur('),'Studio background must not have CSS blur');
   await page.locator('nav [data-go=models]').click();
+  await page.locator('#gallery-quick').selectOption('advanced');
+  await page.locator('#storage-provider').selectOption('all');
   await page.locator('.model').first().click();
   await page.locator('#inspector-status').filter({hasText:'Interactive 3D'}).waitFor();
   const canvas=page.locator('#model-viewer-host canvas');
