@@ -117,6 +117,7 @@ def test_source_neutral_ingestion_deduplicates_bytes_and_preserves_provenance(tm
 
 
 def test_http_ingestion_is_archive_only_and_enforces_origin(tmp_path):
+    import hashlib
     from fastapi.testclient import TestClient
     from test_observatory import make_service
 
@@ -264,6 +265,11 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
         calls.append(endpoint)
         if endpoint == "/api/connection":
             return {"current": {"state": "Operational", "port": "/dev/ttyUSB-printer"}}
+        if endpoint == "/api/files/local":
+            return {"files": [{
+                "name": uploads[-1][0],
+                "hash": hashlib.sha1(uploads[-1][1]).hexdigest(),
+            }]}
         assert endpoint == "/api/printerprofiles"
         return {
             "profiles": {
@@ -290,7 +296,7 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
 
     def upload(base, key, name, data):
         uploads.append((name, data))
-        return {"selected": False, "print_started": False}
+        return {"status": "imported", "filename": name, "selected": False, "print_started": False}
 
     monkeypatch.setattr(module, "upload_local_gcode", upload)
     client = TestClient(module.create_app(make_service(backend=backend), timeline=timeline))
@@ -306,7 +312,7 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
     result = client.post(endpoint, json=confirmation)
     assert result.status_code == 200 and result.json()["print_started"] is False
     assert len(uploads) == 1 and uploads[0][1] == source.read_bytes()
-    assert calls == ["/api/connection", "/api/printerprofiles"]
+    assert calls == ["/api/connection", "/api/printerprofiles", "/api/files/local"]
     assert client.post(endpoint, json=confirmation).status_code == 409
     assert len(uploads) == 1
     foreign = tmp_path / "Neptune-compatible-name.gcode"
