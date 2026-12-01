@@ -1,4 +1,3 @@
-import hashlib
 """Archive invariants without physical printer activity."""
 
 import hashlib
@@ -119,7 +118,6 @@ def test_source_neutral_ingestion_deduplicates_bytes_and_preserves_provenance(tm
 
 
 def test_http_ingestion_is_archive_only_and_enforces_origin(tmp_path):
-    import hashlib
     from fastapi.testclient import TestClient
     from test_observatory import make_service
 
@@ -333,7 +331,6 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
 def test_print_start_requires_verified_stage_and_explicit_operator_confirmation(
     tmp_path, monkeypatch
 ):
-    import hashlib
     from fastapi.testclient import TestClient
     from test_observatory import make_service
 
