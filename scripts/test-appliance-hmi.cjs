@@ -82,9 +82,9 @@ const path=require('node:path');
   });
   assert.equal(await page.locator('.model').count(),5,'Expected all five local G-code fixtures');
   for(let i=0;i<5;i++){
-   const model=page.locator('.model').nth(i);
-   const img=model.locator('img');
-   await img.scrollIntoViewIfNeeded();
+   const img=page.locator('#models .model').nth(i).locator('img');
+   // Gallery refresh replaces card nodes; locator actions must tolerate reattachment.
+   await img.evaluate(image=>image.scrollIntoView({block:'nearest',inline:'nearest'}));
    await img.evaluate(async image=>{
     image.loading='eager';
     try{await image.decode();}
