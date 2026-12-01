@@ -1713,6 +1713,106 @@ def create_app(
                 raise HTTPException(409, str(exc)) from exc
 
     @app.post(
+        "/api/fabrication/staging/{stage_id}/start",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def archive_start_print(stage_id: str, request: Request):
+        """One explicit operator action; never an automatic startup or retry."""
+        if (
+            not app.state.hmi_import_enabled
+            or not octoprint_mode
+            or printer.backend is None
+            or os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() != "true"
+        ):
+            raise HTTPException(423, "OctoPrint operator print controls are disabled")
+        raw = await request.body()
+        if len(raw) > 1024:
+            raise HTTPException(413, "Start confirmation exceeds limit")
+        try:
+            confirmation = json.loads(raw)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "Explicit operator confirmation required") from exc
+        if confirmation != {"confirmation": "START " + stage_id}:
+            raise HTTPException(422, "Exact stage start confirmation required")
+        async with app.state.octoprint_control_lock, printer.io_lock:
+            if command_executor.active_id:
+                raise HTTPException(409, "Complete the current operation before printing")
+            snapshot = printer.status_payload()
+            if (
+                snapshot.get("stale")
+                or not snapshot.get("connection", {}).get("connected")
+                or snapshot.get("data_age_seconds") is None
+                or snapshot["data_age_seconds"] > 5
+                or (snapshot.get("telemetry") or {}).get("printer_state", {}).get("value") != "idle"
+            ):
+                raise HTTPException(409, "Fresh, idle printer telemetry is required")
+            try:
+                connection = (await printer.backend.get("/api/connection")).get("current", {})
+                if str(connection.get("state", "")).lower() != "operational" or not str(
+                    connection.get("port", "")
+                ).startswith(("/dev/ttyUSB", "/dev/serial/")):
+                    raise ValueError("An operational OctoPrint USB owner is required")
+                job = await printer.backend.get("/api/job")
+                if (job.get("state") or "").lower() not in {"operational", "idle", "ready"}:
+                    raise ValueError("OctoPrint does not report an idle print job")
+                with fabrication_archive.db() as db:
+                    row = db.execute(
+                        "SELECT sha256,status,delivered_filename FROM artifact_stages WHERE id=?",
+                        (stage_id,),
+                    ).fetchone()
+                if row is None or row["status"] != "delivered_octoprint_local":
+                    raise ValueError("Stage is not verified as delivered or was already started")
+                filename = row["delivered_filename"]
+                if not filename:
+                    raise ValueError("Older delivery lacks an exact verified OctoPrint name")
+                path = await asyncio.to_thread(fabrication_archive.verified, row["sha256"])
+                with path.open("rb") as stream:
+                    expected_sha1 = hashlib.file_digest(stream, "sha1").hexdigest()
+                listing = await printer.backend.get("/api/files/local")
+                matching = [
+                    entry for entry in listing.get("files", [])
+                    if isinstance(entry, dict) and entry.get("name") == filename
+                ]
+                if len(matching) != 1 or matching[0].get("hash") != expected_sha1:
+                    raise ValueError("Exact OctoPrint file content could not be verified")
+                # Reserve the stage durably before sending the single physical action.
+                with fabrication_archive.db() as db:
+                    updated = db.execute(
+                        "UPDATE artifact_stages SET status='print_start_pending' "
+                        "WHERE id=? AND status='delivered_octoprint_local'",
+                        (stage_id,),
+                    ).rowcount
+                if updated != 1:
+                    raise ValueError("Print start already in progress")
+                try:
+                    await printer.backend.start_local_file(filename)
+                except Exception:
+                    with fabrication_archive.db() as db:
+                        db.execute(
+                            "UPDATE artifact_stages SET status='print_start_unknown' WHERE id=?",
+                            (stage_id,),
+                        )
+                    raise ValueError(
+                        "Print start outcome is unknown. Inspect printer and OctoPrint; "
+                        "never retry this stage automatically"
+                    ) from None
+                with fabrication_archive.db() as db:
+                    db.execute(
+                        "UPDATE artifact_stages SET status='print_start_requested' WHERE id=?",
+                        (stage_id,),
+                    )
+                return {
+                    "stage_id": stage_id,
+                    "sha256": row["sha256"],
+                    "accepted": True,
+                    "print_start_requested": True,
+                    "verified_complete": False,
+                    "execution_association": "pending_observed_telemetry",
+                }
+            except (OSError, ValueError, TypeError, KeyError, OctoPrintError) as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+    @app.post(
         "/api/fabrication/executions/{execution_id}/stage",
         dependencies=[Depends(require_control_token)],
     )
