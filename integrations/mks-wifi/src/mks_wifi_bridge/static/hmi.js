@@ -364,6 +364,11 @@
    });
    for(const item of sorted)host.append(item);
   }
+  let empty=host.querySelector('#gallery-no-match');
+  if(models.length&&shown===0){
+   if(!empty){empty=document.createElement('div');empty.id='gallery-no-match';empty.className='tile';host.append(empty);}
+   empty.textContent='No artifacts match these filters. Change type, source or status to see more files.';
+  }else empty?.remove();
   if(models.length)text('model-count',shown+' of '+models.length+' files');
  }
  window.addEventListener('hmi:filter-models',filterModels);
