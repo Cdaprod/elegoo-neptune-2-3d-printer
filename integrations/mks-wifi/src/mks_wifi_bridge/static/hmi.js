@@ -210,16 +210,7 @@
    const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
    $("print-again").hidden=!executableFile;
    $("print-again").textContent=file.started_at?"Prepare reprint":"Prepare exact G-code in Print Bay";
-   if(!executableFile&&(file.is_plate||file.source_project_sha||file.metadata?.source_3mf)){
-     const projectSha=file.source_project_sha||file.metadata?.source_3mf||file.sha256;
-     api('/api/fabrication/slicer-projects/'+projectSha,{signal:inspectorRequest.signal}).then(async()=>{
-       const result=await api('/api/fabrication/library/executables',{signal:inspectorRequest.signal});
-       if(epoch!==inspectorEpoch)return;
-       const related=(result.items||[]).filter(item=>item.sha256&&item.filename?.toLowerCase().includes((file.filename||'').replace(/\.gcode\.3mf$|\.3mf$|\.stl$/i,'').toLowerCase()));
-       if(related.length)text('inspector-status','Related executable candidates are available in Print Bay; verify the exact package and toolpath before staging.');
-     }).catch(()=>{});
-   }
-   $("print-again").textContent=file.started_at?"Print again · stage copy":"Stage archived artifact";
+
    if(file.archive)text("inspector-details",[file.state||"No recorded executions",file.started_at||file.ingested_at,file.ended_at||"Outcome not recorded",file.source||"Archived bytes"].join(" · "));
    $("factory-select-file").hidden=!["printer","printer_native"].includes(source);
    $("factory-select-file").disabled=!(factoryUsb.available&&factoryUsb.selection_enabled);
