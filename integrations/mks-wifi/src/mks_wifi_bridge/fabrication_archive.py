@@ -731,7 +731,7 @@ class FabricationArchive:
             "physical_execution": False,
         }
 
-    def stage_slicer_submission(self, executable_sha, package_sha):
+    def stage_slicer_submission(self, executable_sha, package_sha=None):
         """Idempotent, non-actuating staging for one exact slicer package/executable pair.
 
         This is a scoped *submission* operation, not a machine-control operation.
@@ -739,18 +739,25 @@ class FabricationArchive:
         package may enter the pending queue. An active stage is reused on retry;
         previously delivered/started work is never silently rearmed.
         """
-        self.verified(package_sha)
         self.verified(executable_sha)
+        if package_sha is not None:
+            self.verified(package_sha)
         with self.db() as db:
-            source = db.execute(
-                "SELECT c.artifact_kind FROM artifact_custody c "
-                "JOIN artifact_relationships r ON r.parent_sha256=c.sha256 "
-                "WHERE c.sha256=? AND r.child_sha256=? "
-                "AND r.relationship='derived_from'",
-                (executable_sha, package_sha),
+            kind = db.execute(
+                "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+                (executable_sha,),
             ).fetchone()
-            if source is None or source["artifact_kind"] != "execution_gcode":
-                raise ValueError("Executable is not derived from this exact sliced package")
+            if kind is None or kind["artifact_kind"] != "execution_gcode":
+                raise ValueError("Only verified executable G-code may be staged")
+            if package_sha is not None:
+                source = db.execute(
+                    "SELECT 1 FROM artifact_relationships "
+                    "WHERE parent_sha256=? AND child_sha256=? "
+                    "AND relationship='derived_from'",
+                    (executable_sha, package_sha),
+                ).fetchone()
+                if source is None:
+                    raise ValueError("Executable is not derived from this exact sliced package")
             # Serialise read + write in one SQLite transaction. The source marker
             # is a canonical SHA-256 package identity, never untrusted filename.
             db.execute("BEGIN IMMEDIATE")
@@ -758,7 +765,7 @@ class FabricationArchive:
                 "SELECT id,sha256,status FROM artifact_stages "
                 "WHERE source_execution_id=? AND sha256=? "
                 "ORDER BY created_at DESC,id DESC LIMIT 1",
-                ("slicer-package:" + package_sha, executable_sha),
+                ("slicer-submission:" + (package_sha or executable_sha), executable_sha),
             ).fetchone()
             if prior is not None:
                 return {
@@ -773,7 +780,7 @@ class FabricationArchive:
             db.execute(
                 "INSERT INTO artifact_stages(id,sha256,created_at,source_execution_id,status) "
                 "VALUES(?,?,?,?,?)",
-                (identity, executable_sha, now(), "slicer-package:" + package_sha, status),
+                (identity, executable_sha, now(), "slicer-submission:" + (package_sha or executable_sha), status),
             )
         return {
             "id": identity,
