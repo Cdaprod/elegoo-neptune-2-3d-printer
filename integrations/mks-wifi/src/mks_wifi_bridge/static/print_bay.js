@@ -287,28 +287,30 @@ async function refreshExecutableCandidates(){
    return;
   }
   for(const item of matched.slice(0,60)){
-   const card=text('article','');card.className='candidate-item';
-   const label=text('div','');
+   const card=document.createElement('button');card.type='button';card.className='candidate-item';
+   const label=text('span','');label.className='candidate-identity';
    const source=(item.source_packages||[])[0];
    label.append(
     text('strong',item.filename),
     text('small','SHA-256 '+item.sha256.slice(0,16)+(source?' · 3MF plate '+source.plate:' · archived G-code'))
    );
    const alreadyQueued=pendingSha.has(item.sha256);
-   const button=text('button',alreadyQueued?'Queued in Print Bay':'Prepare print');button.className=alreadyQueued?'':'primary';
-   button.disabled=alreadyQueued||!/^[0-9a-f]{64}$/.test(item.sha256);
-   button.onclick=async()=>{
+   const action=text('span',alreadyQueued?'Queued in Print Bay':'Prepare print');
+   action.className='candidate-action';
+   card.disabled=alreadyQueued||!/^[0-9a-f]{64}$/.test(item.sha256);
+   card.title=alreadyQueued?'Already staged in incoming jobs':'Stage this exact archived G-code without starting a print';
+   card.onclick=async()=>{
     if(!confirm('Stage this exact archived G-code? Verify printer compatibility, filament, orientation and supports before copying to OctoPrint. No heating, selection or printing will occur.'))return;
-    button.disabled=true;
+    card.disabled=true;
     try{
      const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage',{method:'POST',credentials:'same-origin'});
      const body=await result.json().catch(()=>({}));
      if(!result.ok)throw Error(body.detail||'Staging rejected ('+result.status+')');
      message('Exact artifact staged. Review compatibility before delivery; no print started.');
      archiveStageKey='';await refreshArchiveStages();
-    }catch(error){message(error.message);}finally{button.disabled=false;}
+    }catch(error){message(error.message);}finally{card.disabled=false;}
    };
-   card.append(label,button);host.append(card);
+   card.append(label,action);host.append(card);
   }
   if(matched.length>60)host.append(text('p','Showing 60 of '+matched.length+' matches. Refine the search to find an older exact artifact.'));
  }catch(error){message('Archived candidates unavailable: '+error.message);}finally{candidatesRefreshing=false;}
