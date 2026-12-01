@@ -352,7 +352,7 @@ class OctoPrintBackend:
         """Explicit operator start; a caller must verify the delivered file and idle printer."""
         from urllib.parse import quote
 
-        if not re.fullmatch(r"[a-f0-9]{32}(?:-[a-f0-9]{16})?\\.gcode", filename):
+        if not re.fullmatch(r"[a-f0-9]{32}(?:-[a-f0-9]{16})?\.gcode", filename):
             raise ValueError("Only a verified, stage-addressed local G-code may be started")
         return await asyncio.to_thread(
             self._post_json_sync,
