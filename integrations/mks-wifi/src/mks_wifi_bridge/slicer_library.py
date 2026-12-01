@@ -505,7 +505,8 @@ class SlicerLibrary:
     def projects(self):
         with self.archive.db() as db:
             rows = db.execute(
-                "SELECT p.sha256,p.registered_at,a.filename,a.metadata,p.manifest FROM slicer_projects p "
+                "SELECT p.sha256,p.registered_at,a.filename,a.metadata,p.manifest "
+                "FROM slicer_projects p "
                 "JOIN fabrication_artifacts a ON a.sha256=p.sha256 "
                 "ORDER BY p.registered_at DESC,p.sha256 DESC LIMIT 200"
             ).fetchall()
@@ -640,10 +641,13 @@ def ingest_sliced_project(archive, sha):
                         ids = {str(i.get("object_id")) for i in plate["instances"]}
                         for instance in manifest["build"]:
                             if str(instance["object_id"]) in ids:
-                                keys.update((b["resource"], b["object_id"]) for b in instance["bodies"])
+                                keys.update(
+                                    (b["resource"], b["object_id"]) for b in instance["bodies"]
+                                )
                     with archive.db() as db:
                         db.execute(
-                            "INSERT OR IGNORE INTO artifact_relationships VALUES(?,?,'derived_from')",
+                            "INSERT OR IGNORE INTO artifact_relationships "
+                            "VALUES(?,?,'derived_from')",
                             (executable, sha),
                         )
                         revisions = []
@@ -660,11 +664,16 @@ def ingest_sliced_project(archive, sha):
                                 )
                                 revisions.append(body[0])
                         row = db.execute(
-                            "SELECT metadata FROM fabrication_artifacts WHERE sha256=?", (executable,)
+                            "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
+                            (executable,),
                         ).fetchone()
                         data = json.loads(row[0])
                         packages = data.setdefault("slicer_package_sources", [])
-                        evidence = {"source_sha256": sha, "member": member.filename, "plate": plate_id}
+                        evidence = {
+                            "source_sha256": sha,
+                            "member": member.filename,
+                            "plate": plate_id,
+                        }
                         if evidence not in packages:
                             packages.append(evidence)
                         db.execute(
