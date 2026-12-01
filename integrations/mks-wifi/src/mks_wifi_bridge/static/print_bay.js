@@ -184,4 +184,5 @@ async function refreshArchiveStages(){
   }
  }catch(error){message('Archived staging unavailable: '+error.message);}
 }
+$('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 refreshArchiveStages();refreshExecutableCandidates();setInterval(()=>{refreshArchiveStages();refreshExecutableCandidates();},3000);
