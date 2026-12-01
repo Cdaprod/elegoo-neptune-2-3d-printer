@@ -1725,9 +1725,11 @@ def create_app(
             or os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() != "true"
         ):
             raise HTTPException(423, "OctoPrint operator print controls are disabled")
-        raw = await request.body()
-        if len(raw) > 1024:
-            raise HTTPException(413, "Start confirmation exceeds limit")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                raise HTTPException(413, "Start confirmation exceeds limit")
         try:
             confirmation = json.loads(raw)
         except (TypeError, ValueError) as exc:
@@ -1785,7 +1787,9 @@ def create_app(
                 if updated != 1:
                     raise ValueError("Print start already in progress")
                 try:
-                    await printer.backend.start_local_file(filename)
+                    dispatched = await printer.backend.start_local_file(filename)
+                    if not isinstance(dispatched, dict) or dispatched.get("accepted") is not True:
+                        raise ValueError("OctoPrint did not confirm acceptance")
                 except Exception:
                     with fabrication_archive.db() as db:
                         db.execute(
