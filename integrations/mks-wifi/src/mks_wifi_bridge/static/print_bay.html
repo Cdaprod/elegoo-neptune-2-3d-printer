@@ -32,6 +32,12 @@ body.hmi #candidate-panel .candidate-controls label{display:none}
 body.hmi #candidate-panel .candidate-controls input{min-width:0;flex:1}
 body.hmi #candidate-panel .candidate-controls small{max-width:130px}
 body.hmi #archive-error{color:#ffc56b;font-size:11px;padding:6px 8px;border:1px solid #936d37;border-radius:6px}
+/* Authentication may be required in CI or on first kiosk use. Never turn the
+   form into a viewport-wide click shield over the archive/CAD mode controls. */
+body.hmi #login:not([hidden]){position:absolute;inset:auto;top:46px;left:12px;right:auto;bottom:auto;width:min(440px,calc(100% - 24px));min-height:0;z-index:12;display:flex;justify-content:flex-start;align-items:center;gap:8px;padding:8px;background:#0b1d31f5;border:1px solid #4d7594;border-radius:10px;backdrop-filter:none}
+body.hmi #login:not([hidden]) input{min-width:0;width:100%;flex:1;font-size:12px;padding:8px}
+body.hmi #login:not([hidden]) button{min-height:40px;white-space:nowrap;padding:8px}
+
 </style><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
 <body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><div id="bay-mode-switch" class="row" aria-label="Manufacturing workspace"><button id="bay-mode-archive" type="button" aria-pressed="true">Archived prints</button><button id="bay-mode-cad" type="button" aria-pressed="false">CAD builds</button></div><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
 <form id="login"><input id="token" type="password" autocomplete="current-password" placeholder="Observatory access token" aria-label="Access token"><button>Sign in</button></form>
