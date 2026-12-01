@@ -48,6 +48,8 @@ const fs=require('node:fs');
   await page.touchscreen.tap(80,360);
   await page.locator('body[data-idle-phase=active]').waitFor({timeout:7000});
   await page.locator('nav [data-go=models]').click();
+  await page.locator('#gallery-quick').selectOption('advanced');
+  await page.locator('#storage-provider').selectOption('all');
   await page.locator('.model').first().waitFor();
   const total=await page.locator('.model').count();assert.ok(total>=5);
   await page.locator('#model-filter').fill('Saddle');
