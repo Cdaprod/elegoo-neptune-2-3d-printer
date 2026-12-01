@@ -345,10 +345,12 @@
   const status=$('gallery-status')?.value||'any';
   const sort=$('gallery-sort')?.value||'recent';
   const host=$('models');
+  const staleCollection=!!host.dataset.collection&&host.dataset.collection!==$('storage-provider').value;
   const models=Array.from(host.querySelectorAll('.model'));
   let shown=0;
   for(const item of models){
-   item.hidden=(!!q&&!item.textContent.toLowerCase().includes(q))||
+   item.hidden=staleCollection||
+    (!!q&&!item.textContent.toLowerCase().includes(q))||
     (kind!=='any'&&item.dataset.kind!==kind)||
     (source!=='any'&&item.dataset.source!==source)||
     (status!=='any'&&item.dataset.manufacturing!==status);
@@ -377,7 +379,7 @@
  provider.addEventListener('change',()=>{
   localStorage.setItem('neptune.gallery.provider',provider.value);
   if(quick.value!=='advanced'&&[...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
-  loadFiles();
+  filterModels();loadFiles();
  });
  const savedPreference=localStorage.getItem('neptune.gallery.provider')||'recent';
  const savedProvider=['recent','slicer_projects','models','history'].includes(savedPreference)?savedPreference:'recent';
@@ -545,12 +547,12 @@
     if(!result.items.length)host.textContent='No processed 3MF projects yet. Published originals remain archived independently of geometry.';
     return;
    }
-   if(collection==='archive'){await renderChronology(host);return;}
+   if(collection==='archive'){await renderChronology(host);host.dataset.collection=collection;return;}
    delete host.dataset.layout;
 
    if(['history','unprinted','discovered'].includes(collection)){
     const page=await api('/api/fabrication/'+collection);
-    host.replaceChildren();
+    host.replaceChildren();host.dataset.collection=collection;
     for(const item of page.items)host.append(card({...item,archive:true,filename:item.filename||item.archived_filename||'Unknown artifact',source_present:item.bytes_available},'archive'));
     if(!page.items.length)host.textContent=collection==='history'?'No observed executions yet. Unknown past results are never invented.':'No archived artifacts without recorded executions. Preserve local files to retain their original bytes.';
     text('model-count',page.items.length+' archived records');return;
@@ -558,7 +560,7 @@
    const listing=await api("/api/printer/sdcard");
    const native=await api("/api/native-sd").catch(()=>({entries:[],assets:[]}));
    const local=listing.local_index?.files||[];const printer=(listing.entries||[]).filter(e=>e.kind==="file");
-   host.replaceChildren();const seen=new Set();
+   host.replaceChildren();host.dataset.collection=collection;const seen=new Set();
    for(const item of local){const key=item.relative_path;if(!key||seen.has(key))continue;seen.add(key);host.append(card(item,"local"));}
    for(const item of printer){if(!item.name)continue;if((native.entries||[]).some(x=>x.name===item.name))continue;host.append(card(item,"printer"));}
    for(const item of native.entries||[])host.append(card({...item,filename:item.original_filename||item.name},"printer_native"));
