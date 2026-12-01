@@ -77,7 +77,7 @@ function stateFor(plate){return preparationState(project(),plate,artifacts,jobs,
 function selected(){return project()?.plates.find(p=>p.name===selectedPlate);}
 function renderPlates(){
   const p=project();$('empty').hidden=!!p;$('selected').hidden=!p;$('build-details').hidden=!p;
-  if(!p){dispose();$('plates').replaceChildren();renderKey=null;return;}
+  if(!p){dispose();$('plates').replaceChildren();$('selected').hidden=true;renderKey=null;return;}
   $('project-name').textContent=p.name;$('repository').textContent=p.repository;
   const key=JSON.stringify([p.name,p.source,selectedPlate,artifacts.map(a=>[a.id,a.fresh,a.staged])]);
   if(key!==renderKey){
@@ -164,7 +164,7 @@ function animate(now){
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[];
-let selectedStageId='';
+let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
 let lastParentTelemetry=0;
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad');}
@@ -227,35 +227,60 @@ async function refreshExecutableCandidates(){
 async function refreshArchiveStages(){
  if(!archiveActive()||stagesRefreshing)return;
  stagesRefreshing=true;
- try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;return;}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
+ try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;throw Error('Operator authentication required');}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
   $('login').hidden=true;
   const data=await response.json();
   if(!archiveActive())return;
   const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
   pendingStages=items;
   const error=$('archive-error');error.hidden=true;error.textContent='';
-  const key=JSON.stringify(data);
-  if(key===archiveStageKey)return;archiveStageKey=key;
-  if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
   const capabilities=items.length?await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):null;
+  if(!archiveActive())return;
+  stageSnapshot={...data,items};stageCapabilities=capabilities;
+  renderArchiveStages(stageSnapshot,stageCapabilities);
+ }catch(error){
+  const health=$('archive-error');health.hidden=false;
+  health.textContent='Unable to refresh pending submissions: '+error.message+' · Retrying automatically';
+  archiveStageKey='';stageSnapshot=null;
+  $('archive-stage-panel').hidden=false;
+  for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button'))button.disabled=true;
+ }finally{stagesRefreshing=false;}
+}
+function renderArchiveStages(data,capabilities){
+  const items=data.items||[];
+  if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
+  const key=JSON.stringify([data,capabilities?.enabled===true,selectedStageId,stageActionInFlight]);
+  if(key===archiveStageKey)return;archiveStageKey=key;
   $('archive-stage-panel').hidden=!items.length&&!document.body.classList.contains('hmi');document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
-  candidateKey='';refreshExecutableCandidates();
+  refreshExecutableCandidates();
   if(!items.length)$('archive-stage-cards').append(text('p','No incoming submissions. Send a sliced plate from OrcaSlicer.'));
   const selectedHost=$('incoming-selection');
   const selectedImage=$('incoming-thumbnail');
   const selectedTitle=$('incoming-title'),selectedStatus=$('incoming-status'),selectedProvenance=$('incoming-provenance');
   const selectedActions=$('incoming-actions');selectedActions.replaceChildren();
   const selected=items.find(item=>item.id===selectedStageId);
-  selectedHost.hidden=!selected;
-  if(selected){
+  selectedHost.hidden=false;
+  const caption=$('incoming-preview-caption');
+  selectedImage.hidden=true;selectedImage.removeAttribute('src');
+  selectedTitle.textContent=selected?.filename||'No incoming submission';
+  selectedTitle.title=selected?.filename||'';
+  selectedStatus.textContent=selected?selected.status.replaceAll('_',' ')+' · G-code '+selected.sha256.slice(0,12):'Send a sliced plate from OrcaSlicer';
+  selectedProvenance.textContent='Source 3MF relationship unverified';
+  selectedProvenance.title='';
+  caption.textContent='Waiting for an executable preview';
+  if(selected&&/^[0-9a-f]{64}$/.test(selected.sha256)){
+   // The server constructs the submission key after validating the exact package/executable relationship.
+   const match=/^orca:([0-9a-f]{64}):([0-9a-f]{64})$/.exec(selected.slicer_submission_key||'');
+   const packageSha=match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null;
+   selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16):'Source 3MF relationship unverified';
+   selectedProvenance.title=packageSha||'No verified source package for this submission';
+   caption.textContent='Loading exact G-code deposition preview…';
+   selectedImage.onload=()=>{selectedImage.hidden=false;caption.textContent='G-code deposition approximation · not CAD geometry';};
+   selectedImage.onerror=()=>{selectedImage.hidden=true;caption.textContent='Preview unavailable · original retained';};
    selectedImage.src='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail';
-   selectedTitle.textContent=selected.filename;
-   selectedStatus.textContent=selected.status.replaceAll('_',' ')+' · SHA-256 '+selected.sha256.slice(0,12);
-   selectedProvenance.textContent='Sliced executable archived · exact source 3MF association unverified';
-   $('incoming-preview-caption').textContent='G-code deposition preview · source geometry association not asserted';
   }
   for(const item of items){const card=text('article','');card.className='plate';
-   const image=document.createElement('img');image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
+   const image=document.createElement('img');if(!document.body.classList.contains('hmi'))image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
     button.disabled=true;try{const result=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});const body=await result.json();if(!result.ok)throw Error(body.detail||'Delivery rejected');message('Verified archived copy delivered to OctoPrint local storage. No print selected or started.');}catch(error){message(error.message);}finally{archiveStageKey='';refreshArchiveStages();}};
@@ -301,19 +326,19 @@ async function refreshArchiveStages(){
     card.append(start);
    }
    if(document.body.classList.contains('hmi')){
-    const entry=text('button',item.filename);entry.type='button';entry.className='incoming-queue-item';entry.dataset.stageId=item.id;
+    const entry=text('button','');entry.append(text('strong',item.filename),text('small',item.status.replaceAll('_',' ')));entry.type='button';entry.className='incoming-queue-item';entry.dataset.stageId=item.id;
     entry.setAttribute('aria-pressed',String(item.id===selectedStageId));
     entry.title=item.status.replaceAll('_',' ')+' · '+item.filename;
-    entry.onclick=()=>{selectedStageId=item.id;archiveStageKey='';refreshArchiveStages();};
+    entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};
     $('archive-stage-cards').append(entry);
-    if(item.id===selectedStageId)selectedActions.append(...Array.from(card.querySelectorAll('button')));
+    if(item.id===selectedStageId)selectedActions.append(...Array.from(card.querySelectorAll('button')).sort((a,b)=>Number(b.classList.contains('primary'))-Number(a.classList.contains('primary'))));
    }else $('archive-stage-cards').append(card);
   }
- }catch(error){
-   const health=$('archive-error');health.hidden=false;
-   health.textContent='Unable to refresh pending submissions: '+error.message+' · Retrying automatically';
-   if(!pendingStages.length){$('archive-stage-panel').hidden=false;document.body.classList.add('has-archive-stages');}
-  }finally{stagesRefreshing=false;}
+  for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button')){
+   const handler=button.onclick;
+   button.disabled=button.disabled||stageActionInFlight;
+   button.onclick=async()=>{if(stageActionInFlight||!stageSnapshot)return;stageActionInFlight=true;try{await handler();}finally{stageActionInFlight=false;archiveStageKey='';refreshArchiveStages();}};
+  }
 }
 function paintLiveJob(snapshot){
  const job=snapshot?.print_job||{};
