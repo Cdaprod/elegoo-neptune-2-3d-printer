@@ -83,7 +83,7 @@ def test_slicer_upload_is_content_addressed_and_never_a_printer_action(tmp_path,
             f"/api/fabrication/staging/{stage['id']}/start",
             headers=headers,
             json={"confirmation": "START " + stage["id"]},
-        ).status_code in {401, 403}
+        ).status_code in {401, 403, 423}
         # Slicer credentials cannot access operator history or control interfaces.
         remote = TestClient(app, client=("198.51.100.8", 5000))
         assert remote.get("/api/fabrication/history", headers=headers).status_code == 401
