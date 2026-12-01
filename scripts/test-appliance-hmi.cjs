@@ -69,6 +69,8 @@ const path=require('node:path');
   const screenshots=process.env.HMI_SCREENSHOT_DIR;
   if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/hmi-print-bay-1280x400.png'});}
   await page.locator('nav [data-go="models"]').tap();
+  await page.locator('#gallery-quick').selectOption('advanced');
+  await page.locator('#storage-provider').selectOption('all');
   await page.locator('.model').first().waitFor();
   await frame.locator('body[data-rendering="suspended"][data-preview-contexts="0"]').waitFor({state:'attached'});
   const first=page.locator('.model').first();
