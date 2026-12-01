@@ -422,28 +422,45 @@ class SlicerLibrary:
                 ).fetchone()
                 if not custody or custody[0] != "manufacturing_geometry":
                     raise ValueError("Body must reference archived geometry")
-                identity, revision = uuid.uuid4().hex, uuid.uuid4().hex
-                label = body["name"]
-                label = label[:-4] if label.lower().endswith(".stl") else label
-                db.execute("INSERT INTO models VALUES(?,?,?)", (identity, label, now()))
-                db.execute(
-                    "INSERT INTO model_revisions VALUES(?,?,?,?)",
-                    (revision, identity, "3MF body observation", now()),
-                )
-                db.execute(
-                    "INSERT INTO model_identity_status VALUES(?,?,?)",
-                    (
-                        identity,
-                        "candidate",
-                        "Extracted body observation; model equivalence and authority unapproved",
-                    ),
-                )
+                # Reuse only exact geometry within the same observed source context.
+                # A matching filename or geometry across unrelated projects is insufficient.
+                matches = db.execute(
+                    "SELECT DISTINCT b.model_id,b.revision_id FROM slicer_bodies b "
+                    "JOIN artifact_provenance prior ON prior.sha256=b.source_sha256 "
+                    "JOIN artifact_provenance incoming ON incoming.sha256=? "
+                    "AND incoming.provider=prior.provider "
+                    "AND incoming.source_uri=prior.source_uri "
+                    "WHERE b.source_sha256!=? AND b.resource=? AND b.object_id=? "
+                    "AND b.mesh_sha256=? AND b.mesh_fingerprint=? "
+                    "AND incoming.provider='orca_slicer'",
+                    (sha, *key, body["sha256"], body["mesh_fingerprint"]),
+                ).fetchall()
+                reused = len(matches) == 1
+                if reused:
+                    identity, revision = matches[0]
+                else:
+                    identity, revision = uuid.uuid4().hex, uuid.uuid4().hex
+                    label = body["name"]
+                    label = label[:-4] if label.lower().endswith(".stl") else label
+                    db.execute("INSERT INTO models VALUES(?,?,?)", (identity, label, now()))
+                    db.execute(
+                        "INSERT INTO model_revisions VALUES(?,?,?,?)",
+                        (revision, identity, "3MF body observation", now()),
+                    )
+                    db.execute(
+                        "INSERT INTO model_identity_status VALUES(?,?,?)",
+                        (
+                            identity,
+                            "candidate",
+                            "Extracted body observation; model equivalence and authority unapproved",
+                        ),
+                    )
                 for artifact, role in [
                     (body["sha256"], "manufacturing_geometry"),
                     (sha, "slicer_configuration"),
                 ]:
                     db.execute(
-                        "INSERT INTO model_representations VALUES(?,?,?,1)",
+                        "INSERT OR IGNORE INTO model_representations VALUES(?,?,?,1)",
                         (revision, artifact, role),
                     )
                 db.execute(
@@ -482,7 +499,7 @@ class SlicerLibrary:
                     {
                         "model_id": identity,
                         "source": sha,
-                        "identity": "candidate",
+                        "identity": "exact_source_geometry_match" if reused else "candidate",
                         "resource": body["resource"],
                         "object_id": body["object_id"],
                     },
