@@ -156,7 +156,6 @@ def test_resliced_same_source_reuses_exact_geometry_revision(tmp_path):
     service = FabricationIngestion(archive)
     expected = set()
     identities = []
-    mesh_sha = None
     for index, layer in enumerate(["0.2", "0.3"]):
         source = tmp_path / f"project{index}.3mf"
         project(source, layer=layer)
@@ -177,13 +176,13 @@ def test_resliced_same_source_reuses_exact_geometry_revision(tmp_path):
                 ),
                 io.BytesIO((tmp_path / f"out{index}" / body["geometry_file"]).read_bytes()),
             )
-            mesh_sha = body["sha256"]
         identities.append(library.register(sha, manifest)["bodies"][0])
         expected.add(sha)
     assert identities[0] == identities[1]
     revision = registry.manifest(identities[0]["revision_id"])
-    assert {r["sha256"] for r in revision["representations"]
-            if r["role"] == "slicer_configuration"} == expected
+    assert {
+        r["sha256"] for r in revision["representations"] if r["role"] == "slicer_configuration"
+    } == expected
     assert revision["authorities"] == []
     with archive.db() as db:
         assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 1
