@@ -210,6 +210,10 @@
    const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
    $("print-again").hidden=!executableFile;
    $("print-again").textContent=file.started_at?"Prepare reprint":"Prepare exact G-code in Print Bay";
+   const packageSha=file.source_project_sha||file.metadata?.source_3mf||
+     (/\.gcode\.3mf$|\.3mf$/i.test(file.filename||"")?file.sha256:null);
+   $("prepare-package").hidden=!packageSha||!/^[a-f0-9]{64}$/.test(packageSha);
+   $("prepare-package").dataset.packageSha=packageSha||"";
 
    if(file.archive)text("inspector-details",[file.state||"No recorded executions",file.started_at||file.ingested_at,file.ended_at||"Outcome not recorded",file.source||"Archived bytes"].join(" · "));
    $("factory-select-file").hidden=!["printer","printer_native"].includes(source);
@@ -479,6 +483,15 @@
  };
  $('save-quality').addEventListener('click',async()=>{if(!(inspected?.file?.started_at||inspected?.file?.archive_collection==='history'))return;try{const result=await api('/api/fabrication/executions/'+encodeURIComponent(inspected.file.id)+'/quality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:$('quality-result').value,notes:$('quality-notes').value})});text('execution-record','Physical quality '+result.result+' · operator supplied; machine outcome unchanged');}catch(error){text('execution-record',error.message);}});
  $('archive-files').addEventListener('click',async()=>{try{const result=await api('/api/fabrication/reconcile',{method:'POST'});text('model-count',result.archived+' immutable artifacts preserved');}catch(error){text('model-count',error.message);}});
+ $('prepare-package').addEventListener('click',()=>{
+  const sha=$('prepare-package').dataset.packageSha;
+  if(!sha||!/^[a-f0-9]{64}$/.test(sha))return;
+  closeInspector();route('print-bay');
+  const frame=$('print-bay-frame');
+  const focus=()=>frame.contentWindow?.postMessage({type:'neptune:focus-package',sha256:sha},location.origin);
+  if(frame.contentDocument?.readyState==='complete')focus();
+  else frame.addEventListener('load',focus,{once:true});
+ });
  $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
   const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
   await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});closeInspector();route('print-bay');
