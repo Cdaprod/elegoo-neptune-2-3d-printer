@@ -4,9 +4,18 @@ import {OrbitControls} from '/static/vendor/OrbitControls.js';
 const $ = id => document.getElementById(id);
 const text = (tag, value) => {const e=document.createElement(tag);e.textContent=value;return e;};
 let projects=[], artifacts=[], selectedPlate=null, views=[], generation=0, worker={online:false}, jobs=[], renderKey=null, refreshing=false, deliveryInFlight=false;
+let packageFilter='';
 let presentationActive=window.parent===window||new URLSearchParams(location.search).get('presentation')!=='hmi';
 window.addEventListener('message',event=>{
- if(event.origin!==location.origin||event.source!==window.parent||event.data?.type!=='neptune:presentation')return;
+ if(event.origin!==location.origin||event.source!==window.parent)return;
+ if(event.data?.type==='neptune:focus-package'){
+  const sha=event.data.sha256;
+  if(typeof sha==='string'&&/^[0-9a-f]{64}$/.test(sha)){
+   packageFilter=sha;candidateKey='';refreshExecutableCandidates();
+  }
+  return;
+ }
+ if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
  if(changed){renderKey=null;if(!presentationActive)dispose();else renderPlates();}
 });
@@ -144,32 +153,49 @@ async function refreshExecutableCandidates(){
   if(response.status===401){$('login').hidden=false;message('Operator authentication required to browse archived prints.');return;}
   if(!response.ok)throw Error('Archived executable inventory unavailable ('+response.status+')');
   const data=await response.json(), rows=data.items||[];
-  const nextKey=JSON.stringify(rows);
+  const query=($('candidate-query').value||'').trim().toLowerCase();
+  const nextKey=JSON.stringify([rows,packageFilter,query]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
+  const scoped=rows.filter(item=>!packageFilter||(item.source_packages||[]).some(source=>source.source_sha256===packageFilter));
+  const matched=scoped.filter(item=>!query||String(item.filename).toLowerCase().includes(query)||item.sha256.includes(query));
+  $('candidate-scope').textContent=packageFilter
+   ?'Exact 3MF package '+packageFilter.slice(0,12)+' · '+matched.length+' executable(s)'
+   :matched.length+' archived executable(s) · newest first';
+  $('clear-candidate-filter').hidden=!packageFilter;
   const host=$('candidate-list');host.replaceChildren();
-  if(!rows.length){host.append(text('p','No archived executable G-code yet. Slice and upload from OrcaSlicer; the original package remains in the Fabrication Gallery.'));return;}
-  for(const item of rows){
+  if(!matched.length){
+   host.append(text('p',packageFilter
+    ?'No executable G-code is registered for this exact 3MF package. Upload the sliced .gcode.3mf from OrcaSlicer, then refresh.'
+    :'No matching archived executable G-code. Upload a sliced plate from OrcaSlicer or clear the search.'));
+   return;
+  }
+  for(const item of matched.slice(0,60)){
    const card=text('article','');card.className='candidate-item';
-   const label=text('div','');label.append(text('strong',item.filename),text('small','SHA-256 · '+item.sha256.slice(0,16)+' · archived executable'));
+   const label=text('div','');
+   const source=(item.source_packages||[])[0];
+   label.append(
+    text('strong',item.filename),
+    text('small','SHA-256 '+item.sha256.slice(0,16)+(source?' · 3MF plate '+source.plate:' · archived G-code'))
+   );
    const button=text('button','Prepare print');button.className='primary';
    button.disabled=!/^[0-9a-f]{64}$/.test(item.sha256);
    button.onclick=async()=>{
-    if(!confirm('Stage this exact archived G-code? Confirm its machine, material, orientation and supports before copying to OctoPrint. This will not heat, select or print.'))return;
+    if(!confirm('Stage this exact archived G-code? Verify printer compatibility, filament, orientation and supports before copying to OctoPrint. No heating, selection or printing will occur.'))return;
     button.disabled=true;
     try{
      const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage',{method:'POST',credentials:'same-origin'});
      const body=await result.json().catch(()=>({}));
      if(!result.ok)throw Error(body.detail||'Staging rejected ('+result.status+')');
      message('Exact artifact staged. Review compatibility before delivery; no print started.');
-     await refreshArchiveStages();
+     archiveStageKey='';await refreshArchiveStages();
     }catch(error){message(error.message);}finally{button.disabled=false;}
    };
    card.append(label,button);host.append(card);
   }
+  if(matched.length>60)host.append(text('p','Showing 60 of '+matched.length+' matches. Refine the search to find an older exact artifact.'));
  }catch(error){message('Archived candidates unavailable: '+error.message);}
 }
-
 async function refreshArchiveStages(){
  try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;return;}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
   const data=await response.json();const items=data.items||[];const key=JSON.stringify(data);
@@ -185,4 +211,6 @@ async function refreshArchiveStages(){
  }catch(error){message('Archived staging unavailable: '+error.message);}
 }
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
+$('candidate-query').oninput=()=>{candidateKey='';refreshExecutableCandidates();};
+$('clear-candidate-filter').onclick=()=>{packageFilter='';candidateKey='';refreshExecutableCandidates();};
 refreshArchiveStages();refreshExecutableCandidates();setInterval(()=>{refreshArchiveStages();refreshExecutableCandidates();},3000);
