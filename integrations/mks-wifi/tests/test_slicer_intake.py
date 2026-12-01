@@ -39,8 +39,19 @@ def test_slicer_upload_is_content_addressed_and_never_a_printer_action(tmp_path,
             and not body["printing"]
         )
         assert upload(print="false").json()["sha256"] == sha
-        assert upload(print="true").status_code == 423
-        assert upload(select="true").status_code == 423
+        requested = upload(print="true", select="true")
+        assert requested.status_code == 201, requested.text
+        queued = requested.json()
+        assert queued["staged"] and queued["print_request_queued"]
+        assert not queued["selected"] and not queued["printing"]
+        assert queued["printer_command_sent"] is False
+        assert len(queued["stages"]) == 1
+        stage = queued["stages"][0]
+        assert stage["sha256"] == sha
+        assert stage["status"] == "staged_requires_compatibility_confirmation"
+        assert upload(print="true").json()["stages"][0]["id"] == stage["id"]
+        assert upload(select="true").json()["staged"] is False
+        assert upload(print="unexpected").status_code == 422
         assert upload(path="../outside").status_code == 422
         assert upload(plateindex="0").status_code == 422
         assert (
@@ -65,7 +76,14 @@ def test_slicer_upload_is_content_addressed_and_never_a_printer_action(tmp_path,
             ).status_code
             == 403
         )
-        assert client.get("/api/fabrication/staging/queue").json()["items"] == []
+        stages = client.get("/api/fabrication/staging/queue").json()["items"]
+        assert len(stages) == 1 and stages[0]["id"] == stage["id"]
+        # Scoped ingestion cannot turn a pending job into a physical command.
+        assert client.post(
+            f"/api/fabrication/staging/{stage['id']}/start",
+            headers=headers,
+            json={"confirmation": "START " + stage["id"]},
+        ).status_code in {401, 403}
         # Slicer credentials cannot access operator history or control interfaces.
         remote = TestClient(app, client=("198.51.100.8", 5000))
         assert remote.get("/api/fabrication/history", headers=headers).status_code == 401
@@ -130,6 +148,30 @@ def test_bundled_project_keeps_geometry_executable_identity_and_retries(tmp_path
         ]
         assert not result["staged"] and not result["selected"] and not result["printing"]
         assert client.get("/api/fabrication/staging/queue").json()["items"] == []
+        # Print on the native Orca preset queues the registered embedded executable.
+        queued = client.post(
+            "/api/files/local",
+            headers=headers,
+            files={"file": (source.name, source.read_bytes())},
+            data={"print": "true", "select": "true", "plateindex": "1"},
+        )
+        assert queued.status_code == 201, queued.text
+        pending = queued.json()
+        assert pending["staged"] and pending["print_request_queued"]
+        assert len(pending["stages"]) == 1
+        stage = pending["stages"][0]
+        assert stage["sha256"] == execution["sha256"]
+        assert stage["status"] == "staged_requires_compatibility_confirmation"
+        again = client.post(
+            "/api/files/local",
+            headers=headers,
+            files={"file": (source.name, source.read_bytes())},
+            data={"print": "true", "plateindex": "1"},
+        )
+        assert again.status_code == 201
+        assert again.json()["stages"][0]["id"] == stage["id"]
+        assert len(client.get("/api/fabrication/staging/queue").json()["items"]) == 1
+        assert not pending["printing"] and not pending["printer_command_sent"]
         # Immutable representations remain available after the application restarts.
     import sqlite3
 
