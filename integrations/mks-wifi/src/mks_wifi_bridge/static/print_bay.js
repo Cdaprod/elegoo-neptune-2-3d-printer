@@ -12,7 +12,7 @@ function setBayMode(mode){
  $('bay-mode-archive').setAttribute('aria-pressed',String(mode==='archive'));
  $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
- if(mode==='cad'){renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();refreshExecutableCandidates();}
+ if(mode==='cad'){renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();if(mode==='archive')refreshExecutableCandidates();}
 }
 window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==window.parent)return;
@@ -178,7 +178,7 @@ async function refreshExecutableCandidates(){
   $('login').hidden=true;
   const data=await response.json(), rows=data.items||[];
   const query=($('candidate-query').value||'').trim().toLowerCase();
-  if(!archiveActive())return;
+  if(!archiveActive()||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
   const nextKey=JSON.stringify([rows,packageFilter,query,pendingStages.map(stage=>[stage.sha256,stage.status])]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
@@ -346,6 +346,6 @@ $('bay-mode-incoming').onclick=()=>setBayMode('incoming');
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');
 setBayMode('incoming');
-function refreshWorkspace(){if(!presentationActive||document.hidden)return;refresh();refreshArchiveStages();refreshExecutableCandidates();refreshLiveJob();}
+function refreshWorkspace(){if(!presentationActive||document.hidden)return;if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='cad')refresh();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad')refreshArchiveStages();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='archive')refreshExecutableCandidates();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad')refreshLiveJob();}
 refreshWorkspace();setInterval(refreshWorkspace,4000);
 document.addEventListener('visibilitychange',refreshWorkspace);
