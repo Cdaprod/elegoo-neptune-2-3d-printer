@@ -242,10 +242,28 @@ async function refreshArchiveStages(){
   }
  }catch(error){message('Archived staging unavailable: '+error.message);}
 }
+async function refreshLiveJob(){
+ try{
+  const response=await fetch('/api/printer/status',{credentials:'same-origin'});
+  if(!response.ok)throw Error(response.status===401?'Operator authentication required':'Printer telemetry unavailable');
+  const snapshot=await response.json();
+  const job=snapshot.print_job||{};
+  const state=job.status||'unknown';
+  const fresh=!!snapshot.connection?.connected&&!snapshot.stale;
+  const file=job.filename?.status==='available'?job.filename.value:'File unverified';
+  const progress=job.progress_percent?.status==='available'?Number(job.progress_percent.value):null;
+  const elapsed=job.elapsed_seconds?.status==='available'?Math.max(0,Number(job.elapsed_seconds.value)):null;
+  const progressText=Number.isFinite(progress)?progress.toFixed(1)+'%':'progress unavailable';
+  const elapsedText=Number.isFinite(elapsed)?Math.floor(elapsed/60)+'m elapsed':'elapsed unavailable';
+  $('live-job').textContent=fresh
+   ?'Printer '+state+' · '+file+' · '+progressText+' · '+elapsedText+' · '+(job.source||'reported telemetry')
+   :'Printer status stale or disconnected · do not assume a print is idle or finished';
+ }catch(error){$('live-job').textContent='Live printer telemetry unavailable · '+error.message;}
+}
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 $('candidate-query').oninput=()=>{candidateKey='';refreshExecutableCandidates();};
 $('clear-candidate-filter').onclick=()=>{packageFilter='';candidateKey='';refreshExecutableCandidates();};
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');
 setBayMode('archive');
-refreshArchiveStages();refreshExecutableCandidates();setInterval(()=>{refreshArchiveStages();refreshExecutableCandidates();},3000);
+refreshArchiveStages();refreshExecutableCandidates();refreshLiveJob();setInterval(()=>{refreshArchiveStages();refreshExecutableCandidates();},3000);setInterval(refreshLiveJob,4000);
