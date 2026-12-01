@@ -90,7 +90,7 @@ def receipt(archive, sha, identity):
         "canonical_archive": "verified",
         "processing": processing["state"] if processing else "not_confirmed",
         "gallery": "models_registered"
-        if processing and processing.get("bodies")
+        if processing and (processing.get("bodies") or processing.get("registered_bodies"))
         else "not_confirmed",
         **({"project_processing": processing} if processing else {}),
         "first_seen": row["first_seen"],
