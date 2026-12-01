@@ -73,6 +73,9 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    await page.locator('#manage-model').tap();
    await page.locator('#view-controls.active').waitFor();
    assert.equal(await page.locator('#model-viewer-host canvas').count(),0);
+   // Model management enters the operations context, where primary navigation is hidden.
+   if(!(await page.locator('nav [data-go="models"]').isVisible()))
+    await page.locator('.operations-back').tap();
    await page.locator('nav [data-go="models"]').tap();
    await page.locator('.model[data-provider="native_cache"]').waitFor();
   }
