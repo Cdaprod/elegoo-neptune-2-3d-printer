@@ -534,6 +534,7 @@ def test_fixed_octoprint_transport_sd_job_mapping_and_unknown_outcome(server, st
 
     asyncio.run(scenario())
 
+
 def test_stage_addressed_local_start_is_explicit_and_validated(monkeypatch):
     backend = OctoPrintBackend("http://octoprint:80", "test-secret")
     calls = []
@@ -546,9 +547,7 @@ def test_stage_addressed_local_start_is_explicit_and_validated(monkeypatch):
     stage = "a" * 32
     result = asyncio.run(backend.start_local_file(stage + ".gcode"))
     assert result["accepted"] is True
-    assert calls == [
-        ("/api/files/local/" + stage + ".gcode", {"command": "select", "print": True})
-    ]
+    assert calls == [("/api/files/local/" + stage + ".gcode", {"command": "select", "print": True})]
     with pytest.raises(ValueError):
         asyncio.run(backend.start_local_file("../other.gcode"))
     with pytest.raises(ValueError):
