@@ -6,18 +6,25 @@ const text = (tag, value) => {const e=document.createElement(tag);e.textContent=
 let projects=[], artifacts=[], selectedPlate=null, views=[], generation=0, worker={online:false}, jobs=[], renderKey=null, refreshing=false, deliveryInFlight=false;
 let packageFilter='';
 let presentationActive=window.parent===window||new URLSearchParams(location.search).get('presentation')!=='hmi';
+function setBayMode(mode){
+ if(!document.body.classList.contains('hmi'))return;
+ document.body.dataset.workspace=mode==='cad'?'cad':'archive';
+ $('bay-mode-archive').setAttribute('aria-pressed',String(mode!=='cad'));
+ $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
+ if(mode==='cad'){renderKey=null;renderPlates();}else{dispose();}
+}
 window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==window.parent)return;
  if(event.data?.type==='neptune:focus-package'){
   const sha=event.data.sha256;
   if(typeof sha==='string'&&/^[0-9a-f]{64}$/.test(sha)){
-   packageFilter=sha;candidateKey='';refreshExecutableCandidates();
+   packageFilter=sha;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
   }
   return;
  }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
- if(changed){renderKey=null;if(!presentationActive)dispose();else renderPlates();}
+ if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace==='archive')dispose();else renderPlates();}
 });
 async function api(path, body) {
   const r=await fetch('/api/manufacturing'+path, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -213,4 +220,7 @@ async function refreshArchiveStages(){
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 $('candidate-query').oninput=()=>{candidateKey='';refreshExecutableCandidates();};
 $('clear-candidate-filter').onclick=()=>{packageFilter='';candidateKey='';refreshExecutableCandidates();};
+$('bay-mode-archive').onclick=()=>setBayMode('archive');
+$('bay-mode-cad').onclick=()=>setBayMode('cad');
+setBayMode('archive');
 refreshArchiveStages();refreshExecutableCandidates();setInterval(()=>{refreshArchiveStages();refreshExecutableCandidates();},3000);
