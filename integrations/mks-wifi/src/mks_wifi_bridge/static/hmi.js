@@ -291,9 +291,16 @@
   });
   return activate;
  }
+ let galleryCardSequence=0;
  function card(file,source){
    const button=document.createElement("div");
-   button.className="model";button.dataset.execution=file.state||"unknown";button.dataset.provider=file.archive?$("storage-provider").value:source==="printer_native"||source==="printer"?"printer_sd":source;button.tabIndex=0;button.setAttribute("role","button");
+   button.className="model";button.dataset.execution=file.state||"unknown";button.dataset.provider=file.archive?$("storage-provider").value:source==="printer_native"||source==="printer"?"printer_sd":source;
+   button.dataset.kind=file.is_plate?'project':file.artifact_kind==='execution_gcode'||/\.(gcode|gco|gc|g)$/i.test(file.filename||'')?'gcode':file.model_id||/\.(stl|obj|step|stp)$/i.test(file.filename||'')?'model':'sd';
+   button.dataset.source=file.archive?'archive':source==='local'?'octoprint':source==='printer'||source==='printer_native'||source==='native_cache'?'printer':'archive';
+   button.dataset.manufacturing=file.started_at||file.archive_collection==='history'?'history':button.dataset.kind==='gcode'&&file.bytes_available?'ready':file.is_plate&&!file.executable_count?'needs_gcode':'unknown';
+   button.dataset.stamp=String(file.registered_at||file.ingested_at||file.started_at||file.source_modified_at||file.observed_at||'');
+   button.dataset.order=String(++galleryCardSequence);
+   button.tabIndex=0;button.setAttribute("role","button");
    button.setAttribute("aria-label","Inspect 3D print "+(file.filename||file.name));
    const image=document.createElement("img");
    const name=document.createElement("strong");name.textContent=file.display_name||file.filename||file.name;
@@ -333,16 +340,39 @@
  }
  function filterModels(){
   const q=($('model-filter')?.value||'').trim().toLowerCase();
-  const models=Array.from($('models').querySelectorAll('.model'));
-  let shown=0;for(const item of models){item.hidden=!!q&&!item.textContent.toLowerCase().includes(q);if($('storage-provider').value!=='all'&&item.dataset.provider!==$('storage-provider').value)item.hidden=true;if(!item.hidden)shown++;}
+  const kind=$('gallery-type')?.value||'any';
+  const source=$('gallery-source')?.value||'any';
+  const status=$('gallery-status')?.value||'any';
+  const sort=$('gallery-sort')?.value||'recent';
+  const host=$('models');
+  const models=Array.from(host.querySelectorAll('.model'));
+  let shown=0;
+  for(const item of models){
+   item.hidden=(!!q&&!item.textContent.toLowerCase().includes(q))||
+    (kind!=='any'&&item.dataset.kind!==kind)||
+    (source!=='any'&&item.dataset.source!==source)||
+    (status!=='any'&&item.dataset.manufacturing!==status);
+   if(!item.hidden)shown++;
+  }
+  // Chronological lanes own their independent paging and must never be flattened.
+  if(!host.querySelector('.archive-lane')&&models.every(item=>item.parentElement===host)){
+   const sorted=[...models].sort((a,b)=>{
+    if(sort==='name')return a.querySelector('strong').textContent.localeCompare(b.querySelector('strong').textContent);
+    const aTime=a.dataset.stamp,bTime=b.dataset.stamp;
+    if(aTime&&bTime&&aTime!==bTime)return sort==='oldest'?aTime.localeCompare(bTime):bTime.localeCompare(aTime);
+    return Number(a.dataset.order)-Number(b.dataset.order);
+   });
+   for(const item of sorted)host.append(item);
+  }
   if(models.length)text('model-count',shown+' of '+models.length+' files');
  }
  window.addEventListener('hmi:filter-models',filterModels);
+ for(const id of ['gallery-type','gallery-sort','gallery-source','gallery-status'])$(id).addEventListener('change',filterModels);
  const provider=$('storage-provider'),quick=$('gallery-quick');
  provider.addEventListener('change',()=>{
   localStorage.setItem('neptune.gallery.provider',provider.value);
   if(quick.value!=='advanced'&&[...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
-  filterModels();loadFiles();
+  loadFiles();
  });
  const savedProvider=localStorage.getItem('neptune.gallery.provider')||'recent';
  provider.value=[...provider.options].some(option=>option.value===savedProvider)?savedProvider:'recent';
