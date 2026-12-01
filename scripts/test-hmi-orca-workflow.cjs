@@ -49,7 +49,7 @@ const assert=require('node:assert/strict');
   assert.match(await bay.locator('#incoming-provenance').innerText(),/Exact submitted 3MF/);
   await bay.locator('#incoming-preview-caption').filter({hasText:'Preview unavailable'}).waitFor();
   assert.equal(await bay.locator('#incoming-actions button').count(),2);
-  assert.equal(await bay.locator('#incoming-actions .primary').isDisabled(),true);
+  assert.equal(await bay.locator('#incoming-actions .primary').isDisabled(),false);
   const incomingGeometry=await bay.locator('body').evaluate(()=>{
    const root=document.querySelector('main'),panels=['#archive-stage-cards','.incoming-preview','.incoming-review','#incoming-actions .primary'];
    const container=root.getBoundingClientRect();
@@ -63,6 +63,34 @@ const assert=require('node:assert/strict');
    assert.ok(part.left>=incomingGeometry.root.left-3&&part.right<=incomingGeometry.root.right+3&&part.top>=incomingGeometry.root.top-3&&part.bottom<=incomingGeometry.root.bottom+3,
     'Incoming control clipped: '+JSON.stringify(part));
   }
+  // Review is an actual in-HMI transition, regardless of OctoPrint control readiness.
+  await bay.locator('#incoming-actions .primary').click();
+  await bay.locator('#incoming-selection[data-step="review"]').waitFor();
+  assert.match(await bay.locator('#review-title').innerText(),/V010/);
+  assert.equal(await bay.locator('[data-review-check]').count(),4);
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
+  for(const check of await bay.locator('[data-review-check]').all())await check.check();
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Review does not bypass disabled execution controls');
+  const reviewGeometry=await bay.locator('body').evaluate(()=>{
+   const root=document.querySelector('main').getBoundingClientRect();
+   const selectors=['#incoming-review-flow','#review-checks','#review-confirm','#review-back'];
+   return {viewport:[innerWidth,innerHeight],scroll:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],
+    controls:selectors.map(selector=>{const b=document.querySelector(selector).getBoundingClientRect();return {selector,x:b.x,y:b.y,right:b.right,bottom:b.bottom};}),
+    root:{left:root.left,top:root.top,right:root.right,bottom:root.bottom}};
+  });
+  assert.ok(reviewGeometry.scroll[0]<=reviewGeometry.viewport[0]+3,'Review horizontal overflow '+JSON.stringify(reviewGeometry));
+  assert.ok(reviewGeometry.scroll[1]<=reviewGeometry.viewport[1]+3,'Review vertical overflow '+JSON.stringify(reviewGeometry));
+  for(const control of reviewGeometry.controls)assert.ok(
+   control.x>=reviewGeometry.root.left-3&&control.right<=reviewGeometry.root.right+3&&
+   control.y>=reviewGeometry.root.top-3&&control.bottom<=reviewGeometry.root.bottom+3,
+   'Review control clipped '+JSON.stringify(control));
+  if(process.env.HMI_SCREENSHOT_DIR){
+   const fs=require('node:fs');fs.mkdirSync(process.env.HMI_SCREENSHOT_DIR,{recursive:true});
+   await page.screenshot({path:process.env.HMI_SCREENSHOT_DIR+'/hmi-print-review-1280x400.png'});
+  }
+  assert.deepEqual(writes,[],'Review and readiness checkboxes must not contact the printer');
+  await bay.locator('#review-back').click();
+  await bay.locator('#incoming-selection[data-step="selection"]').waitFor();
   await bay.locator('#archive-stage-cards .incoming-queue-item').nth(1).click();
   assert.match(await bay.locator('#incoming-title').innerText(),/Legacy/);
   assert.match(await bay.locator('#incoming-provenance').innerText(),/unverified/i);
@@ -88,8 +116,14 @@ const assert=require('node:assert/strict');
   controlsEnabled=true;
   await bay.locator('#archive-error').waitFor({state:'hidden',timeout:12000});
   await bay.locator('#incoming-actions .primary:enabled').waitFor({timeout:12000});
+  await bay.locator('#incoming-actions .primary').click();
+  await bay.locator('#incoming-selection[data-step="review"]').waitFor();
+  for(const check of await bay.locator('[data-review-check]').all())await check.check();
+  await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   controlsEnabled=false;
-  await bay.locator('#incoming-actions .primary:disabled').waitFor({timeout:12000});
+  await bay.locator('#review-confirm:disabled').waitFor({timeout:12000});
+  assert.deepEqual(writes,[],'Opening review never performs a printer write');
+  await bay.locator('#review-back').click();
   await bay.locator('#bay-mode-cad').click();
   assert.equal(await bay.locator('#candidate-panel:visible').count(),0);
   assert.equal(await bay.locator('#archive-stage-panel:visible').count(),0);
