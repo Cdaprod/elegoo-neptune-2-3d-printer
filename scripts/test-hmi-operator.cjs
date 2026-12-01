@@ -97,8 +97,8 @@ const fs=require('node:fs');
   });
   for(const axis of ['x','y','z'])for(const direction of ['negative','positive']){
    const request=ops.waitForRequest(r=>r.url().endsWith('/api/control/execute'));
-   await ops.locator(`#control-cards .axis-direction[data-macro-id="jog_${axis}_${direction}"]`).click();await request;
-   const payload=jogRequests.at(-1);assert.equal(payload.macro_id,`jog_${axis}_${direction}`);
+   await ops.locator(`#control-cards .axis-direction[data-macro-id="jog_${axis}_${direction}"]`).click();
+   const payload=(await request).postDataJSON();assert.equal(payload.macro_id,`jog_${axis}_${direction}`);
    assert.equal(Number(payload.parameters.distance_mm),direction==='negative'?-1:1);
    assert.ok(payload.parameters.feed_mm_min<=120,'Shared feed respects Z bounds');
   }
@@ -129,7 +129,18 @@ const fs=require('node:fs');
   }
   await gesture.detach();
   const card=ops.locator('[data-macro-id=motors_enable]');
-  const cardHeight=(await card.boundingBox()).height;
+  // The catalog can recreate its tiles between separate Playwright calls.
+  // Observe geometry atomically in the browser after the new tile is laid out.
+  async function visibleMotorHeight(){
+   const handle=await ops.waitForFunction(()=>{
+    const tile=document.querySelector('[data-macro-id=motors_enable]');
+    if(!tile)return false;
+    const rect=tile.getBoundingClientRect();
+    return rect.width>0&&rect.height>0?rect.height:false;
+   },null,{timeout:15000});
+   return handle.jsonValue();
+  }
+  const cardHeight=await visibleMotorHeight();
   assert.ok((await card.locator('.operation-primary').boundingBox()).height > cardHeight * .5,'Primary action dominates tile');
   assert.ok((await card.locator('.operation-secondary').boundingBox()).height >= 44,'Secondary touch target');
   await motor.tap();
@@ -137,10 +148,8 @@ const fs=require('node:fs');
   assert.equal(await card.locator('pre,details,[data-operation-status]').count(),0,'Command output belongs in Console, not the action card');
   // The catalog may briefly rebuild tiles after an acknowledged action.
   // Assert the original tile returns, rather than sampling a transient hidden state.
-  await card.waitFor({state:'visible',timeout:10000});
-  const afterBox=await card.boundingBox();
-  assert.ok(afterBox,'Motor action tile must remain available after execution');
-  assert.ok(Math.abs(afterBox.height-cardHeight)<1,'Execution must not resize cards');
+  const afterHeight=await visibleMotorHeight();
+  assert.ok(Math.abs(afterHeight-cardHeight)<1,'Execution must not resize cards');
   await card.getByText('Preview operation',{exact:true}).click();
   await ops.locator('#execute-dialog[open]').waitFor();
   assert.equal(await ops.locator('#execute-dialog input[type=checkbox]').count(),0);
