@@ -100,6 +100,16 @@ class FabricationArchive:
                 for row in db.execute("PRAGMA table_info(artifact_stages)")
             ):
                 db.execute("ALTER TABLE artifact_stages ADD COLUMN delivered_filename TEXT")
+            if not any(
+                row["name"] == "slicer_submission_key"
+                for row in db.execute("PRAGMA table_info(artifact_stages)")
+            ):
+                db.execute("ALTER TABLE artifact_stages ADD COLUMN slicer_submission_key TEXT")
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS artifact_stages_slicer_submission_key "
+                "ON artifact_stages(slicer_submission_key) "
+                "WHERE slicer_submission_key IS NOT NULL"
+            )
 
     def reconcile(self, indexer, limit=4):
         """Bounded automatic ingestion; missing sources never delete the archive."""
@@ -728,6 +738,65 @@ class FabricationArchive:
             "sha256": sha,
             "baseline_id": baseline_id,
             "status": "staged_requires_compatibility_confirmation",
+            "physical_execution": False,
+        }
+
+    def stage_slicer_submission(self, executable_sha, package_sha=None):
+        """Idempotent, non-actuating staging for one exact slicer package/executable pair.
+
+        This is a scoped *submission* operation, not a machine-control operation.
+        Only a verified executable that was derived from the given canonical
+        package may enter the pending queue. An active stage is reused on retry;
+        previously delivered/started work is never silently rearmed.
+        """
+        self.verified(executable_sha)
+        if package_sha is not None:
+            self.verified(package_sha)
+        with self.db() as db:
+            kind = db.execute(
+                "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+                (executable_sha,),
+            ).fetchone()
+            if kind is None or kind["artifact_kind"] != "execution_gcode":
+                raise ValueError("Only verified executable G-code may be staged")
+            if package_sha is not None:
+                source = db.execute(
+                    "SELECT 1 FROM artifact_relationships "
+                    "WHERE parent_sha256=? AND child_sha256=? "
+                    "AND relationship='derived_from'",
+                    (executable_sha, package_sha),
+                ).fetchone()
+                if source is None:
+                    raise ValueError("Executable is not derived from this exact sliced package")
+            # Submission identity must not occupy source_execution_id: that
+            # column denotes a physical execution, not an Orca request.
+            # One stable key makes retries atomic without confusing history.
+            submission_key = "orca:" + (package_sha or executable_sha) + ":" + executable_sha
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute(
+                "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
+                (submission_key,),
+            ).fetchone()
+            if prior is not None:
+                return {
+                    "id": prior["id"],
+                    "sha256": prior["sha256"],
+                    "status": prior["status"],
+                    "reused": True,
+                    "physical_execution": False,
+                }
+            identity = uuid.uuid4().hex
+            status = "staged_requires_compatibility_confirmation"
+            db.execute(
+                "INSERT INTO artifact_stages(id,sha256,created_at,slicer_submission_key,status) "
+                "VALUES(?,?,?,?,?)",
+                (identity, executable_sha, now(), submission_key, status),
+            )
+        return {
+            "id": identity,
+            "sha256": executable_sha,
+            "status": status,
+            "reused": False,
             "physical_execution": False,
         }
 
