@@ -124,7 +124,10 @@ async function refresh(){
     const [ps,as,js,ws]=await Promise.all([api('/projects'),api('/artifacts'),api('/jobs'),api('/worker')]);projects=ps.filter(p=>!p.error);artifacts=as;jobs=js;worker=ws;$('login').hidden=true;
     const prior=$('projects').value;$('projects').replaceChildren(...projects.map(p=>{const o=text('option',p.name);o.value=p.name;return o;}));if(projects.some(p=>p.name===prior))$('projects').value=prior;
     if(!selectedPlate||!project()?.plates.some(p=>p.name===selectedPlate))selectedPlate=project()?.plates[0]?.name;
-    renderPlates();renderArtifacts();$('jobs').replaceChildren(...js.map(j=>{let r={};try{r=JSON.parse(j.result||'{}');}catch{}return text('p',`${j.plate} · ${r.phase||j.status}${r.error?' — '+r.error:''}`);}));
+    if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='cad'){
+      renderPlates();renderArtifacts();
+    }
+    $('jobs').replaceChildren(...js.map(j=>{let r={};try{r=JSON.parse(j.result||'{}');}catch{}return text('p',`${j.plate} · ${r.phase||j.status}${r.error?' — '+r.error:''}`);}));
     if(!js.length)$('jobs').append(text('p','No preparation jobs recorded.'));
     const invalid=ps.filter(p=>p.error);if(invalid.length)message(invalid.map(p=>p.name+': '+p.error).join('\n'));
   }catch(e){if(e.status===401){$('login').hidden=false;message('Operator authentication required for automated manufacturing projects. Archived print candidates remain available after sign-in.');}else message(e.message);}finally{refreshing=false;}
@@ -207,7 +210,7 @@ async function refreshArchiveStages(){
  try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;return;}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
   const data=await response.json();const items=data.items||[];const key=JSON.stringify(data);
   if(key===archiveStageKey)return;archiveStageKey=key;
-  $('archive-stage-panel').hidden=!items.length;$('archive-stage-cards').replaceChildren();
+  $('archive-stage-panel').hidden=!items.length;document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
   for(const item of items){const card=text('article','');card.className='plate';
    const image=document.createElement('img');image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
