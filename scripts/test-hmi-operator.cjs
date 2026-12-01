@@ -109,12 +109,20 @@ const fs=require('node:fs');
   // Swipe a non-interactive header: scrolling must work without history navigation.
   const swipeLane=ops.locator('#control-cards');await swipeLane.evaluate(e=>e.scrollLeft=0);
   const laneBox=await swipeLane.boundingBox(),gesture=await ops.context().newCDPSession(ops),swipeUrl=ops.url();
-  await gesture.send('Input.synthesizeScrollGesture',{x:Math.round(laneBox.x+Math.min(500,laneBox.width-30)),y:Math.round(laneBox.y+12),xDistance:-300,yDistance:0,speed:800,gestureSourceType:'touch'});
-  await ops.waitForFunction(()=>document.getElementById('control-cards').scrollLeft>0,{timeout:5000});
-  assert.ok(await swipeLane.evaluate(e=>e.scrollLeft)>0,'Horizontal touch swipe still scrolls');
+  async function touchSwipe(dx){
+   const x=Math.round(laneBox.x+Math.min(500,laneBox.width-30)),y=Math.round(laneBox.y+12);
+   await gesture.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+   for(let step=1;step<=12;step++){
+    await gesture.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx*step/12,y}]});
+    await ops.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+   }
+   await gesture.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }
+  await touchSwipe(-300);
+  await ops.waitForFunction(()=>document.getElementById('control-cards').scrollLeft>0,null,{timeout:5000});
   for(const direction of [500,-500]){
    await swipeLane.evaluate((e,d)=>e.scrollLeft=d>0?0:e.scrollWidth,direction);
-   await gesture.send('Input.synthesizeScrollGesture',{x:Math.round(laneBox.x+Math.min(500,laneBox.width-30)),y:Math.round(laneBox.y+12),xDistance:direction,yDistance:0,speed:800,gestureSourceType:'touch'});
+   await touchSwipe(direction);
    assert.equal(ops.url(),swipeUrl,'Boundary swipe must not navigate history');
   }
   await gesture.detach();
