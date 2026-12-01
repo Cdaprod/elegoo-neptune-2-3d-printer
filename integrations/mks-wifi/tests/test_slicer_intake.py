@@ -119,6 +119,13 @@ def test_bundled_project_keeps_geometry_executable_identity_and_retries(tmp_path
         )
         assert custody.json()["processing"] == "complete"
         assert custody.json()["project_processing"] == processed
+        library = client.get("/api/fabrication/library/executables").json()["items"]
+        candidate = next(item for item in library if item["sha256"] == execution["sha256"])
+        assert candidate["source_packages"] == [{
+            "source_sha256": result["sha256"],
+            "plate": "1",
+            "member": "Metadata/plate_1.gcode",
+        }]
         assert not result["staged"] and not result["selected"] and not result["printing"]
         assert client.get("/api/fabrication/staging/queue").json()["items"] == []
         # Immutable representations remain available after the application restarts.
