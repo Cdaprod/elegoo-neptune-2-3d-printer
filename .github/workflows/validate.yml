@@ -104,16 +104,37 @@ jobs:
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: integrations/mks-wifi/uv.lock
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # Save dependency caches immediately after installation, even if a later
+      # browser regression fails. Never cache the application or test fixtures.
+      - name: Restore browser dependencies
+        id: browser-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: browser-ubuntu24-${{ runner.arch }}-node22-playwright-1.58.2-v1
       - name: Install Observatory and Chromium
         run: |
           cd integrations/mks-wifi
           uv sync --locked --extra web --no-editable
           cd ../..
-          npm install --no-save --no-package-lock playwright@1.58.2
+          npm install --prefer-offline --no-audit --no-fund --no-save --no-package-lock playwright@1.58.2
           npx playwright install --with-deps chromium
+      - name: Save browser dependencies
+        if: steps.browser-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
       - name: Start isolated dashboard without a physical printer
         working-directory: integrations/mks-wifi
         env:
