@@ -1684,7 +1684,10 @@ def create_app(
                         if isinstance(entry, dict)
                         and entry.get("name") == delivered_filename
                     ]
-                    if len(matching) != 1 or matching[0].get("hash") != hashlib.sha1(payload).hexdigest():
+                    if (
+                        len(matching) != 1
+                        or matching[0].get("hash") != hashlib.sha1(payload).hexdigest()
+                    ):
                         raise ValueError("Delivered OctoPrint file hash is unverified")
                 except (ValueError, KeyError, TypeError, OctoPrintError):
                     with fabrication_archive.db() as db:
