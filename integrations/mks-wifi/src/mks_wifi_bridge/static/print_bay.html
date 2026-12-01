@@ -73,11 +73,67 @@ body.hmi #login:not([hidden]){position:absolute;inset:auto;top:45px;left:12px;ri
 body.hmi #login input{min-width:0;flex:1;font-size:12px;padding:8px}
 body.hmi #login button{min-height:40px}
 body.hmi #message:not(:empty){position:absolute;right:8px;bottom:8px;z-index:13;max-width:55vw;max-height:65px;overflow:auto;padding:7px 10px;background:#13263cf2;border:1px solid #40617c;border-radius:8px;font-size:11px}
+
+/* Purpose-built manufacturing workspace: compact queue, dedicated preview and preflight. */
+body.hmi #bay-mode-switch{gap:4px;padding:0 4px;align-items:center}
+body.hmi #bay-mode-switch button{min-width:130px;min-height:36px;padding:6px 14px;border-radius:7px;border-color:#294558;background:linear-gradient(145deg,#142838,#101d2b);font-weight:650;letter-spacing:.015em}
+body.hmi #bay-mode-switch button[aria-pressed="true"]{background:linear-gradient(135deg,#22627b,#133b53);border-color:#66b6cd;color:#effbff;box-shadow:inset 0 1px 0 #81d6ea33}
+body.hmi[data-workspace="incoming"] #archive-stage-panel:not([hidden]){grid-template-columns:208px minmax(0,1fr);gap:6px;padding:0;border:none;background:transparent}
+body.hmi #archive-stage-panel>.incoming-head{padding:10px 8px;gap:8px;border-color:#263d50;background:linear-gradient(155deg,#172838,#0f1d2b);border-radius:8px}
+body.hmi #archive-stage-panel>.incoming-head h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:#bfd9e6}
+body.hmi #archive-stage-panel>.incoming-head>p{font-size:10px;line-height:1.25}
+body.hmi #archive-stage-panel #archive-stage-cards{gap:5px;padding:0;overscroll-behavior:contain}
+body.hmi .incoming-queue-item{position:relative;display:grid;grid-template-columns:1fr;gap:4px;align-content:center;min-height:52px;padding:8px 10px;border-radius:7px;border:1px solid #304858;background:linear-gradient(125deg,#1b2d3d,#122331)}
+body.hmi .incoming-queue-item strong{font-size:11px;font-weight:650;line-height:1.2}
+body.hmi .incoming-queue-item small{font-size:9px;color:#98adbf;line-height:1.2}
+body.hmi .incoming-queue-item[aria-pressed="true"]{background:linear-gradient(115deg,#235873,#153348);border-color:#71bed5;box-shadow:inset 3px 0 0 #7bd5e7}
+body.hmi #archive-stage-panel #incoming-selection:not([hidden]){grid-template-columns:minmax(0,1.2fr) minmax(295px,.85fr);gap:6px}
+body.hmi .incoming-preview,body.hmi .incoming-review{border:1px solid #293e4d;border-radius:8px;background:linear-gradient(145deg,#152838,#0d1a27);padding:10px;gap:7px}
+body.hmi .incoming-preview{position:relative;align-items:stretch}
+body.hmi .incoming-preview img{min-height:0;width:100%;flex:1;object-fit:contain;filter:drop-shadow(0 6px 16px #0007)}
+body.hmi .incoming-preview .preview-caption{padding-top:5px;border-top:1px solid #2b4050;font-size:10px}
+body.hmi .incoming-review strong{font-size:16px;line-height:1.15;letter-spacing:-.015em}
+body.hmi .incoming-review .incoming-status{font-size:10px;line-height:1.3;color:#a4c8d6}
+body.hmi .incoming-review .incoming-provenance{font-size:10px;line-height:1.25}
+body.hmi .incoming-review .incoming-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:6px;margin-top:auto}
+body.hmi .incoming-review button{width:auto;min-height:54px;border-radius:7px;padding:7px 11px;font-size:11px}
+body.hmi .incoming-review .incoming-actions .primary{min-width:0;text-align:left;font-size:13px;background:linear-gradient(135deg,#66cce5,#247996);border-color:#88d9e9;color:#071925;opacity:1}
+body.hmi .incoming-review .incoming-actions button:not(.primary){max-width:145px;font-size:10px;white-space:normal}
+.incoming-review-flow[hidden]{display:none!important}
+body.hmi #incoming-selection[data-step="review"]{grid-template-columns:minmax(0,1fr)!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-preview,body.hmi #incoming-selection[data-step="review"]>.incoming-review{display:none!important}
+body.hmi .incoming-review-flow:not([hidden]){display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0;gap:8px;padding:12px 14px;background:linear-gradient(135deg,#162838,#101d2b 60%,#122c39);border:1px solid #355266;border-radius:8px;overflow:hidden}
+.review-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.review-heading>div{display:grid;gap:3px;min-width:0}
+.review-heading strong{font-size:16px;color:#e4f4ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.review-artifact{color:#9cc0d0;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.review-stage-marker{font-size:10px;letter-spacing:.09em;color:#78c7db;white-space:nowrap}
+.review-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:7px;min-height:0}
+.review-check{min-width:0;min-height:0;display:flex;gap:10px;align-items:center;cursor:pointer;border:1px solid #345064;border-radius:7px;padding:9px 12px;background:linear-gradient(115deg,#213548,#162b3d)}
+.review-check:has(input:checked){background:linear-gradient(115deg,#1b554f,#17383d);border-color:#65baa4}
+.review-check input{appearance:none;width:22px;height:22px;min-width:22px;min-height:22px;padding:0;margin:0;border:1px solid #6c8797;border-radius:5px;background:#142432}
+.review-check input:checked{border-color:#76d6b5;background:#42a989}
+.review-check input:checked:after{content:"✓";display:block;color:#081d1c;font-size:17px;text-align:center;line-height:20px}
+.review-check input:focus-visible{outline:2px solid #8cdef0;outline-offset:2px}
+.review-check span{display:grid;gap:3px;min-width:0}
+.review-check strong{font-size:12px;font-weight:700;color:#e5f0f7}
+.review-check small{font-size:10px;line-height:1.25}
+.review-footer{display:flex;align-items:center;gap:8px;min-height:43px}
+.review-footer #review-readiness{flex:1;min-width:0;color:#f1c68e;font-size:11px;line-height:1.3}
+.review-footer button{flex:none;min-height:42px;padding:8px 14px;border-radius:6px;font-size:12px;font-weight:700}
+.review-footer #review-confirm{min-width:185px;background:linear-gradient(135deg,#72d4e9,#2887a6);border-color:#75c8dd;color:#072331}
+.review-footer #review-confirm:disabled{background:#253b49;border-color:#3b5260;color:#a0b1be;opacity:.65}
+.review-monitor:not([hidden]){display:grid;place-content:center;justify-items:center;gap:12px;min-height:0;text-align:center;border:1px solid #346879;background:linear-gradient(145deg,#143e4d,#142938);border-radius:8px;padding:16px}
+.review-monitor strong{font-size:22px;color:#e6f5fb}
+.review-monitor span{max-width:540px;font-size:12px;line-height:1.5;color:#a9cdd8}
+body.hmi #candidate-panel .candidate-item{border-radius:8px;background:linear-gradient(125deg,#182d3f,#102130);border-color:#2b4658;gap:8px}
+body.hmi #candidate-panel .candidate-item button{margin-top:auto;border-radius:7px;background:linear-gradient(135deg,#1e556d,#17394d);border-color:#4b8198}
+
 </style><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
 <body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><div id="bay-mode-switch" class="row" aria-label="Manufacturing workspace"><button id="bay-mode-incoming" type="button" aria-pressed="false">Incoming jobs</button><button id="bay-mode-archive" type="button" aria-pressed="true">Archived prints</button><button id="bay-mode-cad" type="button" aria-pressed="false">CAD builds</button></div><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
 <form id="login" hidden><input id="token" type="password" autocomplete="current-password" placeholder="Observatory access token" aria-label="Access token"><button>Sign in</button></form>
 <div id="message" role="status" aria-live="polite"></div>
-<section id="archive-stage-panel" class="card" hidden><div class="incoming-head"><h2>Incoming print jobs</h2><p>Newest submission first · explicit operator confirmation required</p><div id="archive-error" role="status" aria-live="polite" hidden></div><div id="archive-stage-cards" class="plates" aria-label="Incoming submission queue"></div></div><section id="incoming-selection" aria-label="Selected submission"><div class="incoming-preview"><img id="incoming-thumbnail" alt="Selected sliced G-code approximation"><span id="incoming-preview-caption" class="preview-caption">Sliced executable preview · geometry provenance unverified</span></div><div class="incoming-review"><strong id="incoming-title">Select a submitted print</strong><span id="incoming-status" class="incoming-status">No verified submission selected</span><span id="incoming-provenance" class="incoming-provenance">Source 3MF relationship unverified</span><div id="incoming-actions" class="incoming-actions"></div></div></section></section><section class="project"><div class="row"><label for="projects" class="eyebrow">Active project</label><select id="projects"></select></div><h2 id="project-name">Your manufacturing workspace</h2><small id="repository"></small></section>
+<section id="archive-stage-panel" class="card" hidden><div class="incoming-head"><h2>Incoming print jobs</h2><p>Newest submission first · explicit operator confirmation required</p><div id="archive-error" role="status" aria-live="polite" hidden></div><div id="archive-stage-cards" class="plates" aria-label="Incoming submission queue"></div></div><section id="incoming-selection" aria-label="Selected submission"><div class="incoming-preview"><img id="incoming-thumbnail" alt="Selected sliced G-code approximation"><span id="incoming-preview-caption" class="preview-caption">Sliced executable preview · geometry provenance unverified</span></div><div class="incoming-review"><strong id="incoming-title">Select a submitted print</strong><span id="incoming-status" class="incoming-status">No verified submission selected</span><span id="incoming-provenance" class="incoming-provenance">Source 3MF relationship unverified</span><div id="incoming-actions" class="incoming-actions"></div></div><section id="incoming-review-flow" class="incoming-review-flow" aria-label="Print preflight review" hidden><div class="review-heading"><div><span class="eyebrow">PRINT BAY / OPERATOR PREFLIGHT</span><strong id="review-title">Review exact submission</strong><span id="review-artifact" class="review-artifact"></span></div><span class="review-stage-marker">02 / REVIEW</span></div><div id="review-checks" class="review-checks" role="group" aria-label="Physical printer readiness checks"><label class="review-check"><input type="checkbox" data-review-check="plate"><span><strong>Build plate clear</strong><small>No objects or obstructions</small></span></label><label class="review-check"><input type="checkbox" data-review-check="filament"><span><strong>Filament loaded</strong><small>Correct material and supply</small></span></label><label class="review-check"><input type="checkbox" data-review-check="settings"><span><strong>G-code compatible</strong><small>Temperatures, bed and toolpath checked</small></span></label><label class="review-check"><input type="checkbox" data-review-check="supervision"><span><strong>First layer supervised</strong><small>Remain present for startup</small></span></label></div><div id="review-monitor" class="review-monitor" hidden><strong>Start request submitted</strong><span>Physical execution is not yet confirmed. Monitor live telemetry and supervise the first layer.</span></div><div class="review-footer"><span id="review-readiness" role="status" aria-live="polite">Complete preflight before starting</span><button id="review-back" type="button">Back to queue</button><button id="review-confirm" type="button" class="primary" disabled>Confirm &amp; Start Print</button></div></section></section></section><section class="project"><div class="row"><label for="projects" class="eyebrow">Active project</label><select id="projects"></select></div><h2 id="project-name">Your manufacturing workspace</h2><small id="repository"></small></section>
 <div id="empty" class="card" hidden>No declarative manufacturing projects configured. You can still select any archived executable below; a manufacturing.yaml is only needed for automated CAD builds.</div>
 <section id="candidate-panel" class="card"><div class="row"><div><div class="eyebrow">Available to manufacture</div><h2>Archived executable G-code</h2><small>Select the exact sliced artifact; no manufacturing manifest or reslicing required.</small></div><button id="refresh-candidates" type="button">Refresh</button></div><div id="live-job" class="live-job" role="status" aria-live="polite">Checking printer telemetry…</div><div class="row candidate-controls"><label for="candidate-query" class="eyebrow">Search</label><input id="candidate-query" type="search" placeholder="Filter archived prints…" autocomplete="off"><small id="candidate-scope" aria-live="polite">Newest archived executables</small><button id="clear-candidate-filter" type="button" hidden>All prints</button></div><div id="candidate-list" class="candidate-list" role="list"><p>Loading archived print candidates…</p></div></section><div id="plates" class="plates" aria-label="Manufacturing plates"></div>
 <section id="selected" class="card" hidden>
