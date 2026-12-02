@@ -195,6 +195,48 @@ const assert=require('node:assert/strict');
   assert.deepEqual(stageWrites,['deliver','start'],'Verified delivery precedes the single explicit start');
   assert.match(await bay.locator('#review-monitor').innerText(),/not yet confirmed/i);
   assert.deepEqual(errors,[]);
-  console.log('Orca review navigation, gated preflight, one explicitly confirmed mocked start, 1280x400 bounds and gallery filters passed');
+  // Separate stand-alone appliance fixture avoids unrelated parent telemetry messages.
+  const inspection=await browser.newPage({viewport:{width:1280,height:240},hasTouch:true});
+  const inspectionWrites=[],inspectionErrors=[];
+  inspection.on('pageerror',error=>inspectionErrors.push(error.message));
+  const digest='e'.repeat(40),path='verified-local.gcode';
+  let liveState='printing',liveIdentity=true;
+  await inspection.route('**/api/fabrication/staging/queue',route=>route.fulfill({json:{items:[],usb_delivery_enabled:true}}));
+  await inspection.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:true}}));
+  await inspection.route('**/api/printer/status',route=>route.fulfill({json:{
+   stale:false,data_age_seconds:0,connection:{connected:true,transport:'OctoPrint API'},
+   telemetry:{connection_transport:'usb',printer_state:{value:liveState},print_active:{value:true},
+    content_identity:{status:liveIdentity?'available':'unavailable',value:{algorithm:'sha1',origin:'local',path,digest}}},
+   print_job:{status:liveState,filename:{status:'available',value:path}}
+  }}));
+  await inspection.route('**/api/octoprint/control',route=>{
+   const body=route.request().postDataJSON();
+   inspectionWrites.push(body);
+   liveState=body.operation==='pause'?'paused':'printing';
+   return route.fulfill({json:{accepted:true,verified_complete:false}});
+  });
+  await inspection.goto('http://127.0.0.1:8000/print-bay?presentation=hmi');
+  const action=inspection.locator('#inspection-action');
+  await inspection.locator('#inspection-action:enabled').waitFor();
+  assert.match(await action.innerText(),/Pause for inspection/);
+  assert.deepEqual(inspectionWrites,[]);
+  inspection.once('dialog',dialog=>dialog.dismiss());
+  await action.click();
+  assert.deepEqual(inspectionWrites,[]);
+  await inspection.locator('#inspection-action:enabled').waitFor({timeout:12000});
+  inspection.once('dialog',dialog=>dialog.accept());
+  await action.click();
+  await inspection.locator('#inspection-action[data-operation="resume"]:enabled').waitFor({timeout:12000});
+  assert.deepEqual(inspectionWrites[0],{operation:'pause',confirmation:'CONFIRM PAUSE',attended:true,power_switch_reachable:true,expected_job:{path,digest}});
+  inspection.once('dialog',dialog=>dialog.accept());
+  await action.click();
+  await inspection.locator('#inspection-action[data-operation="pause"]:enabled').waitFor({timeout:12000});
+  assert.equal(inspectionWrites[1].operation,'resume');
+  assert.equal(inspectionWrites.length,2);
+  liveIdentity=false;
+  await action.waitFor({state:'hidden',timeout:12000});
+  assert.deepEqual(inspectionErrors,[]);
+  await inspection.close();
+  console.log('Orca review, bounded artwork, mocked start and exact-job pause/resume passed');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

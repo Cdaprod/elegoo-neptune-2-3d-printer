@@ -2611,6 +2611,10 @@ def create_app(
                 expected = body["expected_job"]
                 identity = (snapshot.get("telemetry") or {}).get("content_identity") or {}
                 verified = identity.get("value") or {}
+                expected_identity = {
+                    "path": verified.get("path"),
+                    "digest": verified.get("digest"),
+                }
                 if (
                     operation not in {"pause", "resume"}
                     or body.get("confirmation") != "CONFIRM " + operation.upper()
@@ -2619,8 +2623,8 @@ def create_app(
                     or identity.get("status") != "available"
                     or verified.get("origin") != "local"
                     or verified.get("algorithm") != "sha1"
-                    or expected
-                    != {"path": verified.get("path"), "digest": verified.get("digest")}
+                    or (snapshot.get("telemetry") or {}).get("connection_transport") != "usb"
+                    or expected != expected_identity
                     or not verified.get("path")
                     or not verified.get("digest")
                 ):
