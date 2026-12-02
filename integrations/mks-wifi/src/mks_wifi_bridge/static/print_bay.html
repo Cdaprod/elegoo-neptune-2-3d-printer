@@ -150,6 +150,26 @@ body.hmi[data-workspace="cad"] #selected button{border-radius:7px}
  .review-footer #review-confirm{min-width:155px}
 }
 
+
+/* Physical 1280x400 commissioning: use width rather than stacking readiness rows. */
+body.hmi #archive-stage-panel:has(#incoming-selection[data-step="review"]){grid-template-columns:minmax(0,1fr)!important}
+body.hmi #archive-stage-panel:has(#incoming-selection[data-step="review"])>.incoming-head{display:none}
+body.hmi #archive-stage-panel #incoming-selection[data-step="review"]{grid-column:1}
+body.hmi .incoming-review-flow:not([hidden]){grid-template-rows:36px minmax(0,1fr) 44px;gap:6px;padding:6px 8px}
+body.hmi .review-heading .eyebrow{display:none}
+body.hmi .review-heading>div{gap:2px}
+body.hmi .review-heading strong{font-size:13px;line-height:16px}
+body.hmi .review-artifact{font-size:10px;line-height:12px}
+body.hmi .review-checks:not([hidden]){grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:minmax(44px,1fr);gap:6px}
+body.hmi .review-check{padding:5px 8px;gap:7px;overflow:hidden}
+body.hmi .review-check span{gap:2px}
+body.hmi .review-check strong{font-size:12px;line-height:14px}
+body.hmi .review-check small{font-size:10px;line-height:12px}
+body.hmi .review-footer{min-height:44px}
+body.hmi .review-footer button{min-height:44px}
+body.hmi #incoming-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:14px;line-height:17px}
+body.hmi .incoming-review .incoming-actions .primary{background:linear-gradient(135deg,#24627a,#173b50);color:#e7f6fb;border-color:#5399b1}
+
 </style><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
 <body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><div id="bay-mode-switch" class="row" aria-label="Manufacturing workspace"><button id="bay-mode-incoming" type="button" aria-pressed="false">Incoming jobs</button><button id="bay-mode-archive" type="button" aria-pressed="true">Archived prints</button><button id="bay-mode-cad" type="button" aria-pressed="false">CAD builds</button></div><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
 <form id="login" hidden><input id="token" type="password" autocomplete="current-password" placeholder="Observatory access token" aria-label="Access token"><button>Sign in</button></form>
