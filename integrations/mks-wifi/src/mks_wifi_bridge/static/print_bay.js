@@ -12,6 +12,7 @@ function setBayMode(mode){
  $('bay-mode-archive').setAttribute('aria-pressed',String(mode==='archive'));
  $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
+ if(mode==='cad'){inspectionSnapshot=null;paintInspection();}
  if(mode!=='incoming'){reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();}
  if(mode==='cad'){renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();if(mode==='archive')refreshExecutableCandidates();}
 }
@@ -168,6 +169,48 @@ let pendingStages=[];
 let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
 let reviewStageId='',reviewStageSha='',reviewStep='selection',reviewError='';
 let lastParentTelemetry=0;
+let inspectionSnapshot=null,inspectionReceivedAt=0,inspectionBusy=false;
+function inspectionJob(snapshot){
+ const telemetry=snapshot?.telemetry||{}, identity=telemetry.content_identity;
+ const file=identity?.value, state=telemetry.printer_state?.value;
+ if(snapshot?.connection?.transport!=='OctoPrint API'||snapshot.stale||
+    snapshot.connection.connected!==true||telemetry.connection_transport!=='usb'||
+    telemetry.print_active?.value!==true||!['printing','paused'].includes(state)||
+    identity?.status!=='available'||file?.origin!=='local'||file.algorithm!=='sha1'||
+    !/^[a-f0-9]{40}$/.test(file.digest||'')||typeof file.path!=='string'||!file.path||
+    !Number.isFinite(snapshot.data_age_seconds)||snapshot.data_age_seconds>5)return null;
+ return {operation:state==='paused'?'resume':'pause',path:file.path,digest:file.digest};
+}
+function paintInspection(){
+ const button=$('inspection-action'),job=inspectionJob(inspectionSnapshot);
+ button.hidden=!job;
+ if(!job){button.disabled=true;return;}
+ button.dataset.operation=job.operation;
+ button.textContent=job.operation==='resume'?'Resume after inspection':'Pause for inspection';
+ button.title=job.path+' · manual control of the verified local print';
+ button.disabled=inspectionBusy||stageCapabilities?.enabled!==true||
+   inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000>5;
+}
+async function inspectPrint(){
+ const displayed=inspectionJob(inspectionSnapshot);
+ if(!displayed||inspectionBusy||$('inspection-action').disabled)return;
+ inspectionBusy=true;paintInspection();
+ try{
+  const response=await fetch('/api/printer/status',{credentials:'same-origin',cache:'no-store'});
+  if(!response.ok)throw Error('Fresh printer status is unavailable');
+  const fresh=inspectionJob(await response.json());
+  if(!fresh||fresh.path!==displayed.path||fresh.digest!==displayed.digest||fresh.operation!==displayed.operation)
+   throw Error('Active job or printer state changed; review telemetry again');
+  const action=fresh.operation==='pause'?'PAUSE':'RESUME';
+  if(!confirm(action+' current verified print: '+fresh.path+'? Confirm you are attending the printer and the power switch is reachable.'+(action==='RESUME'?' Confirm inspection is complete and travel is clear.':' Wait for motion to stop before inspection.')))return;
+  const result=await fetch('/api/octoprint/control',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:fresh.operation,confirmation:'CONFIRM '+action,attended:true,power_switch_reachable:true,expected_job:{path:fresh.path,digest:fresh.digest}})});
+  const data=await result.json().catch(()=>({}));
+  if(!result.ok||data.accepted!==true)throw Error(data.detail||'Inspection control not confirmed');
+  message(action+' request accepted · wait for observed printer state');
+ }catch(error){message(error.message+' · inspect printer state before retrying');}
+ finally{inspectionBusy=false;inspectionSnapshot=null;paintInspection();refreshLiveJob();}
+}
+$('inspection-action').onclick=inspectPrint;
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
 
 function reviewStage(){
@@ -325,14 +368,14 @@ async function refreshArchiveStages(){
   const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
   pendingStages=items;
   const error=$('archive-error');error.hidden=true;error.textContent='';
-  const capabilities=items.length?await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null):null;
+  const capabilities=await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
   if(!archiveActive())return;
-  stageSnapshot={...data,items};stageCapabilities=capabilities;
+  stageSnapshot={...data,items};stageCapabilities=capabilities;paintInspection();
   renderArchiveStages(stageSnapshot,stageCapabilities);
  }catch(error){
   const health=$('archive-error');health.hidden=false;
   health.textContent='Unable to refresh pending submissions: '+error.message+' · Retrying automatically';
-  archiveStageKey='';stageSnapshot=null;
+  archiveStageKey='';stageSnapshot=null;stageCapabilities=null;paintInspection();
   $('archive-stage-panel').hidden=false;
   paintReview();
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button'))button.disabled=true;
@@ -402,6 +445,7 @@ function renderArchiveStages(data,capabilities){
   }
 }
 function paintLiveJob(snapshot){
+ inspectionSnapshot=snapshot;inspectionReceivedAt=Date.now();paintInspection();
  const job=snapshot?.print_job||{};
  const fresh=!!snapshot?.connection?.connected&&!snapshot?.stale;
  const state=job.status||'unknown';
@@ -432,6 +476,6 @@ $('bay-mode-incoming').onclick=()=>setBayMode('incoming');
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');
 setBayMode('incoming');
-function refreshWorkspace(){if(!presentationActive||document.hidden)return;if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='cad')refresh();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad')refreshArchiveStages();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='archive')refreshExecutableCandidates();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad')refreshLiveJob();}
+function refreshWorkspace(){if(!presentationActive||document.hidden)return;paintInspection();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='cad')refresh();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad')refreshArchiveStages();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='archive')refreshExecutableCandidates();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad')refreshLiveJob();}
 refreshWorkspace();setInterval(refreshWorkspace,4000);
 document.addEventListener('visibilitychange',refreshWorkspace);
