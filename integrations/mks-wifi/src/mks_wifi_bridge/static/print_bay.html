@@ -199,6 +199,9 @@ body.hmi .incoming-preview img[hidden]+.preview-caption{margin-top:auto;border-t
 body.hmi #bay-mode-switch #inspection-action:not([hidden]){margin-left:auto;min-width:190px;min-height:36px;border:1px solid #b08855;background:linear-gradient(115deg,#3b2d23,#60492c);color:#f9e1b4;font-weight:700}
 body.hmi #bay-mode-switch #inspection-action[data-operation="resume"]{border-color:#66b49c;background:linear-gradient(115deg,#183e39,#255b50);color:#d6fae9}
 body.hmi #bay-mode-switch #inspection-action:disabled{opacity:.6}
+
+/* Status text belongs in the spare toolbar region, never over a touch target. */
+body.hmi #message:not(:empty){top:4px;bottom:auto;left:430px;right:208px;max-width:none;max-height:36px;height:36px;display:flex;align-items:center;overflow:hidden;pointer-events:none;padding:4px 8px;font-size:10px;line-height:1.2;z-index:2}
 </style><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
 <body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><div id="bay-mode-switch" class="row" aria-label="Manufacturing workspace"><button id="bay-mode-incoming" type="button" aria-pressed="false">Incoming jobs</button><button id="bay-mode-archive" type="button" aria-pressed="true">Archived prints</button><button id="bay-mode-cad" type="button" aria-pressed="false">CAD builds</button><button id="inspection-action" type="button" hidden disabled>Pause for inspection</button></div><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
 <form id="login" hidden><input id="token" type="password" autocomplete="current-password" placeholder="Observatory access token" aria-label="Access token"><button>Sign in</button></form>
