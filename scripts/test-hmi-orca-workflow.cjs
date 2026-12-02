@@ -84,6 +84,19 @@ const assert=require('node:assert/strict');
    control.x>=reviewGeometry.root.left-3&&control.right<=reviewGeometry.root.right+3&&
    control.y>=reviewGeometry.root.top-3&&control.bottom<=reviewGeometry.root.bottom+3,
    'Review control clipped '+JSON.stringify(control));
+  const cards=await bay.locator('.review-check').evaluateAll(labels=>labels.map(label=>{
+   const rect=element=>{const b=element.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
+   return {card:rect(label),children:[...label.querySelectorAll('input,strong,small')].map(rect)};
+  }));
+  for(const {card,children} of cards){
+   assert.ok(card.height>=44,'Readiness touch target too short '+JSON.stringify(card));
+   for(const child of children)assert.ok(child.top>=card.top-1&&child.bottom<=card.bottom+1&&child.left>=card.left-1&&child.right<=card.right+1,'Readiness content escapes card '+JSON.stringify({card,child}));
+  }
+  for(let i=0;i<cards.length;i++)for(let j=i+1;j<cards.length;j++){
+   const a=cards[i].card,b=cards[j].card;
+   assert.ok(a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1,'Readiness cards overlap');
+  }
+  assert.equal(await bay.locator('.incoming-head').isVisible(),false,'Review must reclaim queue space');
   if(process.env.HMI_SCREENSHOT_DIR){
    const fs=require('node:fs');fs.mkdirSync(process.env.HMI_SCREENSHOT_DIR,{recursive:true});
    await page.screenshot({path:process.env.HMI_SCREENSHOT_DIR+'/hmi-print-review-1280x400.png'});
