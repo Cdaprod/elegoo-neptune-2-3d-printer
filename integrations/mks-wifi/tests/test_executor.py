@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from mks_wifi_bridge.capabilities import CapabilityRegistry
-from mks_wifi_bridge.commands import MACROS, DryRunCommandService
+from mks_wifi_bridge.commands import DANCE_MACRO_IDS, MACROS, DryRunCommandService
 from mks_wifi_bridge.executor import (
     CommandExecutor,
     CommandTransportError,
@@ -803,13 +803,14 @@ def orbital_snapshot() -> dict[str, Any]:
     return result
 
 
-def test_orbital_dance_runs_full_guarded_sequence_with_mock_transport() -> None:
+@pytest.mark.parametrize("macro_id", sorted(DANCE_MACRO_IDS))
+def test_orbital_dance_runs_full_guarded_sequence_with_mock_transport(macro_id: str) -> None:
     async def run() -> None:
         transport = FakeTransport()
         transport.release.set()
         executor = CommandExecutor(enabled=True, transport_factory=lambda: transport)
         executor.arm_session(attended=True, power_switch_reachable=True, no_competing_clients=True)
-        macro = next(item for item in MACROS if item.id == "neptune_3_axis_orbital_dance")
+        macro = next(item for item in MACROS if item.id == macro_id)
         params = {"amplitude_percent": 7, "feed_mm_min": 6000}
         preview = DryRunCommandService().preview(macro.id, params)
         queued = await executor.start(
@@ -838,12 +839,13 @@ def test_orbital_dance_runs_full_guarded_sequence_with_mock_transport() -> None:
     asyncio.run(run())
 
 
-def test_orbital_dance_cancel_stops_without_final_home() -> None:
+@pytest.mark.parametrize("macro_id", sorted(DANCE_MACRO_IDS))
+def test_orbital_dance_cancel_stops_without_final_home(macro_id: str) -> None:
     async def run() -> None:
         transport = FakeTransport()
         executor = CommandExecutor(enabled=True, transport_factory=lambda: transport)
         executor.arm_session(attended=True, power_switch_reachable=True, no_competing_clients=True)
-        macro = next(item for item in MACROS if item.id == "neptune_3_axis_orbital_dance")
+        macro = next(item for item in MACROS if item.id == macro_id)
         queued = await executor.start(
             preview_service=DryRunCommandService(),
             macro_id=macro.id,
