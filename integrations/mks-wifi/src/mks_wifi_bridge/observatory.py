@@ -1744,8 +1744,12 @@ def create_app(
             confirmation = json.loads(raw)
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, "Explicit operator confirmation required") from exc
-        if confirmation != {"confirmation": "START " + stage_id}:
-            raise HTTPException(422, "Exact stage start confirmation required")
+        from .layer_checkpoints import parse_inspection_request
+
+        try:
+            parse_inspection_request(confirmation, stage_id)
+        except ValueError as exc:
+            raise HTTPException(422 if "unavailable" not in str(exc) else 409, str(exc)) from exc
         async with app.state.octoprint_control_lock, printer.io_lock:
             if command_executor.active_id:
                 raise HTTPException(409, "Complete the current operation before printing")

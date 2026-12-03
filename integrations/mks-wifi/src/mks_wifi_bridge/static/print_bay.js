@@ -168,6 +168,7 @@ let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[];
 let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
 let reviewStageId='',reviewStageSha='',reviewStep='selection',reviewError='';
+let inspectionCapability=null,reviewLayerMetadata=null,reviewLayerError='';
 let lastParentTelemetry=0;
 let inspectionSnapshot=null,inspectionReceivedAt=0,inspectionBusy=false;
 function inspectionJob(snapshot){
@@ -229,32 +230,57 @@ function paintReview(){
  $('review-title').textContent=item.filename;
  $('review-title').title=item.filename;
  $('review-artifact').textContent='Exact G-code · SHA-256 '+item.sha256.slice(0,20)+' · '+item.status.replaceAll('_',' ');
+ const wantsInspection=$('review-inspection-enabled').checked;
+ $('review-inspection-mode').hidden=!wantsInspection;
+ $('review-inspection-layer').hidden=!wantsInspection||$('review-inspection-mode').value!=='specified';
+ const layer=Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value);
+ const validLayer=!!reviewLayerMetadata&&Number.isInteger(layer)&&layer>=1&&layer<reviewLayerMetadata.layer_count;
+ const inspectionReady=inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
+ $('review-inspection-status').textContent=!wantsInspection?'Uninterrupted print':reviewLayerError||
+  (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
+   !inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
  const monitoring=reviewStep==='monitoring';
  $('review-checks').hidden=monitoring;
+ $('review-checks').textContent=wantsInspection
+  ?'The complete original G-code remains archived. A scheduled checkpoint pauses after the selected layer and waits for your Resume or Cancel action.'
+  :'This job will print continuously. Pause, Resume and Cancel remain available during execution.';
  $('review-monitor').hidden=!monitoring;
  $('review-confirm').hidden=monitoring;
  $('review-back').textContent=monitoring?'Back to queue':'Back to selection';
- const checked=[...document.querySelectorAll('[data-review-check]')].every(input=>input.checked);
  const controlsAvailable=stageCapabilities?.enabled===true;
  const deliveryAvailable=item.status==='delivered_octoprint_local'||stageSnapshot?.usb_delivery_enabled===true;
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
  const authorized=controlsAvailable&&deliveryAvailable&&validStatus;
- $('review-confirm').disabled=monitoring||stageActionInFlight||!checked||!authorized;
+ $('review-confirm').disabled=monitoring||stageActionInFlight||!authorized||(wantsInspection&&!inspectionReady);
+ $('review-confirm').textContent=wantsInspection&&inspectionReady?'Start · inspect after layer '+layer:'Confirm & Start Print';
  $('review-readiness').textContent=monitoring
   ?'Start requested · verify live printer telemetry'
   :reviewError||(!controlsAvailable
     ?'OctoPrint operator controls are disabled · review remains available'
     :!deliveryAvailable?'OctoPrint delivery is unavailable'
     :!validStatus?'Stage is no longer eligible for starting'
-    :!checked?'Confirm all four physical readiness checks'
+    :wantsInspection&&!inspectionReady?'Layer inspection is unavailable; disable it for an uninterrupted print'
     :'Ready for explicit physical start confirmation');
 }
 function openReview(item){
  if(!item||!['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status))return;
  reviewStageId=item.id;reviewStageSha=item.sha256;reviewStep='review';reviewError='';
+ inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';
+ $('review-inspection-enabled').checked=true;$('review-inspection-mode').value='first';$('review-inspection-layer').value='1';
  selectedStageId=item.id;resetReviewChecks();
  archiveStageKey='';
  renderArchiveStages(stageSnapshot,stageCapabilities);
+ Promise.all([
+  fetch('/api/fabrication/inspection/capabilities',{credentials:'same-origin',cache:'no-store'}),
+  fetch('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers',{credentials:'same-origin',cache:'no-store'})
+ ]).then(async ([capabilities,layers])=>{
+  const cap=await capabilities.json(),meta=await layers.json();
+  if(reviewStageId!==item.id||reviewStageSha!==item.sha256)return;
+  inspectionCapability=capabilities.ok?cap:null;
+  reviewLayerMetadata=layers.ok?meta:null;
+  reviewLayerError=layers.ok?'':meta.detail||'Layer metadata unavailable';
+  $('review-inspection-layer').max=String(Math.max(1,(meta.layer_count||1)-1));paintReview();
+ }).catch(()=>{if(reviewStageId===item.id){reviewLayerError='Layer metadata unavailable';paintReview();}});
 }
 function closeReview(){
  reviewStageId='';reviewStageSha='';reviewStep='selection';reviewError='';
@@ -284,7 +310,10 @@ async function submitReviewedPrint(){
    const delivered=await postStageAction(stageId,'deliver',{confirmation:'DELIVER '+stageId,compatibility_acknowledged:true});
    if(delivered.selected||delivered.print_started)throw Error('Unexpected delivery side effect; inspect printer state');
   }else if(status!=='delivered_octoprint_local')throw Error('Submission no longer eligible for physical start');
-  await postStageAction(stageId,'start',{confirmation:'START '+stageId});
+  const enabled=$('review-inspection-enabled').checked;
+  const afterLayer=enabled?Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value):null;
+  await postStageAction(stageId,'start',{confirmation:'START '+stageId,
+   inspection:{enabled,after_layer:afterLayer}});
   reviewStep='monitoring';
   message('Start request accepted. Physical print activity is not yet verified; supervise the first layer.');
  }catch(error){
@@ -299,6 +328,8 @@ async function submitReviewedPrint(){
 $('review-back').onclick=closeReview;
 $('review-confirm').onclick=submitReviewedPrint;
 for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.addEventListener('change',()=>{reviewError='';paintReview();});
+for(const control of ['review-inspection-enabled','review-inspection-mode','review-inspection-layer'])
+ $(''+control).addEventListener('change',()=>{reviewError='';paintReview();});
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad');}
 async function refreshExecutableCandidates(){
  if(!archiveActive()||candidatesRefreshing||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;

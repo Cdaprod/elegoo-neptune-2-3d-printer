@@ -60,6 +60,33 @@ def layer_boundaries(lines):
     }
 
 
+def parse_inspection_request(payload, stage_id):
+    """Validate an explicit start choice; never silently ignore inspection.
+
+    The host checkpoint executor is not yet installed, so an enabled policy
+    must fail before the stage is reserved or any OctoPrint command is sent.
+    Legacy clients retain their existing uninterrupted-start contract.
+    """
+    if not isinstance(payload, dict) or payload.get("confirmation") != "START " + stage_id:
+        raise ValueError("Exact stage start confirmation required")
+    if set(payload) == {"confirmation"}:
+        return None
+    if set(payload) != {"confirmation", "inspection"}:
+        raise ValueError("Unexpected print start fields")
+    policy = payload["inspection"]
+    if not isinstance(policy, dict) or set(policy) != {"enabled", "after_layer"}:
+        raise ValueError("Invalid inspection policy")
+    if type(policy["enabled"]) is not bool:
+        raise ValueError("Inspection enabled must be a boolean")
+    if policy["enabled"]:
+        if type(policy["after_layer"]) is not int or policy["after_layer"] < 1:
+            raise ValueError("Inspection layer must be a positive integer")
+        raise ValueError("Layer inspection execution is unavailable; no print was started")
+    if policy["after_layer"] is not None:
+        raise ValueError("Disabled inspection must not include a checkpoint")
+    return {"enabled": False, "after_layer": None}
+
+
 def install(app, read_auth, archive):
     """Read-only preflight, intentionally independent of any printer commands."""
     from fastapi import Depends, HTTPException

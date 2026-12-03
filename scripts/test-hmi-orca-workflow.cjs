@@ -21,6 +21,8 @@ const assert=require('node:assert/strict');
    ?route.fulfill({status:503,json:{detail:'Transient read failure'}})
    :route.fulfill({json:{items:emptyQueue?[]:stages,usb_delivery_enabled:true}}));
   await page.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:controlsEnabled}}));
+  await page.route('**/api/fabrication/inspection/capabilities',route=>route.fulfill({json:{scheduled_pause:false,automatic_parking:false}}));
+  await page.route('**/api/fabrication/artifacts/*/layers',route=>route.fulfill({json:{layer_count:366,scheme:'orca'}}));
   await page.route('**/api/fabrication/artifacts/*/thumbnail',route=>route.fulfill({status:404,body:'No preview'}));
   await page.route('**/api/fabrication/library/executables',route=>route.fulfill({json:{items:[
    {sha256:executable,filename,ingested_at:'2026-12-01T19:00:00Z',source_packages:[{source_sha256:packageSha,plate:'1'}]},
@@ -67,13 +69,13 @@ const assert=require('node:assert/strict');
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
   assert.match(await bay.locator('#review-title').innerText(),/V010/);
-  assert.equal(await bay.locator('[data-review-check]').count(),4);
+  assert.equal(await bay.locator('#review-inspection-enabled').isChecked(),true);
+  assert.equal(await bay.locator('[data-review-check]').count(),0);
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
-  for(const check of await bay.locator('[data-review-check]').all())await check.check();
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Review does not bypass disabled execution controls');
   const reviewGeometry=await bay.locator('body').evaluate(()=>{
    const root=document.querySelector('main').getBoundingClientRect();
-   const selectors=['#incoming-review-flow','#review-checks','#review-confirm','#review-back'];
+   const selectors=['#incoming-review-flow','#review-inspection-enabled','#review-confirm','#review-back'];
    return {viewport:[innerWidth,innerHeight],scroll:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],
     controls:selectors.map(selector=>{const b=document.querySelector(selector).getBoundingClientRect();return {selector,x:b.x,y:b.y,right:b.right,bottom:b.bottom};}),
     root:{left:root.left,top:root.top,right:root.right,bottom:root.bottom}};
@@ -84,24 +86,12 @@ const assert=require('node:assert/strict');
    control.x>=reviewGeometry.root.left-3&&control.right<=reviewGeometry.root.right+3&&
    control.y>=reviewGeometry.root.top-3&&control.bottom<=reviewGeometry.root.bottom+3,
    'Review control clipped '+JSON.stringify(control));
-  const cards=await bay.locator('.review-check').evaluateAll(labels=>labels.map(label=>{
-   const rect=element=>{const b=element.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
-   return {card:rect(label),children:[...label.querySelectorAll('input,strong,small')].map(rect)};
-  }));
-  for(const {card,children} of cards){
-   assert.ok(card.height>=44,'Readiness touch target too short '+JSON.stringify(card));
-   for(const child of children)assert.ok(child.top>=card.top-1&&child.bottom<=card.bottom+1&&child.left>=card.left-1&&child.right<=card.right+1,'Readiness content escapes card '+JSON.stringify({card,child}));
-  }
-  for(let i=0;i<cards.length;i++)for(let j=i+1;j<cards.length;j++){
-   const a=cards[i].card,b=cards[j].card;
-   assert.ok(a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1,'Readiness cards overlap');
-  }
   assert.equal(await bay.locator('.incoming-head').isVisible(),false,'Review must reclaim queue space');
   if(process.env.HMI_SCREENSHOT_DIR){
    const fs=require('node:fs');fs.mkdirSync(process.env.HMI_SCREENSHOT_DIR,{recursive:true});
    await page.screenshot({path:process.env.HMI_SCREENSHOT_DIR+'/hmi-print-review-1280x400.png'});
   }
-  assert.deepEqual(writes,[],'Review and readiness checkboxes must not contact the printer');
+  assert.deepEqual(writes,[],'Review and inspection selection must not contact the printer');
   await bay.locator('#review-back').click();
   await bay.locator('#incoming-selection[data-step="selection"]').waitFor();
   await bay.locator('#archive-stage-cards .incoming-queue-item').nth(1).click();
@@ -131,7 +121,7 @@ const assert=require('node:assert/strict');
   await bay.locator('#incoming-actions .primary:enabled').waitFor({timeout:12000});
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
-  for(const check of await bay.locator('[data-review-check]').all())await check.check();
+  await bay.locator('#review-inspection-enabled').uncheck();
   await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   controlsEnabled=false;
   await bay.locator('#review-confirm:disabled').waitFor({timeout:12000});
@@ -186,7 +176,7 @@ const assert=require('node:assert/strict');
   await bay.locator('#archive-stage-cards .incoming-queue-item').first().waitFor({timeout:12000});
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
-  for(const check of await bay.locator('[data-review-check]').all())await check.check();
+  await bay.locator('#review-inspection-enabled').uncheck();
   await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   assert.deepEqual(stageWrites,[],'Readiness acknowledgment alone must not start printing');
   page.once('dialog',dialog=>dialog.accept());
