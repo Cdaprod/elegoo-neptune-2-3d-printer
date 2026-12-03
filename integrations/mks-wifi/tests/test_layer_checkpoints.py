@@ -125,7 +125,8 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
     marker(3)
     assert len(commands) == 2
     settings = {
-        "parking_commissioned": True, "park_x": 200.0, "park_y": 200.0,
+        "parking_commissioned": True, "off_bed_verified": True,
+        "native_resume_guard_verified": True, "park_x": 200.0, "park_y": 200.0,
         "z_lift": 5.0, "retract_mm": 2.0, "standby_c": 150.0,
     }
     plugin._settings = types.SimpleNamespace(
@@ -141,8 +142,11 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
         get_current_connection=lambda: ("Operational", "/dev/ttyUSB-printer", 115200, {}),
         _comm=types.SimpleNamespace(_log_position_on_pause=True),
     )
+    # Exercise candidate script generation without enabling physical motion.
+    assert plugin.parking_config() is None
+    monkeypatch.setattr(module, "NATIVE_RESUME_INTERLOCK_IMPLEMENTED", True)
     plugin.state.arm(stage, filename, 4, [1])
-    plugin.state.begin(filename)
+    plugin.on_event(events.Events.PRINT_STARTED, {"origin": "local", "name": filename})
     plugin.track_modes(None, "queuing", "G91", None, "G91", tags={"source:file"})
     plugin.track_modes(None, "queuing", "M83", None, "M83", tags={"source:file"})
     from jinja2 import Template
@@ -153,19 +157,47 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
     parked = Template(after).render(**context)
     assert "G1 X200.0 Y200.0" in parked
     assert "M104 S150.0" in parked
+    assert plugin.service_status(plugin.parking_config())["resume_blocked"]
+    plugin.park_marker(None, "sending", "neptune_park_ready", str(plugin.park_generation))
     before, _ = plugin.parking_script(None, "gcode", "beforePrintResumed")
     restored = Template(before).render(**context)
     assert "M109 S205" in restored and "G92 E5" in restored
-    assert "M83\nG91" in restored
+    assert "G91\nM83" in restored
     plugin.track_modes(None, "queuing", "G90", None, "G90", tags={"source:file"})
     plugin.track_modes(None, "queuing", "M82", None, "M82", tags={"source:file"})
     plugin.parking_script(None, "gcode", "afterPrintPaused")
+    plugin.park_marker(None, "sending", "neptune_park_ready", str(plugin.park_generation))
     absolute, _ = plugin.parking_script(None, "gcode", "beforePrintResumed")
-    assert "M82\nG90" in Template(absolute).render(**context)
+    assert "G90\nM82" in Template(absolute).render(**context)
     plugin.on_event(events.Events.PRINT_RESUMED, {})
     assert plugin.state.snapshot()["pause_reason"] is None
     unsafe = {**context, "pause_position": {**position, "z": 249}}
-    assert not Template(after).render(**unsafe).strip()
+    blocked = Template(after).render(**unsafe).strip()
+    assert blocked.startswith("@neptune_park_blocked") and "G1" not in blocked
+    # Ordinary local prints also use the native pause lifecycle.
+    plugin.on_event(events.Events.PRINT_STARTED, {"origin": "local", "name": "ordinary.gcode"})
+    assert not plugin.state.snapshot()["active"]
+    assert plugin.service_config("cleaning") is None
+    settings.update(cleaning_commissioned=True, purge_mm=3.0, wipe_z=2.0,
+                    wipe_end_x=205.0, wipe_end_y=200.0)
+    settings.update(maintenance_commissioned=True, maintenance_z=70.0)
+    assert plugin.service_config("cleaning") and plugin.service_config("maintenance")
+    plugin.pause_mode = "cleaning"
+    _, script = plugin.parking_script(None, "gcode", "afterPrintPaused")
+    rendered = Template(script).render(**context)
+    assert "G1 X205.0 Y200.0" in rendered and "G1 E5.0" in rendered
+    assert "G1 E-2.0" in rendered
+    plugin.park_marker(None, "sending", "neptune_park_ready", str(plugin.park_generation))
+    plugin.track_modes(None, "queuing", "G28", None, "G28", tags={"source:api"})
+    assert plugin.service_status(plugin.parking_config())["resume_blocked"]
+    assert plugin.parking_script(None, "gcode", "beforePrintResumed") is None
+    plugin.on_event(events.Events.PRINT_CANCELLED, {})
+    plugin.on_event(events.Events.PRINT_STARTED, {"origin": "local", "name": "ordinary.gcode"})
+    plugin.pause_mode = "maintenance"
+    _, script = plugin.parking_script(None, "gcode", "afterPrintPaused")
+    assert "G1 Z70.0" in Template(script).render(**context)
+    settings["wipe_end_x"] = 300
+    assert plugin.service_config("cleaning") is None
 
 
 def test_execution_copy_and_policy_bind_to_exact_source_and_observed_session(tmp_path):

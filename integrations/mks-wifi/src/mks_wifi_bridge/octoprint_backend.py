@@ -365,7 +365,7 @@ class OctoPrintBackend:
         return await self.get("/api/plugin/neptune_layer_inspection")
 
     async def inspection_command(self, command: str, **fields) -> dict[str, Any]:
-        if command not in {"arm", "schedule", "clear", "disarm"}:
+        if command not in {"arm", "schedule", "clear", "disarm", "prepare_pause", "invalidate_resume"}:
             raise ValueError("Unknown inspection command")
         await asyncio.to_thread(
             self._post_json_sync,

@@ -2665,8 +2665,21 @@ def create_app(
             and snapshot.get("data_age_seconds") is not None
             and snapshot["data_age_seconds"] <= 5
         )
+        service = host.get("service")
+        service_exact = (
+            isinstance(service, dict)
+            and service.get("filename")
+            and service.get("filename") == identity.get("path")
+            and identity.get("origin") == "local"
+            and identity.get("algorithm") == "sha1"
+            and identity.get("digest")
+            and not snapshot.get("stale")
+            and snapshot.get("data_age_seconds") is not None
+            and snapshot["data_age_seconds"] <= 5
+            and (snapshot.get("telemetry") or {}).get("connection_transport") == "usb"
+        )
         if not exact:
-            return {"available": False}
+            return {"available": False, "service": service if service_exact else None}
         for layer in host.get("consumed_after_layers", []):
             await asyncio.to_thread(
                 fabrication_archive.record_inspection_event, stage_id,
@@ -2823,6 +2836,21 @@ def create_app(
                     inspection_before = await active_layer_inspection()
                 except (OSError, ValueError, sqlite3.Error):
                     logger.exception("Inspection state unavailable during control request")
+            mode = body.get("pause_mode")
+            service = inspection_before.get("service")
+            if mode is not None:
+                if (operation != "pause" or mode not in {"inspection", "cleaning", "maintenance"}
+                        or "expected_job" not in body or not isinstance(service, dict)
+                        or mode not in service.get("available_modes", [])):
+                    raise HTTPException(409, "Exact job and commissioned pause mode required")
+                try:
+                    await printer.backend.inspection_command(
+                        "prepare_pause", filename=service["filename"], mode=mode
+                    )
+                except OctoPrintError as exc:
+                    raise HTTPException(502, str(exc)) from exc
+            if operation == "resume" and isinstance(service, dict) and service.get("resume_blocked"):
+                raise HTTPException(409, "Parking or restoration is unverified; cancel or recover locally.")
             try:
                 result = await printer.backend.execute_control(operation)
             except OctoPrintError as exc:

@@ -47,3 +47,55 @@ requires operator inspection of OctoPrint and the machine before any resume.
 
 OctoPrint references: [G-code scripts](https://docs.octoprint.org/en/main/features/gcode_scripts.html),
 [plugin hooks](https://docs.octoprint.org/en/main/plugins/hooks.html).
+
+## Unified native pause service — commissioning extension
+
+The native Pause button and layer checkpoint share one saved position. Ordinary
+OctoPrint-local prints can use the same park lifecycle after commissioning.
+Print Bay adds a compact Pause options menu: inspection park, pause + clean,
+maintenance park and existing layer scheduling. Service modes are independently
+capability-gated and use the existing exact-job control endpoint. A cleaning
+mode adds bounded purge/wipe to the post-pause script; maintenance raises to at
+least the measured service height. Resume uses the original position and Marlin
+mode order (G90/G91 before M82/M83). No nozzle replacement or motor release is
+permitted during resumable maintenance. External motion, motor or heater changes
+invalidate the Observatory restoration gate; cancel and recover locally.
+
+**Release blocker:** `NATIVE_RESUME_INTERLOCK_IMPLEMENTED = False` intentionally
+prevents all physical parking, even if settings are set true. The Observatory
+resume guard and host-script markers are candidates, not a proven universal
+interlock. Before removing the release gate, implement and verify protection of
+native OctoPrint UI/API, firmware action commands, plugin resume paths, lost
+position, disconnect/restart, stepper timeout and failed restoration. Verify
+M400/host marker ordering and actual installed OctoPrint Jinja context. Do not
+interpret the marker as physical proof without an attended trial. No automated
+motion or production deployment is authorized. Do not simply toggle settings or
+remove the constant to bypass unfinished safety work.
+
+### Machine-specific profile (all measurements required; no guessed coordinates)
+
+```yaml
+plugins:
+  neptune_layer_inspection:
+    parking_commissioned: false
+    off_bed_verified: false
+    native_resume_guard_verified: false
+    park_x: null
+    park_y: null
+    z_lift: null
+    retract_mm: null
+    standby_c: null
+    cleaning_commissioned: false
+    purge_mm: null
+    wipe_z: null
+    wipe_end_x: null
+    wipe_end_y: null
+    maintenance_commissioned: false
+    maintenance_z: null
+```
+
+- Operator confirmed Marlin, front-left off-bed preference, and Orca → Print Bay → verify → print workflow. Confirm actual USB host streaming.
+- Measure reachable off-bed station, safe bed/carriage swept envelope, waste catch and brush path. Keep within verified profile bounds; never disable endstops.
+- Confirm safe clearance including tall prints, temperature/retraction, and service height. No arbitrary homing during a paused print.
+- Verify no competing scripts, motor holding, thermal timeout policy, and emergency cancellation. Timed heater shutdown and pre-resume purge/wipe remain follow-up work.
+- Run unit tests, real OctoPrint integration and 1280×400 browser regressions before a supervised sacrificial print.

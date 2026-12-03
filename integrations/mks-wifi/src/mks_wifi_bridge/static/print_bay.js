@@ -177,8 +177,20 @@ function paintCheckpoint(){
  const live=$('live-job');
  const active=job&&activeCheckpoint?.available===true&&
    activeCheckpoint.filename===job.path&&activeCheckpoint.automatic_parking===true;
- menu.hidden=!active||job.operation!=='pause';
- if(!active)menu.open=false;
+ const service=job&&activeCheckpoint?.service?.filename===job.path?activeCheckpoint.service:null;
+ const modes=service?.available_modes||[];
+ const selectable=job?.operation==='pause'&&modes.length>0;
+ menu.hidden=!(job?.operation==='pause'&&(active||selectable));
+ if(menu.hidden)menu.open=false;
+ $('inspection-layer-actions').hidden=!active;
+ $('inspection-service-actions').hidden=!selectable;
+ for(const button of document.querySelectorAll('[data-pause-mode]')){
+  button.disabled=inspectionBusy||!modes.includes(button.dataset.pauseMode);
+ }
+ if(job?.operation==='resume'&&service?.resume_blocked){
+  $('inspection-action').disabled=true;
+  $('inspection-action').title='Parking/restoration unverified; cancel or recover locally';
+ }
  if(active){
   const next=activeCheckpoint.scheduled_after_layers?.join(', ')||'none';
   live.textContent=(live.dataset.base||live.textContent)+' · layer '+activeCheckpoint.current_layer+'/'+activeCheckpoint.layer_count+
@@ -211,10 +223,13 @@ function paintInspection(){
  button.hidden=!job;
  if(!job){button.disabled=true;return;}
  button.dataset.operation=job.operation;
- button.textContent=job.operation==='resume'?'Resume after inspection':'Pause for inspection';
+ const service=activeCheckpoint?.service?.filename===job.path?activeCheckpoint.service:null;
+ button.textContent=job.operation==='resume'?'Resume':'Pause';
+ if(service?.resume_blocked&&job.operation==='resume')button.textContent='Resume blocked';
  button.title=job.path+' · manual control of the verified local print';
  button.disabled=inspectionBusy||stageCapabilities?.enabled!==true||
-   inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000>5;
+   inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000>5||
+   (job.operation==='resume'&&service?.resume_blocked===true);
  refreshCheckpoint();
 }
 async function editCheckpoint(command,afterLayer){
@@ -236,7 +251,7 @@ async function editCheckpoint(command,afterLayer){
 $('inspection-next-layer').onclick=()=>editCheckpoint('schedule',(activeCheckpoint?.current_layer||0)+1);
 $('inspection-set-layer').onclick=()=>editCheckpoint('schedule',Number($('inspection-specific-layer').value));
 $('inspection-clear').onclick=()=>editCheckpoint('clear');
-async function inspectPrint(){
+async function inspectPrint(mode=null){
  const displayed=inspectionJob(inspectionSnapshot);
  if(!displayed||inspectionBusy||$('inspection-action').disabled)return;
  inspectionBusy=true;paintInspection();
@@ -247,15 +262,19 @@ async function inspectPrint(){
   if(!fresh||fresh.path!==displayed.path||fresh.digest!==displayed.digest||fresh.operation!==displayed.operation)
    throw Error('Active job or printer state changed; review telemetry again');
   const action=fresh.operation==='pause'?'PAUSE':'RESUME';
-  if(!confirm(action+' current verified print: '+fresh.path+'? Confirm you are attending the printer and the power switch is reachable.'+(action==='RESUME'?' Confirm inspection is complete and travel is clear.':' Wait for motion to stop before inspection.')))return;
-  const result=await fetch('/api/octoprint/control',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:fresh.operation,confirmation:'CONFIRM '+action,attended:true,power_switch_reachable:true,expected_job:{path:fresh.path,digest:fresh.digest}})});
+  if(mode&&fresh.operation!=='pause')throw Error('Service mode requires a running print');
+  if(!confirm(action+(mode?' · '+mode:'')+' current verified print: '+fresh.path+'? Confirm you are attending the printer and the power switch is reachable.'+(action==='RESUME'?' Confirm inspection is complete and travel is clear.':' Wait for motion to stop before inspection.')))return;
+  const result=await fetch('/api/octoprint/control',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:fresh.operation,confirmation:'CONFIRM '+action,attended:true,power_switch_reachable:true,expected_job:{path:fresh.path,digest:fresh.digest},...(mode?{pause_mode:mode}:{})})});
   const data=await result.json().catch(()=>({}));
   if(!result.ok||data.accepted!==true)throw Error(data.detail||'Inspection control not confirmed');
   message(action+' request accepted · wait for observed printer state');
  }catch(error){message(error.message+' · inspect printer state before retrying');}
  finally{inspectionBusy=false;inspectionSnapshot=null;paintInspection();refreshLiveJob();}
 }
-$('inspection-action').onclick=inspectPrint;
+$('inspection-action').onclick=()=>inspectPrint();
+for(const button of document.querySelectorAll('[data-pause-mode]')){
+ button.onclick=()=>{ $('inspection-schedule-menu').open=false;inspectPrint(button.dataset.pauseMode); };
+}
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
 
 function reviewStage(){
