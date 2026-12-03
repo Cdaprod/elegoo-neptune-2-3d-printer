@@ -206,11 +206,29 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    liveState=body.operation==='pause'?'paused':'printing';
    return route.fulfill({json:{accepted:true,verified_complete:false}});
   });
+  await inspection.route('**/api/fabrication/inspection/active',route=>route.fulfill({json:{
+   available:true,filename:path,automatic_parking:true,current_layer:12,layer_count:165,
+   scheduled_after_layers:[20],service:{filename:path,available_modes:['inspection','cleaning','maintenance'],resume_blocked:false}
+  }}));
   await inspection.goto(base+'/print-bay?presentation=hmi');
   const action=inspection.locator('#inspection-action');
   await inspection.locator('#inspection-action:enabled').waitFor();
-  assert.match(await action.innerText(),/Pause for inspection/);
+  assert.equal(await action.innerText(),'Pause');
   assert.deepEqual(inspectionWrites,[]);
+  const menu=inspection.locator('#inspection-schedule-menu');
+  await menu.waitFor({state:'visible'});
+  await menu.locator('summary').click();
+  const geometry=await menu.locator('.schedule-options').evaluate(el=>{
+   const bounds=node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:r.height};};
+   return {width:innerWidth,height:innerHeight,box:bounds(el),
+    scroll:[el.scrollWidth,el.clientWidth,el.scrollHeight,el.clientHeight],
+    actions:[...el.querySelectorAll('button,input')].filter(n=>n.getClientRects().length).map(bounds)};
+  });
+  assert.ok(geometry.box.left>=0&&geometry.box.right<=geometry.width+1&&geometry.box.bottom<=geometry.height+1,JSON.stringify(geometry));
+  assert.ok(geometry.scroll[0]<=geometry.scroll[1]+1&&geometry.scroll[2]<=geometry.scroll[3]+1,JSON.stringify(geometry));
+  for(const action of geometry.actions)assert.ok(action.height>=43&&action.bottom<=geometry.height+1,JSON.stringify(action));
+  await menu.locator('summary').click();
+  assert.deepEqual(inspectionWrites,[],'Opening pause options is read-only');
   inspection.once('dialog',dialog=>dialog.dismiss());
   await action.click();
   assert.deepEqual(inspectionWrites,[]);

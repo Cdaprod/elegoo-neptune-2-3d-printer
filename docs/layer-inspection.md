@@ -99,3 +99,7 @@ plugins:
 - Confirm safe clearance including tall prints, temperature/retraction, and service height. No arbitrary homing during a paused print.
 - Verify no competing scripts, motor holding, thermal timeout policy, and emergency cancellation. Timed heater shutdown and pre-resume purge/wipe remain follow-up work.
 - Run unit tests, real OctoPrint integration and 1280×400 browser regressions before a supervised sacrificial print.
+
+### Wide appliance presentation refinement
+
+The existing cards, masked artwork, gradients and three Print Bay workspaces are retained. HMI-only near-black neutral surfaces use cyan for selection/navigation, vivid orange for service and inspection, green for start/resume and red for failures. Existing desktop styling is unchanged. The pause options popover uses the available width for service and checkpoint columns, with 44px action targets. Incoming jobs, archived executables and CAD plates use explicit page navigation rather than scrolling, preserving the selected job review and limiting displayed CAD previews. Browser geometry assertions cover the shorter 1280×240 fixture as well as the 1280×400 parent HMI. These are presentation changes only; physical commissioning remains locked.
