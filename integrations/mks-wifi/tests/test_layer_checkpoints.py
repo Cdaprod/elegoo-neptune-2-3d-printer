@@ -79,18 +79,23 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
     )
     events = types.ModuleType("octoprint.events")
     events.Events = types.SimpleNamespace(
-        PRINT_STARTED="PrintStarted", PRINT_DONE="PrintDone",
-        PRINT_FAILED="PrintFailed", PRINT_CANCELLED="PrintCancelled",
-        PRINT_PAUSED="PrintPaused", PRINT_RESUMED="PrintResumed",
+        PRINT_STARTED="PrintStarted",
+        PRINT_DONE="PrintDone",
+        PRINT_FAILED="PrintFailed",
+        PRINT_CANCELLED="PrintCancelled",
+        PRINT_PAUSED="PrintPaused",
+        PRINT_RESUMED="PrintResumed",
     )
     flask = types.ModuleType("flask")
     flask.jsonify = lambda value: value
     flask.abort = lambda status, **kwargs: (_ for _ in ()).throw(ValueError(status))
     for name, module in {
-        "octoprint": octoprint, "octoprint.plugin": plugin_api,
+        "octoprint": octoprint,
+        "octoprint.plugin": plugin_api,
         "octoprint.access": types.ModuleType("octoprint.access"),
         "octoprint.access.permissions": permissions,
-        "octoprint.events": events, "flask": flask,
+        "octoprint.events": events,
+        "flask": flask,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
     path = Path(__file__).parents[2] / "octoprint/neptune_layer_inspection.py"
@@ -102,17 +107,20 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
     plugin._printer = types.SimpleNamespace(is_printing=lambda: False, is_paused=lambda: False)
     stage = "b" * 32
     filename = stage + "-" + "c" * 16 + ".gcode"
-    plugin.on_api_command("arm", dict(stage_id=stage, filename=filename,
-                                      layer_count=4, checkpoints=[1]))
+    plugin.on_api_command(
+        "arm", dict(stage_id=stage, filename=filename, layer_count=4, checkpoints=[1])
+    )
     plugin.on_event(events.Events.PRINT_STARTED, {"origin": "local", "name": filename})
     commands = []
     comm = types.SimpleNamespace(
         setPause=lambda *args, **kwargs: commands.append(("pause", args[0])),
     )
+
     def marker(layer):
         plugin.checkpoint(
             comm, "queuing", "neptune_checkpoint", f"{stage} {layer}", tags={"source:file"}
         )
+
     marker(1)
     marker(1)
     assert commands == [("pause", True)]
@@ -125,20 +133,34 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
     marker(3)
     assert len(commands) == 2
     settings = {
-        "parking_commissioned": True, "off_bed_verified": True,
-        "native_resume_guard_verified": True, "park_x": 200.0, "park_y": 200.0,
-        "z_lift": 5.0, "retract_mm": 2.0, "standby_c": 150.0,
+        "parking_commissioned": True,
+        "off_bed_verified": True,
+        "native_resume_guard_verified": True,
+        "park_x": 200.0,
+        "park_y": 200.0,
+        "z_lift": 5.0,
+        "retract_mm": 2.0,
+        "standby_c": 150.0,
     }
     plugin._settings = types.SimpleNamespace(
-        get_boolean=lambda key: settings[key[0]], get=lambda key: settings[key[0]],
+        get_boolean=lambda key: settings[key[0]],
+        get=lambda key: settings[key[0]],
     )
-    plugin._printer_profile_manager = types.SimpleNamespace(get_current=lambda: {
-        "extruder": {"count": 1},
-        "volume": {"origin": "lowerleft", "formFactor": "rectangular",
-                   "width": 220, "depth": 220, "height": 250},
-    })
+    plugin._printer_profile_manager = types.SimpleNamespace(
+        get_current=lambda: {
+            "extruder": {"count": 1},
+            "volume": {
+                "origin": "lowerleft",
+                "formFactor": "rectangular",
+                "width": 220,
+                "depth": 220,
+                "height": 250,
+            },
+        }
+    )
     plugin._printer = types.SimpleNamespace(
-        is_printing=lambda: False, is_paused=lambda: False,
+        is_printing=lambda: False,
+        is_paused=lambda: False,
         get_current_connection=lambda: ("Operational", "/dev/ttyUSB-printer", 115200, {}),
         _comm=types.SimpleNamespace(_log_position_on_pause=True),
     )
@@ -178,8 +200,9 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
     plugin.on_event(events.Events.PRINT_STARTED, {"origin": "local", "name": "ordinary.gcode"})
     assert not plugin.state.snapshot()["active"]
     assert plugin.service_config("cleaning") is None
-    settings.update(cleaning_commissioned=True, purge_mm=3.0, wipe_z=2.0,
-                    wipe_end_x=205.0, wipe_end_y=200.0)
+    settings.update(
+        cleaning_commissioned=True, purge_mm=3.0, wipe_z=2.0, wipe_end_x=205.0, wipe_end_y=200.0
+    )
     settings.update(maintenance_commissioned=True, maintenance_z=70.0)
     assert plugin.service_config("cleaning") and plugin.service_config("maintenance")
     plugin.pause_mode = "cleaning"
@@ -267,8 +290,12 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
     original_name = "a" * 32 + ".gcode"
     files = {original_name: hashlib.sha1(original).hexdigest()}
     starts = []
-    host = {"host_adapter": True, "automatic_parking": True,
-            "parking_commissioned": True, "motherboard_sd": False}
+    host = {
+        "host_adapter": True,
+        "automatic_parking": True,
+        "parking_commissioned": True,
+        "motherboard_sd": False,
+    }
 
     async def get(endpoint):
         if endpoint == "/api/connection":
@@ -281,8 +308,14 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
 
     async def inspection_command(command, **fields):
         assert command == "arm"
-        host.update({"stage_id": fields["stage_id"], "filename": fields["filename"],
-                     "scheduled_after_layers": fields["checkpoints"], "active": False})
+        host.update(
+            {
+                "stage_id": fields["stage_id"],
+                "filename": fields["filename"],
+                "scheduled_after_layers": fields["checkpoints"],
+                "active": False,
+            }
+        )
         return dict(host)
 
     def upload(_base, _key, filename, data):
@@ -291,36 +324,47 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
 
     monkeypatch.setattr(module, "upload_local_gcode", upload)
     backend = SimpleNamespace(
-        get=get, inspection_status=lambda: async_result(host),
+        get=get,
+        inspection_status=lambda: async_result(host),
         inspection_command=inspection_command,
         start_local_file=lambda name: async_result(starts.append(name) or {"accepted": True}),
-        base_url="http://octoprint", api_key="test-only",
+        base_url="http://octoprint",
+        api_key="test-only",
     )
     service = make_service(backend=backend)
-    monkeypatch.setattr(service, "status_payload", lambda: {
-        "stale": False, "connection": {"connected": True}, "data_age_seconds": 0.1,
-        "telemetry": {"printer_state": {"value": "idle"}},
-    })
+    monkeypatch.setattr(
+        service,
+        "status_payload",
+        lambda: {
+            "stale": False,
+            "connection": {"connected": True},
+            "data_age_seconds": 0.1,
+            "telemetry": {"printer_state": {"value": "idle"}},
+        },
+    )
     with TestClient(module.create_app(service, timeline=timeline)) as client:
         stage = client.post(f"/api/fabrication/artifacts/{sha}/stage").json()
         with archive.db() as db:
             db.execute(
                 "UPDATE artifact_stages SET status='delivered_octoprint_local',"
-                "delivered_filename=? WHERE id=?", (original_name, stage["id"]),
+                "delivered_filename=? WHERE id=?",
+                (original_name, stage["id"]),
             )
         response = client.post(
             f"/api/fabrication/staging/{stage['id']}/start",
-            json={"confirmation": "START " + stage["id"],
-                  "inspection": {"enabled": True, "after_layer": 1}},
+            json={
+                "confirmation": "START " + stage["id"],
+                "inspection": {"enabled": True, "after_layer": 1},
+            },
         )
     assert response.status_code == 200, response.text
     result = response.json()
     assert result["sha256"] == sha and result["execution_sha256"] != sha
     assert starts == [host["filename"]]
     assert source.read_bytes() == original
-    assert archive.verified(result["execution_sha256"]).read_bytes().count(
-        b"@neptune_checkpoint"
-    ) == 1
+    assert (
+        archive.verified(result["execution_sha256"]).read_bytes().count(b"@neptune_checkpoint") == 1
+    )
 
 
 async def async_result(value):

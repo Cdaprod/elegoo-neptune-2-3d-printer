@@ -315,17 +315,26 @@ class FabricationArchive:
                 ).rowcount
                 if bound:
                     payload = json.dumps(
-                        {"stage_id": record["stage_id"],
-                         "source_sha256": record["source_sha256"],
-                         "execution_sha256": sha,
-                         "policy": json.loads(record["policy"])},
+                        {
+                            "stage_id": record["stage_id"],
+                            "source_sha256": record["source_sha256"],
+                            "execution_sha256": sha,
+                            "policy": json.loads(record["policy"]),
+                        },
                         sort_keys=True,
                     )
                     db.execute(
                         "INSERT OR IGNORE INTO execution_events VALUES(?,?,?,?,?,?)",
-                        (hashlib.sha256((execution_id + record["stage_id"]).encode()).hexdigest(),
-                         execution_id, now(), "inspection_policy", payload,
-                         "observatory_host_execution"),
+                        (
+                            hashlib.sha256(
+                                (execution_id + record["stage_id"]).encode()
+                            ).hexdigest(),
+                            execution_id,
+                            now(),
+                            "inspection_policy",
+                            payload,
+                            "observatory_host_execution",
+                        ),
                     )
                     for event in db.execute(
                         "SELECT * FROM stage_inspection_events WHERE stage_id=?",
@@ -333,8 +342,14 @@ class FabricationArchive:
                     ).fetchall():
                         db.execute(
                             "INSERT OR IGNORE INTO execution_events VALUES(?,?,?,?,?,?)",
-                            (event["id"], execution_id, event["observed_at"],
-                             event["event_type"], event["payload"], event["source"]),
+                            (
+                                event["id"],
+                                execution_id,
+                                event["observed_at"],
+                                event["event_type"],
+                                event["payload"],
+                                event["source"],
+                            ),
                         )
 
     def register_inspection_copy(self, stage_id, source_sha, original, execution, policy):
@@ -345,8 +360,10 @@ class FabricationArchive:
             stage = db.execute(
                 "SELECT sha256,status FROM artifact_stages WHERE id=?", (stage_id,)
             ).fetchone()
-        if stage is None or stage["sha256"] != source_sha or (
-            stage["status"] != "delivered_octoprint_local"
+        if (
+            stage is None
+            or stage["sha256"] != source_sha
+            or (stage["status"] != "delivered_octoprint_local")
         ):
             raise ValueError("Exact delivered source stage required")
         if hashlib.sha256(original).hexdigest() != source_sha:
@@ -354,7 +371,9 @@ class FabricationArchive:
         digest = hashlib.sha256(execution).hexdigest()
         filename = f"{stage_id}-{digest[:16]}.gcode"
         submission = ArtifactSubmission(
-            filename, "observatory_host_execution", f"neptune://stage/{stage_id}",
+            filename,
+            "observatory_host_execution",
+            f"neptune://stage/{stage_id}",
             expected_sha256=digest,
         )
         saved = FabricationIngestion(self).submit(submission, BytesIO(execution))
@@ -365,7 +384,8 @@ class FabricationArchive:
         with self.db() as db:
             prior = db.execute(
                 "SELECT source_sha256,execution_sha256,policy "
-                "FROM stage_inspection WHERE stage_id=?", (stage_id,)
+                "FROM stage_inspection WHERE stage_id=?",
+                (stage_id,),
             ).fetchone()
             if prior and tuple(prior) != (source_sha, digest, encoded_policy):
                 raise ValueError("Stage inspection policy cannot be silently replaced")
@@ -385,16 +405,19 @@ class FabricationArchive:
     def record_inspection_event(self, stage_id, event_type, payload):
         """Append one observed checkpoint or operator edit without rewriting policy."""
         if event_type not in {
-            "checkpoint_scheduled", "checkpoint_cleared", "checkpoint_consumed",
-            "pause_requested", "paused", "resume_requested", "cancel_requested",
+            "checkpoint_scheduled",
+            "checkpoint_cleared",
+            "checkpoint_consumed",
+            "pause_requested",
+            "paused",
+            "resume_requested",
+            "cancel_requested",
         } or not isinstance(payload, dict):
             raise ValueError("Invalid inspection event")
         encoded = json.dumps(payload, sort_keys=True)
         if len(encoded) > 2000:
             raise ValueError("Inspection event exceeds limit")
-        identity = hashlib.sha256(
-            (stage_id + event_type + encoded).encode()
-        ).hexdigest()
+        identity = hashlib.sha256((stage_id + event_type + encoded).encode()).hexdigest()
         with self.db() as db:
             row = db.execute(
                 "SELECT execution_id FROM stage_inspection WHERE stage_id=?", (stage_id,)
@@ -409,15 +432,22 @@ class FabricationArchive:
             if row["execution_id"]:
                 db.execute(
                     "INSERT OR IGNORE INTO execution_events VALUES(?,?,?,?,?,?)",
-                    (identity, row["execution_id"], timestamp, event_type, encoded,
-                     "octoprint_host"),
+                    (
+                        identity,
+                        row["execution_id"],
+                        timestamp,
+                        event_type,
+                        encoded,
+                        "octoprint_host",
+                    ),
                 )
 
     def inspection_identity(self, stage_id):
         with self.db() as db:
             row = db.execute(
                 "SELECT host_filename,host_sha1,source_sha256,execution_sha256 "
-                "FROM stage_inspection WHERE stage_id=?", (stage_id,)
+                "FROM stage_inspection WHERE stage_id=?",
+                (stage_id,),
             ).fetchone()
         return dict(row) if row else None
 

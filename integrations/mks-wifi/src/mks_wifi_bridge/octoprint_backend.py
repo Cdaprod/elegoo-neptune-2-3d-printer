@@ -366,7 +366,12 @@ class OctoPrintBackend:
 
     async def inspection_command(self, command: str, **fields) -> dict[str, Any]:
         if command not in {
-            "arm", "schedule", "clear", "disarm", "prepare_pause", "invalidate_resume"
+            "arm",
+            "schedule",
+            "clear",
+            "disarm",
+            "prepare_pause",
+            "invalidate_resume",
         }:
             raise ValueError("Unknown inspection command")
         await asyncio.to_thread(

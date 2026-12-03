@@ -167,10 +167,14 @@ class NeptuneLayerInspectionPlugin(
         try:
             if not NATIVE_RESUME_INTERLOCK_IMPLEMENTED:
                 return None
-            if not all(self._settings.get_boolean([key]) for key in (
-                "parking_commissioned", "off_bed_verified", "native_resume_guard_verified"
-            )):
-
+            if not all(
+                self._settings.get_boolean([key])
+                for key in (
+                    "parking_commissioned",
+                    "off_bed_verified",
+                    "native_resume_guard_verified",
+                )
+            ):
                 return None
             profile = self._printer_profile_manager.get_current()
             volume = profile["volume"]
@@ -190,13 +194,12 @@ class NeptuneLayerInspectionPlugin(
                 key: self._settings.get([key])
                 for key in ("park_x", "park_y", "z_lift", "retract_mm", "standby_c")
             }
-            if any(type(value) not in (int, float) or not isfinite(value)
-                   for value in values.values()):
+            if any(
+                type(value) not in (int, float) or not isfinite(value) for value in values.values()
+            ):
                 return None
             x, y = values["park_x"], values["park_y"]
-            lift, retract, standby = (
-                values["z_lift"], values["retract_mm"], values["standby_c"]
-            )
+            lift, retract, standby = (values["z_lift"], values["retract_mm"], values["standby_c"])
             if not (
                 0 <= x <= volume["width"]
                 and 0 <= y <= volume["depth"]
@@ -207,8 +210,12 @@ class NeptuneLayerInspectionPlugin(
                 return None
             if x == 0 and y == 0:
                 return None
-            return {**values, "height": float(volume["height"]),
-                    "width": float(volume["width"]), "depth": float(volume["depth"])}
+            return {
+                **values,
+                "height": float(volume["height"]),
+                "width": float(volume["width"]),
+                "depth": float(volume["depth"]),
+            }
         except (AttributeError, KeyError, TypeError, ValueError):
             return None
 
@@ -223,18 +230,27 @@ class NeptuneLayerInspectionPlugin(
         try:
             if not self._settings.get_boolean([mode + "_commissioned"]):
                 return None
-            keys = (("purge_mm", "wipe_z", "wipe_end_x", "wipe_end_y")
-                    if mode == "cleaning" else ("maintenance_z",))
+            keys = (
+                ("purge_mm", "wipe_z", "wipe_end_x", "wipe_end_y")
+                if mode == "cleaning"
+                else ("maintenance_z",)
+            )
             values = {key: self._settings.get([key]) for key in keys}
             if any(type(v) not in (int, float) or not isfinite(v) for v in values.values()):
                 return None
             if mode == "cleaning":
-                if not (0 <= values["purge_mm"] <= 20
-                        and 0 < values["wipe_z"] < base["height"]
-                        and 0 <= values["wipe_end_x"] <= base["width"]
-                        and 0 <= values["wipe_end_y"] <= base["depth"]
-                        and 0 < ((values["wipe_end_x"] - base["park_x"]) ** 2
-                                 + (values["wipe_end_y"] - base["park_y"]) ** 2) <= 40 ** 2):
+                if not (
+                    0 <= values["purge_mm"] <= 20
+                    and 0 < values["wipe_z"] < base["height"]
+                    and 0 <= values["wipe_end_x"] <= base["width"]
+                    and 0 <= values["wipe_end_y"] <= base["depth"]
+                    and 0
+                    < (
+                        (values["wipe_end_x"] - base["park_x"]) ** 2
+                        + (values["wipe_end_y"] - base["park_y"]) ** 2
+                    )
+                    <= 40**2
+                ):
                     return None
             elif not 0 < values["maintenance_z"] < base["height"]:
                 return None
@@ -244,16 +260,25 @@ class NeptuneLayerInspectionPlugin(
             return None
 
     def service_status(self, parking):
-        modes = [mode for mode in ("inspection", "cleaning", "maintenance")
-                 if self.service_config(mode, parking) is not None] if parking else []
+        modes = (
+            [
+                mode
+                for mode in ("inspection", "cleaning", "maintenance")
+                if self.service_config(mode, parking) is not None
+            ]
+            if parking
+            else []
+        )
         return {
             "filename": self.local_filename,
             "available_modes": modes,
             "mode": self.pause_mode,
             "state": self.park_state,
-            "resume_blocked": (self.service_invalidated
-                               or self.park_state in {"parking", "blocked"}
-                               or (self.pause_config is not None and parking is None)),
+            "resume_blocked": (
+                self.service_invalidated
+                or self.park_state in {"parking", "blocked"}
+                or (self.pause_config is not None and parking is None)
+            ),
         }
 
     def is_api_protected(self):
@@ -296,7 +321,9 @@ class NeptuneLayerInspectionPlugin(
                 if self._printer.is_printing() or self._printer.is_paused():
                     raise ValueError("Printer must be idle before arming")
                 self.state.arm(
-                    data["stage_id"], data["filename"], data["layer_count"],
+                    data["stage_id"],
+                    data["filename"],
+                    data["layer_count"],
                     data["checkpoints"],
                 )
             elif command == "schedule":
@@ -304,14 +331,21 @@ class NeptuneLayerInspectionPlugin(
             elif command == "clear":
                 self.state.clear_future(data["stage_id"])
             elif command == "prepare_pause":
-                if (data["filename"] != self.local_filename or not self.local_filename
-                        or not self._printer.is_printing() or self._printer.is_paused()
-                        or self.service_config(data["mode"]) is None):
+                if (
+                    data["filename"] != self.local_filename
+                    or not self.local_filename
+                    or not self._printer.is_printing()
+                    or self._printer.is_paused()
+                    or self.service_config(data["mode"]) is None
+                ):
                     raise ValueError("Exact local print and commissioned pause mode required")
                 self.pause_mode = data["mode"]
             elif command == "invalidate_resume":
-                if (not self.local_filename or data["filename"] != self.local_filename
-                        or not self._printer.is_paused()):
+                if (
+                    not self.local_filename
+                    or data["filename"] != self.local_filename
+                    or not self._printer.is_paused()
+                ):
                     raise ValueError("Exact paused local print required")
                 self.service_invalidated = True
                 self.park_state = "blocked"
@@ -360,16 +394,33 @@ class NeptuneLayerInspectionPlugin(
             self.park_state = "idle"
             self.service_invalidated = False
 
-    def track_modes(self, comm, phase, cmd, cmd_type, gcode, subcode=None,
-                    tags=None, *args, **_kwargs):
+    def track_modes(
+        self, comm, phase, cmd, cmd_type, gcode, subcode=None, tags=None, *args, **_kwargs
+    ):
         if phase != "queuing":
             return
         if "source:file" not in (tags or set()):
             # External position/thermal/motor changes during a managed pause
             # invalidate restoration; the commissioning tests must verify tags.
-            if (self.park_state == "ready" and "source:script" not in (tags or set())
-                    and gcode in {"G0", "G1", "G28", "G90", "G91", "G92",
-                                  "M18", "M84", "M82", "M83", "M104", "M109"}):
+            if (
+                self.park_state == "ready"
+                and "source:script" not in (tags or set())
+                and gcode
+                in {
+                    "G0",
+                    "G1",
+                    "G28",
+                    "G90",
+                    "G91",
+                    "G92",
+                    "M18",
+                    "M84",
+                    "M82",
+                    "M83",
+                    "M104",
+                    "M109",
+                }
+            ):
                 self.service_invalidated = True
                 self.park_state = "blocked"
             return
@@ -416,7 +467,8 @@ class NeptuneLayerInspectionPlugin(
             )
             lines = [
                 "{% if " + condition + " %}",
-                "G91", "M83",
+                "G91",
+                "M83",
                 f"G1 E-{config['retract_mm']} F1800",
                 "G90",
                 "G1 Z{{ " + target + " }} F300",
@@ -426,19 +478,22 @@ class NeptuneLayerInspectionPlugin(
                 lines += [
                     "M109 S{{ pause_temperature[0].target }}",
                     f"G1 Z{config['wipe_z']} F300",
-                    "M83", f"G1 E{config['purge_mm'] + config['retract_mm']} F120",
+                    "M83",
+                    f"G1 E{config['purge_mm'] + config['retract_mm']} F120",
                     f"G1 X{config['wipe_end_x']} Y{config['wipe_end_y']} F600",
                     f"G1 X{config['park_x']} Y{config['park_y']} F600",
                     f"G1 E-{config['retract_mm']} F1800",
                     "G1 Z{{ " + target + " }} F300",
                 ]
             lines += [
-                ("{% if pause_temperature[0].target > "
-                 f"{config['standby_c']} %}}"),
+                (f"{{% if pause_temperature[0].target > {config['standby_c']} %}}"),
                 f"M104 S{config['standby_c']}",
                 "{% endif %}",
-                "M400", f"@neptune_park_ready {generation}",
-                "{% else %}", f"@neptune_park_blocked {generation}", "{% endif %}",
+                "M400",
+                f"@neptune_park_ready {generation}",
+                "{% else %}",
+                f"@neptune_park_blocked {generation}",
+                "{% endif %}",
             ]
             return None, "\n".join(lines)
         if script_name == "beforePrintResumed" and self.pause_config is not None:
@@ -456,7 +511,8 @@ class NeptuneLayerInspectionPlugin(
                 "G90",
                 "G1 X{{ pause_position.x }} Y{{ pause_position.y }} F3000",
                 "G1 Z{{ pause_position.z }} F300",
-                "M83", f"G1 E{config['retract_mm']} F1800",
+                "M83",
+                f"G1 E{config['retract_mm']} F1800",
                 "G92 E{{ pause_position.e }}",
                 "G91" if axes else "G90",
                 "M83" if extruder else "M82",
@@ -467,7 +523,10 @@ class NeptuneLayerInspectionPlugin(
         return None
 
     def park_marker(self, comm, phase, command, parameters, tags=None, *args, **kwargs):
-        if phase != "sending" or command.lower() not in {"neptune_park_ready", "neptune_park_blocked"}:
+        if phase != "sending" or command.lower() not in {
+            "neptune_park_ready",
+            "neptune_park_blocked",
+        }:
             return
         if "source:file" in (tags or set()) or parameters.strip() != str(self.park_generation):
             return

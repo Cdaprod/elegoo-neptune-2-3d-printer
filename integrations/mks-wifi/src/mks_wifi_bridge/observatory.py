@@ -1823,20 +1823,30 @@ def create_app(
                     )
                     policy = InspectionPolicy(checkpoints=[inspection["after_layer"]])
                     policy.validate(
-                        layers["layer_count"], transport="octoprint_host",
+                        layers["layer_count"],
+                        transport="octoprint_host",
                         parking_commissioned=True,
                     )
                     prepared = await asyncio.to_thread(
                         fabrication_archive.register_inspection_copy,
-                        stage_id, row["sha256"], original, execution_bytes,
-                        {"schema_version": 1, "enabled": True,
-                         "checkpoints": [inspection["after_layer"]],
-                         "park_toolhead": True, "resume_policy": "operator_only"},
+                        stage_id,
+                        row["sha256"],
+                        original,
+                        execution_bytes,
+                        {
+                            "schema_version": 1,
+                            "enabled": True,
+                            "checkpoints": [inspection["after_layer"]],
+                            "park_toolhead": True,
+                            "resume_policy": "operator_only",
+                        },
                     )
                     uploaded = await asyncio.to_thread(
                         upload_local_gcode,
-                        printer.backend.base_url, printer.backend.api_key,
-                        prepared["filename"], execution_bytes,
+                        printer.backend.base_url,
+                        printer.backend.api_key,
+                        prepared["filename"],
+                        execution_bytes,
                     )
                     if uploaded.get("status") not in {"imported", "already_imported"}:
                         raise ValueError("Checkpointed host file identity unverified")
@@ -1845,13 +1855,16 @@ def create_app(
                         raise ValueError("Checkpointed host filename changed")
                     files = (await printer.backend.get("/api/files/local")).get("files", [])
                     verified = [
-                        entry for entry in files
+                        entry
+                        for entry in files
                         if isinstance(entry, dict) and entry.get("name") == filename
                     ]
                     if len(verified) != 1 or verified[0].get("hash") != prepared["sha1"]:
                         raise ValueError("Checkpointed host file hash unverified")
                     armed = await printer.backend.inspection_command(
-                        "arm", stage_id=stage_id, filename=filename,
+                        "arm",
+                        stage_id=stage_id,
+                        filename=filename,
                         layer_count=layers["layer_count"],
                         checkpoints=[inspection["after_layer"]],
                     )
@@ -1901,7 +1914,12 @@ def create_app(
                     "execution_association": "pending_observed_telemetry",
                 }
             except (
-                OSError, ValueError, TypeError, KeyError, OctoPrintError, LibraryImportError
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                OctoPrintError,
+                LibraryImportError,
             ) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
@@ -2642,14 +2660,15 @@ def create_app(
         except (OctoPrintError, OSError, ValueError):
             return {"available": False}
         snapshot = printer.status_payload()
-        identity = (
-            ((snapshot.get("telemetry") or {}).get("content_identity") or {}).get("value") or {}
-        )
+        identity = ((snapshot.get("telemetry") or {}).get("content_identity") or {}).get(
+            "value"
+        ) or {}
         stage_id = host.get("stage_id")
         filename = host.get("filename")
         record = (
             await asyncio.to_thread(fabrication_archive.inspection_identity, stage_id)
-            if isinstance(stage_id, str) else None
+            if isinstance(stage_id, str)
+            else None
         )
         exact = (
             host.get("active") is True
@@ -2682,12 +2701,15 @@ def create_app(
             return {"available": False, "service": service if service_exact else None}
         for layer in host.get("consumed_after_layers", []):
             await asyncio.to_thread(
-                fabrication_archive.record_inspection_event, stage_id,
-                "checkpoint_consumed", {"after_layer": layer, "generation": host.get("generation")},
+                fabrication_archive.record_inspection_event,
+                stage_id,
+                "checkpoint_consumed",
+                {"after_layer": layer, "generation": host.get("generation")},
             )
         if (snapshot.get("telemetry") or {}).get("printer_state", {}).get("value") == "paused":
             await asyncio.to_thread(
-                fabrication_archive.record_inspection_event, stage_id,
+                fabrication_archive.record_inspection_event,
+                stage_id,
                 "paused",
                 {"reason": host.get("pause_reason"), "generation": host.get("generation")},
             )
@@ -2730,9 +2752,14 @@ def create_app(
                 raise HTTPException(502, str(exc)) from exc
             event_type = "checkpoint_scheduled" if command == "schedule" else "checkpoint_cleared"
             await asyncio.to_thread(
-                fabrication_archive.record_inspection_event, active["stage_id"], event_type,
-                {"command_id": uuid.uuid4().hex, "after_layer": fields.get("after_layer"),
-                 "current_layer": active["current_layer"]},
+                fabrication_archive.record_inspection_event,
+                active["stage_id"],
+                event_type,
+                {
+                    "command_id": uuid.uuid4().hex,
+                    "after_layer": fields.get("after_layer"),
+                    "current_layer": active["current_layer"],
+                },
             )
             return {"accepted": True, **result}
 
@@ -2839,9 +2866,13 @@ def create_app(
             mode = body.get("pause_mode")
             service = inspection_before.get("service")
             if mode is not None:
-                if (operation != "pause" or mode not in {"inspection", "cleaning", "maintenance"}
-                        or "expected_job" not in body or not isinstance(service, dict)
-                        or mode not in service.get("available_modes", [])):
+                if (
+                    operation != "pause"
+                    or mode not in {"inspection", "cleaning", "maintenance"}
+                    or "expected_job" not in body
+                    or not isinstance(service, dict)
+                    or mode not in service.get("available_modes", [])
+                ):
                     raise HTTPException(409, "Exact job and commissioned pause mode required")
                 try:
                     await printer.backend.inspection_command(
@@ -2868,10 +2899,15 @@ def create_app(
                         await asyncio.to_thread(
                             fabrication_archive.record_inspection_event,
                             inspection_before["stage_id"],
-                            {"pause": "pause_requested", "resume": "resume_requested",
-                             "cancel": "cancel_requested"}[operation],
-                            {"command_id": uuid.uuid4().hex,
-                             "current_layer": inspection_before["current_layer"]},
+                            {
+                                "pause": "pause_requested",
+                                "resume": "resume_requested",
+                                "cancel": "cancel_requested",
+                            }[operation],
+                            {
+                                "command_id": uuid.uuid4().hex,
+                                "current_layer": inspection_before["current_layer"],
+                            },
                         )
                     except (OSError, ValueError, sqlite3.Error):
                         logger.exception("Accepted control could not append inspection event")

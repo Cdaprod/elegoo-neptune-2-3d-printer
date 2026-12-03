@@ -403,15 +403,20 @@ def test_print_start_requires_verified_stage_and_explicit_operator_confirmation(
             )
         unavailable = client.post(
             endpoint,
-            json={"confirmation": "START " + stage["id"],
-                  "inspection": {"enabled": True, "after_layer": 1}},
+            json={
+                "confirmation": "START " + stage["id"],
+                "inspection": {"enabled": True, "after_layer": 1},
+            },
         )
         assert unavailable.status_code == 409
         assert not calls
         with store.db() as db:
-            assert db.execute(
-                "SELECT status FROM artifact_stages WHERE id=?", (stage["id"],)
-            ).fetchone()[0] == "delivered_octoprint_local"
+            assert (
+                db.execute(
+                    "SELECT status FROM artifact_stages WHERE id=?", (stage["id"],)
+                ).fetchone()[0]
+                == "delivered_octoprint_local"
+            )
         result = client.post(endpoint, json={"confirmation": "START " + stage["id"]})
         assert result.status_code == 200, result.text
         assert result.json()["accepted"]
