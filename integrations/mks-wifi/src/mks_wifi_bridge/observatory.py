@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .capabilities import CapabilityRegistry
 from .client import DEFAULT_HOST, DEFAULT_PORT, list_sd_root
-from .commands import DANCE_MACRO_IDS, CAPABILITIES, DryRunCommandService, PreviewError
+from .commands import CAPABILITIES, DANCE_MACRO_IDS, DryRunCommandService, PreviewError
 from .executor import (
     KNOWN_COMMANDS,
     KNOWN_MACROS,
