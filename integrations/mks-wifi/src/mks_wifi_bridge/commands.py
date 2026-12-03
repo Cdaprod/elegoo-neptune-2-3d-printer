@@ -182,30 +182,35 @@ def orbital_dance_commands(amplitude_percent: float, feed_mm_min: float) -> list
         "G28",
         "M400",
         "G90",
-        # Lift at 10 mm/s; the printer's own configured Z limit remains authoritative.
-        f"G1 Z{_format_coordinate(z_base)} F600",
+        # Conservative 3 mm/s lift; firmware limits remain authoritative.
+        f"G1 Z{_format_coordinate(z_base)} F180",
         f"G1 X{_format_coordinate(cx)} Y{_format_coordinate(cy)} F{speed}",
         "M400",
     ]
 
-    def move(x: float, y: float, z: float) -> str:
-        return (
-            f"G1 X{_format_coordinate(x)} Y{_format_coordinate(y)} "
-            f"Z{_format_coordinate(z)} F{speed}"
-        )
-
-    for phase_points in (helix_points, figure_points, wave_points):
-        commands.extend(move(x, y, z) for x, y, z in phase_points)
-        commands.append("M400")
-    commands.extend(
-        (
-            f"G1 X{_format_coordinate(cx)} Y{_format_coordinate(cy)} "
-            f"Z{_format_coordinate(z_base)} F{speed}",
-            "M400",
-            "G28",
-            "M400",
-        )
-    )
+    # Condition the rounded segments actually sent to firmware. The requested
+    # feed is a ceiling, not a promise of measured speed.
+    previous = (cx, cy, z_base)
+    for phase_points in (helix_points, figure_points, wave_points, [(cx, cy, z_base)]):
+        for index, point in enumerate(phase_points):
+            target = tuple(float(_format_coordinate(v)) for v in point)
+            distance = math.dist(previous, target)
+            dz = abs(target[2] - previous[2])
+            if distance == 0:
+                continue
+            # Ease into and out of each gesture; cap Z component at 3 mm/s.
+            edge = min(index + 1, len(phase_points) - index, 6) / 6
+            feed = min(feed_mm_min, 3600.0) * (0.35 + 0.65 * edge)
+            if dz:
+                feed = min(feed, 180.0 * distance / dz)
+            x, y, z = target
+            commands.append(
+                f"G1 X{_format_coordinate(x)} Y{_format_coordinate(y)} "
+                f"Z{_format_coordinate(z)} F{math.floor(feed)}"
+            )
+            previous = target
+    # Preserve the guarded final-home contract and its completion barriers.
+    commands.extend(("M400", "G28", "M400"))
     if len(commands) > 120:
         raise PreviewError("Generated dance exceeds the bounded 120-command sequence limit.")
     return commands
@@ -443,7 +448,7 @@ MACROS: tuple[Macro, ...] = (
             "M400 is a no-motion compatibility check; if rejected, execution stops before homing.",
             "Nozzle and bed targets must already be off and temperatures safe. This macro "
             "does not heat, extrude, or print.",
-            "Motion feed is 50–150 mm/s (100 mm/s default). Firmware maximum feedrate and "
+            "Requested motion feed is 50–150 mm/s (100 mm/s default); choreography caps travel at 60 mm/s and Z at 3 mm/s. Firmware maximum feedrate and "
             "acceleration may limit actual speed; telemetry does not report measured speed.",
             "A final G28 is included only at the end of normal completion. Cancel or transport "
             "failure stops before that command; it will not automatically re-home.",
@@ -456,9 +461,9 @@ MACROS: tuple[Macro, ...] = (
             "Set absolute positioning with G90.",
             "Lift: raise Z to 30 mm and travel to the center of the nominal build area.",
             "M400 waits for the lift and center positioning to finish.",
-            "Helix: two XY turns while Z rises 12 mm, followed by an M400 completion barrier.",
-            "Figure Eight: coordinated X/Y figure eight with a small Z oscillation, then M400.",
-            "XYZ Wave: phase-shift X, Y, and Z through one cycle, then M400.",
+            "Helix: two XY turns while Z rises 12 mm, with eased feed transitions.",
+            "Figure Eight: coordinated X/Y figure eight with a speed-limited Z oscillation.",
+            "XYZ Wave: phase-shift X, Y, and Z through one cycle without an intermediate planner barrier.",
             "Park: return to the elevated center point and wait at M400.",
             "Home Again: final G28 is sent only after every prior phase's M400 is acknowledged; "
             "the final M400 waits for homing to finish.",
