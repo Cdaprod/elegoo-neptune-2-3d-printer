@@ -107,17 +107,20 @@ def _format_coordinate(value: float) -> str:
     return "0" if text in {"-0", ""} else text
 
 
-DANCE_MACRO_IDS = frozenset({
-    "neptune_3_axis_orbital_dance",
-    "neptune_torus_knot",
-    "neptune_lissajous",
-    "neptune_helix",
-    "neptune_infinity",
-})
+DANCE_MACRO_IDS = frozenset(
+    {
+        "neptune_3_axis_orbital_dance",
+        "neptune_torus_knot",
+        "neptune_lissajous",
+        "neptune_helix",
+        "neptune_infinity",
+    }
+)
 
 
 def orbital_dance_commands(
-    amplitude_percent: float, feed_mm_min: float,
+    amplitude_percent: float,
+    feed_mm_min: float,
     macro_id: str = "neptune_3_axis_orbital_dance",
 ) -> list[str]:
     """Create the fixed, non-extruding dance within the nominal build envelope.
@@ -192,11 +195,11 @@ def orbital_dance_commands(
                 rho = radius * (0.72 + 0.28 * math.cos(3 * t))
                 x, y, z = rho * math.cos(2 * t), rho * math.sin(2 * t), 5 * math.sin(3 * t)
             elif macro_id == "neptune_lissajous":
-                x, y, z = radius * math.sin(3*t), radius * math.sin(2*t), 5 * math.sin(5*t)
+                x, y, z = radius * math.sin(3 * t), radius * math.sin(2 * t), 5 * math.sin(5 * t)
             elif macro_id == "neptune_helix":
-                x, y, z = radius * math.cos(4*t), radius * math.sin(4*t), 6 * (1-math.cos(t))
+                x, y, z = radius * math.cos(4 * t), radius * math.sin(4 * t), 6 * (1 - math.cos(t))
             else:
-                x, y, z = radius * math.sin(t), radius * math.sin(2*t), 5 * math.cos(2*t)
+                x, y, z = radius * math.sin(t), radius * math.sin(2 * t), 5 * math.cos(2 * t)
             curve.append((cx + x, cy + y, z_base + 6 + z))
         phases = (curve,)
 
@@ -479,13 +482,14 @@ MACROS: tuple[Macro, ...] = (
             "M400 is a no-motion compatibility check; if rejected, execution stops before homing.",
             "Nozzle and bed targets must already be off and temperatures safe. This macro "
             "does not heat, extrude, or print.",
-            "Requested motion feed is 50–150 mm/s (100 mm/s default); choreography caps travel at 60 mm/s and Z at 3 mm/s. Firmware maximum feedrate and "
+            "Requested feed is 50–150 mm/s (100 mm/s default); actual choreography "
+            "caps travel at 60 mm/s and Z at 3 mm/s. Firmware feedrate and "
             "acceleration may limit actual speed; telemetry does not report measured speed.",
             "A final G28 is included only at the end of normal completion. Cancel or transport "
             "failure stops before that command; it will not automatically re-home.",
         ),
         (ORBITAL_AMPLITUDE, ORBITAL_FEED),
-        ("M400", "G28", "G1 X110 Y110 Z30 F6000"),
+        ("M400", "G28", "G1 X110 Y110 Z30 F3600"),
         workflow=(
             "Preflight: M400 checks the motion queue without moving; then home with G28 and "
             "wait at M400.",
@@ -494,7 +498,8 @@ MACROS: tuple[Macro, ...] = (
             "M400 waits for the lift and center positioning to finish.",
             "Helix: two XY turns while Z rises 12 mm, with eased feed transitions.",
             "Figure Eight: coordinated X/Y figure eight with a speed-limited Z oscillation.",
-            "XYZ Wave: phase-shift X, Y, and Z through one cycle without an intermediate planner barrier.",
+            "XYZ Wave: phase-shift X, Y, and Z through one cycle "
+            "without an intermediate planner barrier.",
             "Park: return to the elevated center point and wait at M400.",
             "Home Again: final G28 is sent only after every prior phase's M400 is acknowledged; "
             "the final M400 waits for homing to finish.",
