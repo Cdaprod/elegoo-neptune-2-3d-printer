@@ -95,9 +95,13 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   assert.deepEqual(writes,[],'Review and inspection selection must not contact the printer');
   await bay.locator('#review-back').click();
   await bay.locator('#incoming-selection[data-step="selection"]').waitFor();
-  await bay.locator('#archive-stage-cards .incoming-queue-item').nth(1).click();
+  if(await bay.locator('#archive-stage-cards .incoming-queue-item').count()<2){
+   await bay.locator('#incoming-next').click();
+   await bay.locator('#archive-stage-cards .incoming-queue-item').first().click();
+  }else await bay.locator('#archive-stage-cards .incoming-queue-item').nth(1).click();
   assert.match(await bay.locator('#incoming-title').innerText(),/Legacy/);
   assert.match(await bay.locator('#incoming-provenance').innerText(),/unverified/i);
+  if(await bay.locator('#incoming-prev').isEnabled())await bay.locator('#incoming-prev').click();
   await bay.locator('#archive-stage-cards .incoming-queue-item').first().click();
   assert.match(await bay.locator('#incoming-title').innerText(),/V010/);
   await bay.locator('#bay-mode-archive').click();
