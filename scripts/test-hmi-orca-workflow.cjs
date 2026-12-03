@@ -2,6 +2,7 @@
  * All submission records below are simulated. This test never sends printer writes. */
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
+const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
 
 (async()=>{
  const browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader']});
@@ -39,7 +40,7 @@ const assert=require('node:assert/strict');
     progress_percent:{status:'unavailable'},elapsed_seconds:{status:'unavailable'}},
    telemetry:{nozzle_temperature:{status:'available',value:25},bed_temperature:{status:'available',value:24}}
   }}));
-  await page.goto('http://127.0.0.1:8000/hmi',{waitUntil:'domcontentloaded'});
+  await page.goto(base+'/hmi',{waitUntil:'domcontentloaded'});
   await page.locator('nav [data-go="print-bay"]').click();
   const bay=page.frameLocator('#print-bay-frame');
   await bay.locator('#archive-stage-cards .incoming-queue-item').first().waitFor();
@@ -205,7 +206,7 @@ const assert=require('node:assert/strict');
    liveState=body.operation==='pause'?'paused':'printing';
    return route.fulfill({json:{accepted:true,verified_complete:false}});
   });
-  await inspection.goto('http://127.0.0.1:8000/print-bay?presentation=hmi');
+  await inspection.goto(base+'/print-bay?presentation=hmi');
   const action=inspection.locator('#inspection-action');
   await inspection.locator('#inspection-action:enabled').waitFor();
   assert.match(await action.innerText(),/Pause for inspection/);

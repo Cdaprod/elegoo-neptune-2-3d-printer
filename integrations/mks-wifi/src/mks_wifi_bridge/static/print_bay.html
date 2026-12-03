@@ -164,11 +164,17 @@ body.hmi[data-workspace="cad"] #selected button{border-radius:7px}
 body.hmi #archive-stage-panel:has(#incoming-selection[data-step="review"]){grid-template-columns:minmax(0,1fr)!important}
 body.hmi #archive-stage-panel:has(#incoming-selection[data-step="review"])>.incoming-head{display:none}
 body.hmi #archive-stage-panel #incoming-selection[data-step="review"]{grid-column:1}
-body.hmi .incoming-review-flow:not([hidden]){grid-template-rows:44px minmax(0,1fr) 44px;gap:6px;padding:6px 8px}
+body.hmi #archive-stage-panel #incoming-selection[data-step="review"]{grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr)!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-preview{display:flex!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-review{display:none!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-review-flow{grid-column:2}
+body.hmi .incoming-review-flow:not([hidden]){grid-template-rows:80px minmax(0,1fr) 44px;gap:6px;padding:6px 8px}
+body.hmi .review-heading{align-items:flex-start;flex-wrap:wrap;gap:3px}
 body.hmi .review-heading .eyebrow{display:none}
 body.hmi .review-heading>div{gap:2px}
 body.hmi .review-heading strong{font-size:13px;line-height:16px}
-body.hmi .review-inspection{margin-left:auto}
+body.hmi .review-inspection{display:flex;width:100%;margin-left:0;justify-content:flex-start}
+body.hmi .review-inspection #review-inspection-status{max-width:none}
 body.hmi .review-inspection select,body.hmi .review-inspection input[type="number"]{min-height:36px;max-width:145px;font-size:11px}
 body.hmi .review-artifact{font-size:10px;line-height:12px}
 body.hmi .review-checks:not([hidden]){display:flex;align-items:center;grid-template-columns:none;grid-template-rows:none;gap:6px}
