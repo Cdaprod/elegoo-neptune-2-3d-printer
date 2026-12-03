@@ -85,7 +85,9 @@ def parse_inspection_request(payload, stage_id):
     if policy["enabled"]:
         if type(policy["after_layer"]) is not int or policy["after_layer"] < 1:
             raise ValueError("Inspection layer must be a positive integer")
-        raise InspectionUnavailable("Layer inspection execution is unavailable; no print was started")
+        raise InspectionUnavailable(
+            "Layer inspection execution is unavailable; no print was started"
+        )
     if policy["after_layer"] is not None:
         raise ValueError("Disabled inspection must not include a checkpoint")
     return {"enabled": False, "after_layer": None}
