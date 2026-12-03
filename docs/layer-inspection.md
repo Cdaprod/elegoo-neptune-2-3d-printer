@@ -1,62 +1,49 @@
-# Native layer inspection — implementation checkpoint
+# Native layer inspection checkpoints
 
-Branch: feat/layer-inspection, based on PR #57's workspace branch.
+PR #60 targets PR #57's Print Bay workspace branch. This is a software implementation;
+parking has not been physically commissioned on the Neptune 2.
 
-Implemented: explicit Orca/Prusa and Cura fabrication-layer boundary indexing,
-1-based completed-layer policy, default checkpoint 1, and fail-closed transport,
-layer-range, duplicate, operator-resume and parking-commissioning validation.
-Original G-code is never rewritten. This module is not connected to execution.
+The Print Bay defaults to a checkpoint after layer 1 for a multi-layer G-code
+artifact. The operator may choose another completed layer before the final one or
+turn inspection off. A one-layer artifact defaults to uninterrupted printing. The
+original SHA-256 object and its bytes remain unchanged. For an inspection job,
+Observatory archives a separate, linked execution copy with OctoPrint-only
+`@neptune_checkpoint` commands before each following explicit fabrication layer.
+The stage policy records the original SHA, execution SHA, exact OctoPrint filename,
+and eventual print execution ID. Consumed checkpoints and operator edits are
+appended to the existing execution event history.
 
-Remaining: persist policies/events against execution sessions; integrate shared
-Pause/Resume menu; implement an OctoPrint host-side
-boundary barrier with queue-drain and state capture; bounded commissioned parking,
-thermal standby and full state restoration; disconnect/restart recovery; mocked
-protocol and HMI regression coverage; supervised hardware commissioning.
-Do not enable physical parking yet.
+The OctoPrint plugin only arms for the exact staged local file. Its host command
+hook consumes a marker once and calls OctoPrint's own `setPause`; OctoPrint queues
+M400 and M114 before running `afterPrintPaused` when position logging is enabled.
+Commissioned scripts retract, lift within the configured Z limit, park, lower the
+nozzle target to standby, then on explicit resume restore target temperature,
+position, extrusion state, positioning modes, and feedrate. The adapter never
+opens a serial connection or handles motherboard SD execution. It does not rearm
+after process restart. A missing M114 position prevents the parking script from
+running, leaving the print paused for operator recovery.
 
-PauseManagement provides layer/height pause injection, but does not by itself
-establish this application's custody/session identity, commissioned parking or
-state restoration requirements. Prefer native OctoPrint host mechanisms and
-existing Pause/Resume APIs; do not add a competing serial connection.
+`GET /api/fabrication/inspection/capabilities` reads the installed adapter and
+reports scheduled pause and parking only when its machine-specific commissioning
+settings and OctoPrint position-on-pause configuration are valid. Enabled
+inspection start returns 409 before any print command otherwise. The active
+inspector endpoint verifies the live local job's SHA-1 against the archived
+execution copy before displaying or editing a checkpoint. The existing Pause,
+Resume, and Cancel controls remain the physical command path.
 
-References:
-- https://github.com/jneilliii/OctoPrint-PauseManagement
-- https://docs.octoprint.org/en/main/plugins/hooks.html
-- https://docs.octoprint.org/en/main/features/gcode_scripts.html
+## Commissioning gate
 
-Validation so far: two isolated policy/index tests; no hardware commands,
-production deployment, or claim of deterministic host interception.
+The plugin defaults `parking_commissioned=false` and has no park coordinates or
+thermal settings. An attended physical commissioning pass must establish safe
+X/Y parking coordinates, Z lift, retract amount, standby temperature, M114
+position capture, host pause timing, restoration in absolute and relative modes,
+and cancellation recovery. Do not enable the plugin flag based on a profile or
+computer simulation alone. The first real inspection print and any physical
+motion require explicit operator authorization.
 
-## Read-only preflight patch
+The immediate standby setting is implemented; a timed heater-off policy is not.
+No automatic resume is implemented. A failed position capture or disconnection
+requires operator inspection of OctoPrint and the machine before any resume.
 
-`GET /api/fabrication/inspection/capabilities` reports the current implementation
-truthfully: metadata available, automatic pause/parking and motherboard SD false.
-`GET /api/fabrication/artifacts/{sha}/layers` verifies the canonical original and
-returns completed-layer byte boundaries without changing it or using the printer.
-Both endpoints use existing application authentication.
-
-Actual archived V010 GUI G-code contains both Cura and Orca markers. Orca markers
-now take precedence; validation found 366 layers, matching the earlier slicer
-report. Z hops are ignored. EOF is explicitly marked unsafe for automatic final-
-layer parking: shutdown G-code may already have run before EOF.
-
-Three focused tests and lint pass. The actual Pi was reachable, with Observatory
-and OctoPrint healthy. No production services or printer operations were changed.
-Execution adapter, policy persistence, and supervised parking commissioning
-remain outstanding.
-
-## Print Bay preflight integration
-
-The compact Print Bay checkbox defaults to inspection after layer 1. The operator
-may choose a different completed layer before the final layer, or deselect it for
-an uninterrupted print. The HMI reads verified layer metadata and the host
-capability endpoint. Until deterministic host execution and parking are ready,
-the selected inspection path is disabled. The start API independently rejects an
-enabled inspection policy before reserving a stage or sending a printer command.
-The existing uninterrupted start contract remains available. Four repetitive
-manual readiness checkboxes were removed; the existing explicit start confirmation
-and backend state, identity and authorization checks remain.
-
-Focused parser/start tests and lint pass. This is a preflight UI and server guard,
-not a claim that scheduled pause, parking or resume is operational. The Pi remains
-on its previous deployed commit.
+OctoPrint references: [G-code scripts](https://docs.octoprint.org/en/main/features/gcode_scripts.html),
+[plugin hooks](https://docs.octoprint.org/en/main/plugins/hooks.html).

@@ -171,6 +171,30 @@ let reviewStageId='',reviewStageSha='',reviewStep='selection',reviewError='';
 let inspectionCapability=null,reviewLayerMetadata=null,reviewLayerError='';
 let lastParentTelemetry=0;
 let inspectionSnapshot=null,inspectionReceivedAt=0,inspectionBusy=false;
+let activeCheckpoint=null,activeCheckpointAt=0,activeCheckpointLoading=false;
+function paintCheckpoint(){
+ const menu=$('inspection-schedule-menu'),job=inspectionJob(inspectionSnapshot);
+ const live=$('live-job');
+ const active=job&&activeCheckpoint?.available===true&&
+   activeCheckpoint.filename===job.path&&activeCheckpoint.automatic_parking===true;
+ menu.hidden=!active||job.operation!=='pause';
+ if(!active)menu.open=false;
+ if(active){
+  const next=activeCheckpoint.scheduled_after_layers?.join(', ')||'none';
+  live.textContent=(live.dataset.base||live.textContent)+' · layer '+activeCheckpoint.current_layer+'/'+activeCheckpoint.layer_count+
+   ' · checkpoint '+next+(activeCheckpoint.pause_reason?' · '+activeCheckpoint.pause_reason.replaceAll('_',' '):'');
+  $('inspection-specific-layer').max=String(activeCheckpoint.layer_count-1);
+ }else if(live.dataset.base)live.textContent=live.dataset.base;
+}
+async function refreshCheckpoint(){
+ if(activeCheckpointLoading||Date.now()-activeCheckpointAt<8000)return;
+ const job=inspectionJob(inspectionSnapshot);
+ if(!job){activeCheckpoint=null;paintCheckpoint();return;}
+ activeCheckpointLoading=true;activeCheckpointAt=Date.now();
+ try{const response=await fetch('/api/fabrication/inspection/active',{credentials:'same-origin',cache:'no-store'});
+  activeCheckpoint=response.ok?await response.json():null;
+ }catch{activeCheckpoint=null;}finally{activeCheckpointLoading=false;paintCheckpoint();}
+}
 function inspectionJob(snapshot){
  const telemetry=snapshot?.telemetry||{}, identity=telemetry.content_identity;
  const file=identity?.value, state=telemetry.printer_state?.value;
@@ -191,7 +215,27 @@ function paintInspection(){
  button.title=job.path+' · manual control of the verified local print';
  button.disabled=inspectionBusy||stageCapabilities?.enabled!==true||
    inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000>5;
+ refreshCheckpoint();
 }
+async function editCheckpoint(command,afterLayer){
+ const active=activeCheckpoint,job=inspectionJob(inspectionSnapshot);
+ if(!active?.available||!job||active.filename!==job.path||inspectionBusy)return;
+ if(command==='schedule'&&(!Number.isInteger(afterLayer)||
+    afterLayer<=active.current_layer||afterLayer>=active.layer_count)){
+  message('Choose a layer after the current one and before the final layer');return;
+ }
+ inspectionBusy=true;paintInspection();
+ try{
+  const response=await fetch('/api/fabrication/inspection/active',{method:'POST',credentials:'same-origin',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({command,stage_id:active.stage_id,after_layer:afterLayer})});
+  const result=await response.json().catch(()=>({}));if(!response.ok)throw Error(result.detail||'Checkpoint update failed');
+  message(command==='clear'?'Scheduled pause cleared':'Pause scheduled after layer '+afterLayer);
+  activeCheckpointAt=0;await refreshCheckpoint();$('inspection-schedule-menu').open=false;
+ }catch(error){message(error.message);}finally{inspectionBusy=false;paintInspection();}
+}
+$('inspection-next-layer').onclick=()=>editCheckpoint('schedule',(activeCheckpoint?.current_layer||0)+1);
+$('inspection-set-layer').onclick=()=>editCheckpoint('schedule',Number($('inspection-specific-layer').value));
+$('inspection-clear').onclick=()=>editCheckpoint('clear');
 async function inspectPrint(){
  const displayed=inspectionJob(inspectionSnapshot);
  if(!displayed||inspectionBusy||$('inspection-action').disabled)return;
@@ -236,7 +280,9 @@ function paintReview(){
  const layer=Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value);
  const validLayer=!!reviewLayerMetadata&&Number.isInteger(layer)&&layer>=1&&layer<reviewLayerMetadata.layer_count;
  const inspectionReady=inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
- $('review-inspection-status').textContent=!wantsInspection?'Uninterrupted print':reviewLayerError||
+ $('review-inspection-status').textContent=!wantsInspection
+  ?reviewLayerMetadata?.layer_count===1?'Single layer · finish normally':'Uninterrupted print'
+  :reviewLayerError||
   (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
    !inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
  const monitoring=reviewStep==='monitoring';
@@ -279,6 +325,7 @@ function openReview(item){
   inspectionCapability=capabilities.ok?cap:null;
   reviewLayerMetadata=layers.ok?meta:null;
   reviewLayerError=layers.ok?'':meta.detail||'Layer metadata unavailable';
+  if(layers.ok&&meta.layer_count===1)$('review-inspection-enabled').checked=false;
   $('review-inspection-layer').max=String(Math.max(1,(meta.layer_count||1)-1));paintReview();
  }).catch(()=>{if(reviewStageId===item.id){reviewLayerError='Layer metadata unavailable';paintReview();}});
 }
@@ -490,6 +537,8 @@ function paintLiveJob(snapshot){
   :state==='unknown'||state==='unavailable'
   ?'Printer connected · no verified active print · '+(job.source||'read-only telemetry')
   :'Printer '+state+' · '+(filename||'No verified file')+' · '+progressText+' · '+elapsedText;
+ $('live-job').dataset.base=$('live-job').textContent;
+ paintCheckpoint();
 }
 async function refreshLiveJob(){
  if(!archiveActive()||telemetryRefreshing||Date.now()-lastParentTelemetry<8000)return;

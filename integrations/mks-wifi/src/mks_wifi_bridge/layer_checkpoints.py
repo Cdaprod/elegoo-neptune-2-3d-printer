@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
+from io import BytesIO
 
 
 class InspectionUnavailable(ValueError):
@@ -21,9 +22,9 @@ class InspectionPolicy:
         if transport != "octoprint_host":
             raise ValueError("Deterministic checkpoints require OctoPrint-hosted execution")
         if not layer_count or any(
-            type(n) is not int or not 1 <= n <= layer_count for n in self.checkpoints
+            type(n) is not int or not 1 <= n < layer_count for n in self.checkpoints
         ):
-            raise ValueError("Checkpoint must reference a parsed fabrication layer")
+            raise ValueError("Checkpoint must precede a following fabrication layer")
         if len(set(self.checkpoints)) != len(self.checkpoints):
             raise ValueError("Duplicate checkpoints are not allowed")
         if self.resume_policy != "operator_only":
@@ -67,9 +68,9 @@ def layer_boundaries(lines):
 def parse_inspection_request(payload, stage_id):
     """Validate an explicit start choice; never silently ignore inspection.
 
-    The host checkpoint executor is not yet installed, so an enabled policy
-    must fail before the stage is reserved or any OctoPrint command is sent.
-    Legacy clients retain their existing uninterrupted-start contract.
+    Runtime capability and commissioned parking are checked separately before
+    the stage is reserved or any OctoPrint print command is sent. Legacy clients
+    retain their existing uninterrupted-start contract.
     """
     if not isinstance(payload, dict) or payload.get("confirmation") != "START " + stage_id:
         raise ValueError("Exact stage start confirmation required")
@@ -85,28 +86,61 @@ def parse_inspection_request(payload, stage_id):
     if policy["enabled"]:
         if type(policy["after_layer"]) is not int or policy["after_layer"] < 1:
             raise ValueError("Inspection layer must be a positive integer")
-        raise InspectionUnavailable(
-            "Layer inspection execution is unavailable; no print was started"
-        )
+        return {"enabled": True, "after_layer": policy["after_layer"]}
     if policy["after_layer"] is not None:
         raise ValueError("Disabled inspection must not include a checkpoint")
     return {"enabled": False, "after_layer": None}
 
 
-def install(app, read_auth, archive):
-    """Read-only preflight, intentionally independent of any printer commands."""
+def host_execution_copy(original: bytes, stage_id: str) -> tuple[bytes, dict]:
+    """Add OctoPrint-only checkpoints without changing the canonical original.
+
+    Markers precede the next explicit fabrication layer; there is no marker at
+    EOF. OctoPrint strips the original comments, so host hooks need these
+    dedicated @ commands. They are never forwarded to the printer firmware.
+    """
+    if not isinstance(original, bytes) or not re.fullmatch(r"[a-f0-9]{32}", stage_id):
+        raise ValueError("Valid original bytes and stage identity are required")
+    metadata = layer_boundaries(BytesIO(original))
+    offsets = metadata["after_layer_offsets"][:-1]
+    if not offsets:
+        raise ValueError("No safely interceptable completed layer")
+    output = bytearray()
+    previous = 0
+    for layer, offset in enumerate(offsets, 1):
+        output.extend(original[previous:offset])
+        output.extend(f"@neptune_checkpoint {stage_id} {layer}\n".encode("ascii"))
+        previous = offset
+    output.extend(original[previous:])
+    return bytes(output), metadata
+
+
+def install(app, read_auth, archive, backend=None):
+    """Authenticated preflight; capability is read from the actual host adapter."""
     from fastapi import Depends, HTTPException
 
     @app.get("/api/fabrication/inspection/capabilities", dependencies=[Depends(read_auth)])
-    def capabilities():
+    async def capabilities():
+        host = None
+        if backend is not None:
+            try:
+                host = await backend.get("/api/plugin/neptune_layer_inspection")
+            except (OSError, ValueError, RuntimeError):
+                host = None
+        commissioned = bool(
+            isinstance(host, dict)
+            and host.get("host_adapter") is True
+            and host.get("parking_commissioned") is True
+            and host.get("automatic_parking") is True
+        )
         return {
             "schema_version": 1,
             "layer_metadata": True,
-            "scheduled_pause": False,
-            "automatic_parking": False,
+            "scheduled_pause": commissioned,
+            "automatic_parking": commissioned,
             "motherboard_sd": False,
             "resume_policy": "operator_only",
-            "reason": "Host checkpoint adapter and parking commissioning pending",
+            "reason": None if commissioned else "Host adapter or parking commissioning unavailable",
         }
 
     @app.get("/api/fabrication/artifacts/{sha}/layers", dependencies=[Depends(read_auth)])

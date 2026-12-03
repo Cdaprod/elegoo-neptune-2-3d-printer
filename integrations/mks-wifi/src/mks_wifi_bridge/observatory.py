@@ -13,6 +13,7 @@ import math
 import os
 import sqlite3
 import time
+import uuid
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -1229,7 +1230,7 @@ def create_app(
     install_slicer_library(app, require_auth, require_control_token, fabrication_archive)
     from .layer_checkpoints import install as install_layer_metadata
 
-    install_layer_metadata(app, require_auth, fabrication_archive)
+    install_layer_metadata(app, require_auth, fabrication_archive, printer.backend)
     from .slicer_intake import install as install_slicer_intake
 
     install_slicer_intake(app, fabrication_archive)
@@ -1744,10 +1745,15 @@ def create_app(
             confirmation = json.loads(raw)
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, "Explicit operator confirmation required") from exc
-        from .layer_checkpoints import InspectionUnavailable, parse_inspection_request
+        from .layer_checkpoints import (
+            InspectionPolicy,
+            InspectionUnavailable,
+            host_execution_copy,
+            parse_inspection_request,
+        )
 
         try:
-            parse_inspection_request(confirmation, stage_id)
+            inspection = parse_inspection_request(confirmation, stage_id)
         except InspectionUnavailable as exc:
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
@@ -1794,6 +1800,69 @@ def create_app(
                 ]
                 if len(matching) != 1 or matching[0].get("hash") != expected_sha1:
                     raise ValueError("Exact OctoPrint file content could not be verified")
+                execution_sha = row["sha256"]
+                if inspection and inspection["enabled"]:
+                    try:
+                        host = await printer.backend.inspection_status()
+                    except (AttributeError, OctoPrintError) as exc:
+                        raise InspectionUnavailable(
+                            "OctoPrint checkpoint adapter unavailable"
+                        ) from exc
+                    if not (
+                        host.get("host_adapter") is True
+                        and host.get("automatic_parking") is True
+                        and host.get("parking_commissioned") is True
+                        and host.get("motherboard_sd") is False
+                    ):
+                        raise InspectionUnavailable(
+                            "Commissioned host parking is unavailable; no print was started"
+                        )
+                    original = await asyncio.to_thread(path.read_bytes)
+                    execution_bytes, layers = await asyncio.to_thread(
+                        host_execution_copy, original, stage_id
+                    )
+                    policy = InspectionPolicy(checkpoints=[inspection["after_layer"]])
+                    policy.validate(
+                        layers["layer_count"], transport="octoprint_host",
+                        parking_commissioned=True,
+                    )
+                    prepared = await asyncio.to_thread(
+                        fabrication_archive.register_inspection_copy,
+                        stage_id, row["sha256"], original, execution_bytes,
+                        {"schema_version": 1, "enabled": True,
+                         "checkpoints": [inspection["after_layer"]],
+                         "park_toolhead": True, "resume_policy": "operator_only"},
+                    )
+                    uploaded = await asyncio.to_thread(
+                        upload_local_gcode,
+                        printer.backend.base_url, printer.backend.api_key,
+                        prepared["filename"], execution_bytes,
+                    )
+                    if uploaded.get("status") not in {"imported", "already_imported"}:
+                        raise ValueError("Checkpointed host file identity unverified")
+                    filename = uploaded["filename"]
+                    if filename != prepared["filename"]:
+                        raise ValueError("Checkpointed host filename changed")
+                    files = (await printer.backend.get("/api/files/local")).get("files", [])
+                    verified = [
+                        entry for entry in files
+                        if isinstance(entry, dict) and entry.get("name") == filename
+                    ]
+                    if len(verified) != 1 or verified[0].get("hash") != prepared["sha1"]:
+                        raise ValueError("Checkpointed host file hash unverified")
+                    armed = await printer.backend.inspection_command(
+                        "arm", stage_id=stage_id, filename=filename,
+                        layer_count=layers["layer_count"],
+                        checkpoints=[inspection["after_layer"]],
+                    )
+                    if (
+                        armed.get("stage_id") != stage_id
+                        or armed.get("filename") != filename
+                        or armed.get("scheduled_after_layers") != [inspection["after_layer"]]
+                        or armed.get("active") is not False
+                    ):
+                        raise ValueError("OctoPrint did not verify the armed checkpoint")
+                    execution_sha = prepared["sha256"]
                 # Reserve the stage durably before sending the single physical action.
                 with fabrication_archive.db() as db:
                     updated = db.execute(
@@ -1825,12 +1894,15 @@ def create_app(
                 return {
                     "stage_id": stage_id,
                     "sha256": row["sha256"],
+                    "execution_sha256": execution_sha,
                     "accepted": True,
                     "print_start_requested": True,
                     "verified_complete": False,
                     "execution_association": "pending_observed_telemetry",
                 }
-            except (OSError, ValueError, TypeError, KeyError, OctoPrintError) as exc:
+            except (
+                OSError, ValueError, TypeError, KeyError, OctoPrintError, LibraryImportError
+            ) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
     @app.post(
@@ -2561,6 +2633,96 @@ def create_app(
             ),
         }
 
+    @app.get("/api/fabrication/inspection/active", dependencies=[Depends(require_auth)])
+    async def active_layer_inspection() -> dict[str, Any]:
+        if not octoprint_mode or printer.backend is None:
+            return {"available": False}
+        try:
+            host = await printer.backend.inspection_status()
+        except (OctoPrintError, OSError, ValueError):
+            return {"available": False}
+        snapshot = printer.status_payload()
+        identity = (
+            ((snapshot.get("telemetry") or {}).get("content_identity") or {}).get("value") or {}
+        )
+        stage_id = host.get("stage_id")
+        filename = host.get("filename")
+        record = (
+            await asyncio.to_thread(fabrication_archive.inspection_identity, stage_id)
+            if isinstance(stage_id, str) else None
+        )
+        exact = (
+            host.get("active") is True
+            and isinstance(stage_id, str)
+            and isinstance(filename, str)
+            and record is not None
+            and record["host_filename"] == filename
+            and identity.get("origin") == "local"
+            and identity.get("path") == filename
+            and identity.get("algorithm") == "sha1"
+            and identity.get("digest") == record["host_sha1"]
+            and not snapshot.get("stale")
+            and snapshot.get("data_age_seconds") is not None
+            and snapshot["data_age_seconds"] <= 5
+        )
+        if not exact:
+            return {"available": False}
+        for layer in host.get("consumed_after_layers", []):
+            await asyncio.to_thread(
+                fabrication_archive.record_inspection_event, stage_id,
+                "checkpoint_consumed", {"after_layer": layer, "generation": host.get("generation")},
+            )
+        if (snapshot.get("telemetry") or {}).get("printer_state", {}).get("value") == "paused":
+            await asyncio.to_thread(
+                fabrication_archive.record_inspection_event, stage_id,
+                "paused",
+                {"reason": host.get("pause_reason"), "generation": host.get("generation")},
+            )
+        return {"available": True, **host}
+
+    @app.post("/api/fabrication/inspection/active", dependencies=[Depends(require_auth)])
+    async def schedule_layer_inspection(request: Request) -> dict[str, Any]:
+        await require_control_token(request)
+        if not octoprint_mode or printer.backend is None:
+            raise HTTPException(404, "OctoPrint backend is not active.")
+        origin = request.headers.get("origin")
+        if origin and not _origin_matches(request.headers.get("host", ""), origin):
+            raise HTTPException(403, "Request origin is not allowed")
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid request JSON") from exc
+        if not isinstance(body, dict) or body.get("command") not in {"schedule", "clear"}:
+            raise HTTPException(422, "Invalid inspection command")
+        async with app.state.octoprint_control_lock, printer.io_lock:
+            active = await active_layer_inspection()
+            if not active.get("available") or body.get("stage_id") != active.get("stage_id"):
+                raise HTTPException(409, "Exact active inspection job is unavailable")
+            if not active.get("automatic_parking") or not active.get("parking_commissioned"):
+                raise HTTPException(409, "Parking has not been commissioned")
+            command = body["command"]
+            fields = {"stage_id": active["stage_id"]}
+            if command == "schedule":
+                layer = body.get("after_layer")
+                if type(layer) is not int or not (
+                    active["current_layer"] < layer < active["layer_count"]
+                ):
+                    raise HTTPException(
+                        422, "Checkpoint must follow the current layer and precede the final layer"
+                    )
+                fields["after_layer"] = layer
+            try:
+                result = await printer.backend.inspection_command(command, **fields)
+            except OctoPrintError as exc:
+                raise HTTPException(502, str(exc)) from exc
+            event_type = "checkpoint_scheduled" if command == "schedule" else "checkpoint_cleared"
+            await asyncio.to_thread(
+                fabrication_archive.record_inspection_event, active["stage_id"], event_type,
+                {"command_id": uuid.uuid4().hex, "after_layer": fields.get("after_layer"),
+                 "current_layer": active["current_layer"]},
+            )
+            return {"accepted": True, **result}
+
     @app.post("/api/octoprint/control", dependencies=[Depends(require_auth)])
     async def octoprint_control(request: Request) -> dict[str, Any]:
         """Explicit, attended commands through OctoPrint only; never native MKS."""
@@ -2655,12 +2817,30 @@ def create_app(
                     status_code=409,
                     detail="A matching command was recently accepted. Verify the printer first.",
                 )
+            inspection_before = {"available": False}
+            if operation in {"pause", "resume", "cancel"}:
+                try:
+                    inspection_before = await active_layer_inspection()
+                except (OSError, ValueError, sqlite3.Error):
+                    logger.exception("Inspection state unavailable during control request")
             try:
                 result = await printer.backend.execute_control(operation)
             except OctoPrintError as exc:
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             if result.get("accepted"):
                 app.state.octoprint_command_last_accepted_at[operation] = time.monotonic()
+                if inspection_before.get("available"):
+                    try:
+                        await asyncio.to_thread(
+                            fabrication_archive.record_inspection_event,
+                            inspection_before["stage_id"],
+                            {"pause": "pause_requested", "resume": "resume_requested",
+                             "cancel": "cancel_requested"}[operation],
+                            {"command_id": uuid.uuid4().hex,
+                             "current_layer": inspection_before["current_layer"]},
+                        )
+                    except (OSError, ValueError, sqlite3.Error):
+                        logger.exception("Accepted control could not append inspection event")
             commands.record_event(operation, "octoprint_command_accepted")
             return {**result, "backend": "octoprint", "verified_complete": False}
 
