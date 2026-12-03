@@ -107,7 +107,19 @@ def _format_coordinate(value: float) -> str:
     return "0" if text in {"-0", ""} else text
 
 
-def orbital_dance_commands(amplitude_percent: float, feed_mm_min: float) -> list[str]:
+DANCE_MACRO_IDS = frozenset({
+    "neptune_3_axis_orbital_dance",
+    "neptune_torus_knot",
+    "neptune_lissajous",
+    "neptune_helix",
+    "neptune_infinity",
+})
+
+
+def orbital_dance_commands(
+    amplitude_percent: float, feed_mm_min: float,
+    macro_id: str = "neptune_3_axis_orbital_dance",
+) -> list[str]:
     """Create the fixed, non-extruding dance within the nominal build envelope.
 
     The envelope matches Neptune Observatory's published 220 x 220 x 250 mm
@@ -128,7 +140,7 @@ def orbital_dance_commands(amplitude_percent: float, feed_mm_min: float) -> list
     z_base = z_min + 30.0
     helix_height = 12.0
     vertical_wave = min(5.0, (z_max - z_min) * 0.025)
-    speed = _format_coordinate(feed_mm_min)
+    speed = _format_coordinate(min(feed_mm_min, 3600))
     helix_points: list[tuple[float, float, float]] = []
 
     # Two-turn helix, 24 line segments per turn.
@@ -169,8 +181,27 @@ def orbital_dance_commands(amplitude_percent: float, feed_mm_min: float) -> list
             )
         )
 
+    phases = (helix_points, figure_points, wave_points)
+    if macro_id != "neptune_3_axis_orbital_dance":
+        if macro_id not in DANCE_MACRO_IDS:
+            raise PreviewError("Unknown choreography.")
+        curve = []
+        for index in range(97):
+            t = 2 * math.pi * index / 96
+            if macro_id == "neptune_torus_knot":
+                rho = radius * (0.72 + 0.28 * math.cos(3 * t))
+                x, y, z = rho * math.cos(2 * t), rho * math.sin(2 * t), 5 * math.sin(3 * t)
+            elif macro_id == "neptune_lissajous":
+                x, y, z = radius * math.sin(3*t), radius * math.sin(2*t), 5 * math.sin(5*t)
+            elif macro_id == "neptune_helix":
+                x, y, z = radius * math.cos(4*t), radius * math.sin(4*t), 6 * (1-math.cos(t))
+            else:
+                x, y, z = radius * math.sin(t), radius * math.sin(2*t), 5 * math.cos(2*t)
+            curve.append((cx + x, cy + y, z_base + 6 + z))
+        phases = (curve,)
+
     # Validate every point before any command list is exposed to the executor.
-    points = [*helix_points, *figure_points, *wave_points]
+    points = [point for phase in phases for point in phase]
     for x, y, z in points:
         if not (x_min <= x <= x_max and y_min <= y <= y_max and z_min <= z <= z_max):
             raise PreviewError("Generated dance path exceeds the nominal machine envelope.")
@@ -191,7 +222,7 @@ def orbital_dance_commands(amplitude_percent: float, feed_mm_min: float) -> list
     # Condition the rounded segments actually sent to firmware. The requested
     # feed is a ceiling, not a promise of measured speed.
     previous = (cx, cy, z_base)
-    for phase_points in (helix_points, figure_points, wave_points, [(cx, cy, z_base)]):
+    for phase_points in (*phases, [(cx, cy, z_base)]):
         for index, point in enumerate(phase_points):
             target = tuple(float(_format_coordinate(v)) for v in point)
             distance = math.dist(previous, target)
@@ -468,6 +499,26 @@ MACROS: tuple[Macro, ...] = (
             "Home Again: final G28 is sent only after every prior phase's M400 is acknowledged; "
             "the final M400 waits for homing to finish.",
         ),
+    ),
+    *(
+        Macro(
+            macro_id, name, description, "macro", icon, "high", "documented_unverified",
+            (
+                "Clear the entire machine travel path; remain beside the printer.",
+                "Requires fresh idle and cool telemetry, zero heater targets and guarded homing.",
+                "Nominal envelope only; no extrusion, heating or printing.",
+                "M400 preflight and final home follow the existing orbital dance contract.",
+            ),
+            (ORBITAL_AMPLITUDE, ORBITAL_FEED),
+            ("M400", "G28", "G90", "G1 X110 Y110 Z30 F3600"),
+            workflow=("Home and lift.", "Execute bounded XYZ curve.", "Park and home."),
+        )
+        for macro_id, name, description, icon in (
+            ("neptune_torus_knot", "Torus Knot", "Interwoven spatial orbit.", "◎"),
+            ("neptune_lissajous", "Lissajous", "Harmonic XYZ oscillation.", "∿"),
+            ("neptune_helix", "Helix", "Rising and falling spiral.", "⟳"),
+            ("neptune_infinity", "Infinity", "Vertical figure-eight choreography.", "∞"),
+        )
     ),
     Macro(
         "purge_nozzle",
@@ -961,9 +1012,9 @@ class DryRunCommandService:
                 if not isinstance(value, str) or value not in parameter.options:
                     raise PreviewError(f"{parameter.label} is not an allowed option.")
                 normalized[parameter.name] = value
-        if macro_id == "neptune_3_axis_orbital_dance":
+        if macro_id in DANCE_MACRO_IDS:
             commands = orbital_dance_commands(
-                float(normalized["amplitude_percent"]), float(normalized["feed_mm_min"])
+                float(normalized["amplitude_percent"]), float(normalized["feed_mm_min"]), macro_id
             )
         else:
             commands = [template.format(**normalized) for template in macro.templates]
@@ -997,7 +1048,7 @@ class DryRunCommandService:
             "name": macro.name,
             "commands": commands,
             "motion_classification": "planned_gcode_preview_only"
-            if macro_id == "neptune_3_axis_orbital_dance"
+            if macro_id in DANCE_MACRO_IDS
             else None,
             "execution_block_reason": macro.execution_block_reason,
             "retreat_from_home": retreat_from_home,
