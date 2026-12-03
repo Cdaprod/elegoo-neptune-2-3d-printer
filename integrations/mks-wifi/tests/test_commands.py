@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import math
 
 import pytest
 
@@ -52,11 +53,12 @@ def test_orbital_dance_preview_is_non_extruding_ordered_and_within_nominal_bound
     assert preview["dry_run"] is True
     assert preview["execution_enabled"] is False
     assert preview["motion_classification"] == "planned_gcode_preview_only"
-    assert len(commands) == 120
+    assert len(commands) == 117
+    assert commands.count("M400") == 5
     assert commands[0] == "M400"
     assert commands[1] == "G28"
     assert commands[3] == "G90"
-    assert commands[4] == "G1 Z30 F600"
+    assert commands[4] == "G1 Z30 F180"
     assert commands[5] == "G1 X110 Y110 F6000"
     assert commands[-2] == "G28"
     assert commands[-1] == "M400"
@@ -219,3 +221,18 @@ def test_fan_and_diagnostic_previews_are_fixed_and_bounded() -> None:
     assert service.preview("cancel_print")["commands"] == ["M524"]
     with pytest.raises(PreviewError):
         service.preview("set_fan_speed", {"pwm": 256})
+
+
+@pytest.mark.parametrize("amplitude", [3, 7, 10])
+@pytest.mark.parametrize("feed", [3000, 6000, 9000])
+def test_orbital_dance_limits_coordinated_z_speed(amplitude, feed):
+    commands = orbital_dance_commands(amplitude, feed)
+    previous = (110.0, 110.0, 30.0)
+    for command in commands[7:-3]:
+        target = tuple(float(re.search(rf"\b{axis}(-?\d+(?:\.\d+)?)", command).group(1)) for axis in "XYZ")
+        rate = float(re.search(r"\bF(\d+)", command).group(1))
+        distance = math.dist(previous, target)
+        assert distance > 0
+        assert 0 < rate <= min(feed, 3600)
+        assert rate * abs(target[2] - previous[2]) / distance <= 180 + 1e-9
+        previous = target
