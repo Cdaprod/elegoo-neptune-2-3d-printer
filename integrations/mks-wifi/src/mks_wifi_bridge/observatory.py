@@ -1227,6 +1227,9 @@ def create_app(
     from .slicer_library import install as install_slicer_library
 
     install_slicer_library(app, require_auth, require_control_token, fabrication_archive)
+    from .layer_checkpoints import install as install_layer_metadata
+
+    install_layer_metadata(app, require_auth, fabrication_archive)
     from .slicer_intake import install as install_slicer_intake
 
     install_slicer_intake(app, fabrication_archive)

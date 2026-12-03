@@ -32,31 +32,61 @@ def layer_boundaries(lines):
     """Return byte offsets immediately before the next explicit fabrication layer.
 
     Recognize Orca/Prusa and Cura markers, never Z travel or Z-hop. Missing or
-    mixed marker schemes fail closed. Layer numbers exposed to operators are 1-based.
+    missing marker schemes fail closed. Orca markers take precedence when a
+    file also carries Cura comments. Layer numbers exposed to operators are 1-based.
     The final layer ends at EOF, not at an inferred Z position.
     """
-    offsets = []
+    markers = {"orca": [], "cura": []}
     offset = 0
-    scheme = None
     for raw in lines:
         if not isinstance(raw, bytes):
             raise TypeError("Binary G-code lines required for stable byte offsets")
         comment = raw.strip()
-        marker = None
-        if comment == b";LAYER_CHANGE":
-            marker = "orca"
+        if comment in {b";LAYER_CHANGE", b"; CHANGE_LAYER"}:
+            markers["orca"].append(offset)
         elif re.fullmatch(rb";LAYER:\s*\d+", comment):
-            marker = "cura"
-        if marker:
-            if scheme and scheme != marker:
-                raise ValueError("Mixed layer marker schemes")
-            scheme = marker
-            offsets.append(offset)
+            markers["cura"].append(offset)
         offset += len(raw)
+    # Real Orca exports can also contain Cura-style comments. Never count both.
+    scheme = "orca" if markers["orca"] else "cura"
+    offsets = markers[scheme]
     if not offsets:
         raise ValueError("Explicit fabrication-layer metadata unavailable")
     return {
         "layer_count": len(offsets),
         "scheme": scheme,
         "after_layer_offsets": offsets[1:] + [offset],
+        "final_boundary": "eof_only_not_safe_for_automatic_parking",
     }
+
+
+def install(app, read_auth, archive):
+    """Read-only preflight, intentionally independent of any printer commands."""
+    from fastapi import Depends, HTTPException
+
+    @app.get("/api/fabrication/inspection/capabilities", dependencies=[Depends(read_auth)])
+    def capabilities():
+        return {
+            "schema_version": 1,
+            "layer_metadata": True,
+            "scheduled_pause": False,
+            "automatic_parking": False,
+            "motherboard_sd": False,
+            "resume_policy": "operator_only",
+            "reason": "Host checkpoint adapter and parking commissioning pending",
+        }
+
+    @app.get("/api/fabrication/artifacts/{sha}/layers", dependencies=[Depends(read_auth)])
+    def metadata(sha: str):
+        try:
+            with archive.verified(sha).open("rb") as source:
+                result = layer_boundaries(source)
+            return {
+                "schema_version": 1,
+                "sha256": sha,
+                **result,
+                "archive_modified": False,
+                "printer_command_sent": False,
+            }
+        except (ValueError, OSError) as error:
+            raise HTTPException(422, str(error)) from error

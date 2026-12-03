@@ -28,3 +28,11 @@ def test_policy_defaults_and_unverified_execution_fail_closed():
     policy.validate(10, transport="octoprint_host", parking_commissioned=True)
     with pytest.raises(ValueError):
         layer_boundaries([b"G1 Z0.2\n"])
+
+
+def test_real_orca_dual_markers_are_not_double_counted():
+    result = layer_boundaries(
+        [b";LAYER:0\n", b";LAYER_CHANGE\n", b"G1 Z0.2\n", b";LAYER:1\n", b";LAYER_CHANGE\n"]
+    )
+    assert result["scheme"] == "orca" and result["layer_count"] == 2
+    assert result["after_layer_offsets"][0] == len(b";LAYER:0\n;LAYER_CHANGE\nG1 Z0.2\n;LAYER:1\n")
