@@ -507,7 +507,13 @@ MACROS: tuple[Macro, ...] = (
     ),
     *(
         Macro(
-            macro_id, name, description, "macro", icon, "high", "documented_unverified",
+            macro_id,
+            name,
+            description,
+            "macro",
+            icon,
+            "high",
+            "documented_unverified",
             (
                 "Clear the entire machine travel path; remain beside the printer.",
                 "Requires fresh idle and cool telemetry, zero heater targets and guarded homing.",

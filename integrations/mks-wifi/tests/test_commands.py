@@ -230,8 +230,7 @@ def test_orbital_dance_limits_coordinated_z_speed(amplitude, feed):
     previous = (110.0, 110.0, 30.0)
     for command in commands[7:-3]:
         target = tuple(
-            float(re.search(rf"\b{axis}(-?\d+(?:\.\d+)?)", command).group(1))
-            for axis in "XYZ"
+            float(re.search(rf"\b{axis}(-?\d+(?:\.\d+)?)", command).group(1)) for axis in "XYZ"
         )
         rate = float(re.search(r"\bF(\d+)", command).group(1))
         distance = math.dist(previous, target)
@@ -241,9 +240,15 @@ def test_orbital_dance_limits_coordinated_z_speed(amplitude, feed):
         previous = target
 
 
-@pytest.mark.parametrize("macro_id", [
-    "neptune_torus_knot", "neptune_lissajous", "neptune_helix", "neptune_infinity",
-])
+@pytest.mark.parametrize(
+    "macro_id",
+    [
+        "neptune_torus_knot",
+        "neptune_lissajous",
+        "neptune_helix",
+        "neptune_infinity",
+    ],
+)
 def test_spatial_choreography_preview(macro_id):
     preview = DryRunCommandService().preview(
         macro_id, {"amplitude_percent": 10, "feed_mm_min": 9000}
