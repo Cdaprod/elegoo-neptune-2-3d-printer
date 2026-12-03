@@ -211,3 +211,85 @@ def test_execution_copy_and_policy_bind_to_exact_source_and_observed_session(tmp
             ("observed-1",),
         ).fetchone()
     assert json.loads(event["payload"])["source_sha256"] == source_sha
+
+
+def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+    from mks_wifi_bridge.fabrication_archive import FabricationArchive
+    from mks_wifi_bridge.motion_timeline import MotionTimeline
+    from test_observatory import make_service
+
+    import mks_wifi_bridge.observatory as module
+
+    monkeypatch.setenv("NEPTUNE_HMI_IMPORT_ENABLED", "true")
+    monkeypatch.setenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "true")
+    timeline = MotionTimeline(tmp_path / "positive-start.sqlite")
+    archive = FabricationArchive(timeline)
+    source = tmp_path / "original.gcode"
+    original = b";LAYER_CHANGE\nG1 X1 E1\n;LAYER_CHANGE\nG1 X2 E2\n"
+    source.write_bytes(original)
+    sha = archive.ingest(source)
+    original_name = "a" * 32 + ".gcode"
+    files = {original_name: hashlib.sha1(original).hexdigest()}
+    starts = []
+    host = {"host_adapter": True, "automatic_parking": True,
+            "parking_commissioned": True, "motherboard_sd": False}
+
+    async def get(endpoint):
+        if endpoint == "/api/connection":
+            return {"current": {"state": "Operational", "port": "/dev/ttyUSB-printer"}}
+        if endpoint == "/api/job":
+            return {"state": "Operational"}
+        if endpoint == "/api/files/local":
+            return {"files": [{"name": name, "hash": digest} for name, digest in files.items()]}
+        return {}
+
+    async def inspection_command(command, **fields):
+        assert command == "arm"
+        host.update({"stage_id": fields["stage_id"], "filename": fields["filename"],
+                     "scheduled_after_layers": fields["checkpoints"], "active": False})
+        return dict(host)
+
+    def upload(_base, _key, filename, data):
+        files[filename] = hashlib.sha1(data).hexdigest()
+        return {"status": "imported", "filename": filename}
+
+    monkeypatch.setattr(module, "upload_local_gcode", upload)
+    backend = SimpleNamespace(
+        get=get, inspection_status=lambda: async_result(host),
+        inspection_command=inspection_command,
+        start_local_file=lambda name: async_result(starts.append(name) or {"accepted": True}),
+        base_url="http://octoprint", api_key="test-only",
+    )
+    service = make_service(backend=backend)
+    monkeypatch.setattr(service, "status_payload", lambda: {
+        "stale": False, "connection": {"connected": True}, "data_age_seconds": 0.1,
+        "telemetry": {"printer_state": {"value": "idle"}},
+    })
+    with TestClient(module.create_app(service, timeline=timeline)) as client:
+        stage = client.post(f"/api/fabrication/artifacts/{sha}/stage").json()
+        with archive.db() as db:
+            db.execute(
+                "UPDATE artifact_stages SET status='delivered_octoprint_local',"
+                "delivered_filename=? WHERE id=?", (original_name, stage["id"]),
+            )
+        response = client.post(
+            f"/api/fabrication/staging/{stage['id']}/start",
+            json={"confirmation": "START " + stage["id"],
+                  "inspection": {"enabled": True, "after_layer": 1}},
+        )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["sha256"] == sha and result["execution_sha256"] != sha
+    assert starts == [host["filename"]]
+    assert source.read_bytes() == original
+    assert archive.verified(result["execution_sha256"]).read_bytes().count(
+        b"@neptune_checkpoint"
+    ) == 1
+
+
+async def async_result(value):
+    return value
