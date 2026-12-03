@@ -250,11 +250,11 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
     from types import SimpleNamespace
 
     from fastapi.testclient import TestClient
-    from mks_wifi_bridge.fabrication_archive import FabricationArchive
-    from mks_wifi_bridge.motion_timeline import MotionTimeline
     from test_observatory import make_service
 
     import mks_wifi_bridge.observatory as module
+    from mks_wifi_bridge.fabrication_archive import FabricationArchive
+    from mks_wifi_bridge.motion_timeline import MotionTimeline
 
     monkeypatch.setenv("NEPTUNE_HMI_IMPORT_ENABLED", "true")
     monkeypatch.setenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "true")

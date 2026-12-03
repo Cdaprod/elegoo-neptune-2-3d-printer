@@ -2849,8 +2849,14 @@ def create_app(
                     )
                 except OctoPrintError as exc:
                     raise HTTPException(502, str(exc)) from exc
-            if operation == "resume" and isinstance(service, dict) and service.get("resume_blocked"):
-                raise HTTPException(409, "Parking or restoration is unverified; cancel or recover locally.")
+            if (
+                operation == "resume"
+                and isinstance(service, dict)
+                and service.get("resume_blocked")
+            ):
+                raise HTTPException(
+                    409, "Parking or restoration is unverified; cancel or recover locally."
+                )
             try:
                 result = await printer.backend.execute_control(operation)
             except OctoPrintError as exc:
