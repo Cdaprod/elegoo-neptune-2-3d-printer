@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .capabilities import CapabilityRegistry
 from .client import DEFAULT_HOST, DEFAULT_PORT, list_sd_root
-from .commands import DANCE_MACRO_IDS, CAPABILITIES, DryRunCommandService, PreviewError
+from .commands import CAPABILITIES, DANCE_MACRO_IDS, DryRunCommandService, PreviewError
 from .executor import (
     KNOWN_COMMANDS,
     KNOWN_MACROS,
@@ -2606,6 +2606,40 @@ def create_app(
                 )
             if operation == "cancel" and state not in {"printing", "paused"}:
                 raise HTTPException(status_code=409, detail="No active print to cancel.")
+            # Optional exact-job binding for the Print Bay inspection action.
+            if "expected_job" in body:
+                expected = body["expected_job"]
+                identity = (snapshot.get("telemetry") or {}).get("content_identity") or {}
+                verified = identity.get("value") or {}
+                expected_identity = {
+                    "path": verified.get("path"),
+                    "digest": verified.get("digest"),
+                }
+                if (
+                    operation not in {"pause", "resume"}
+                    or body.get("confirmation") != "CONFIRM " + operation.upper()
+                    or body.get("attended") is not True
+                    or body.get("power_switch_reachable") is not True
+                    or identity.get("status") != "available"
+                    or verified.get("origin") != "local"
+                    or verified.get("algorithm") != "sha1"
+                    or (snapshot.get("telemetry") or {}).get("connection_transport") != "usb"
+                    or expected != expected_identity
+                    or not verified.get("path")
+                    or not verified.get("digest")
+                ):
+                    raise HTTPException(409, "Exact attended inspection job is not verified.")
+                try:
+                    job = await printer.backend.get("/api/job")
+                except OctoPrintError as exc:
+                    raise HTTPException(502, str(exc)) from exc
+                selected = (job.get("job") or {}).get("file") or {}
+                if (
+                    selected.get("origin") != "local"
+                    or selected.get("path") != verified["path"]
+                    or str(job.get("state", "")).lower() != required
+                ):
+                    raise HTTPException(409, "The active OctoPrint job changed; inspect again.")
             last_sent = app.state.octoprint_command_last_accepted_at.get(operation)
             if last_sent is not None and time.monotonic() - last_sent < 10:
                 raise HTTPException(

@@ -131,24 +131,27 @@ const fs=require('node:fs');
   const card=ops.locator('[data-macro-id=motors_enable]');
   // The catalog can recreate its tiles between separate Playwright calls.
   // Observe geometry atomically in the browser after the new tile is laid out.
-  async function visibleMotorHeight(){
+  async function motorGeometry(){
    const handle=await ops.waitForFunction(()=>{
     const tile=document.querySelector('[data-macro-id=motors_enable]');
-    if(!tile)return false;
-    const rect=tile.getBoundingClientRect();
-    return rect.width>0&&rect.height>0?rect.height:false;
+    const primary=tile?.querySelector('.operation-primary');
+    const secondary=tile?.querySelector('.operation-secondary');
+    if(!tile||!primary||!secondary)return false;
+    const bounds=[tile,primary,secondary].map(element=>element.getBoundingClientRect());
+    if(bounds.some(rect=>rect.width<=0||rect.height<=0))return false;
+    return {height:bounds[0].height,primary:bounds[1].height,secondary:bounds[2].height};
    },null,{timeout:15000});
-   return handle.jsonValue();
+   const geometry=await handle.jsonValue();await handle.dispose();return geometry;
   }
-  const cardHeight=await visibleMotorHeight();
-  assert.ok((await card.locator('.operation-primary').boundingBox()).height > cardHeight * .5,'Primary action dominates tile');
-  assert.ok((await card.locator('.operation-secondary').boundingBox()).height >= 44,'Secondary touch target');
+  const initialGeometry=await motorGeometry(),cardHeight=initialGeometry.height;
+  assert.ok(initialGeometry.primary > cardHeight * .5,'Primary action dominates tile');
+  assert.ok(initialGeometry.secondary >= 44,'Secondary touch target');
   await motor.tap();
   await ops.waitForFunction(()=>document.getElementById('operation-history')?.textContent.includes('M17'));
   assert.equal(await card.locator('pre,details,[data-operation-status]').count(),0,'Command output belongs in Console, not the action card');
   // The catalog may briefly rebuild tiles after an acknowledged action.
   // Assert the original tile returns, rather than sampling a transient hidden state.
-  const afterHeight=await visibleMotorHeight();
+  const afterHeight=(await motorGeometry()).height;
   assert.ok(Math.abs(afterHeight-cardHeight)<1,'Execution must not resize cards');
   await card.getByText('Preview operation',{exact:true}).click();
   await ops.locator('#execute-dialog[open]').waitFor();

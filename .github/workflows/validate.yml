@@ -104,16 +104,43 @@ jobs:
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: integrations/mks-wifi/uv.lock
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install Observatory and Chromium
+      # Cache only pinned third-party browser dependencies, never application code.
+      - name: Restore browser dependencies
+        id: browser-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            ~/.cache/ms-playwright
+          key: browser-ubuntu24-${{ runner.arch }}-node22-playwright-1.58.2-shell-v2
+      - name: Install locked Observatory runtime without building a wheel
+        working-directory: integrations/mks-wifi
+        run: uv sync --locked --extra web --no-dev --no-install-project
+      - name: Install pinned headless Chromium
         run: |
-          cd integrations/mks-wifi
-          uv sync --locked --extra web --no-editable
-          cd ../..
-          npm install --no-save --no-package-lock playwright@1.58.2
-          npx playwright install --with-deps chromium
+          if ! node -e "if(require('playwright/package.json').version !== '1.58.2') process.exit(1)"; then
+            npm install --prefer-offline --no-audit --no-fund --no-save --no-package-lock playwright@1.58.2
+          fi
+          npx playwright install --only-shell chromium
+          # Hosted Ubuntu usually already has the shared libraries. Install OS
+          # dependencies only if the actual headless browser cannot launch.
+          if ! node -e "const {chromium}=require('playwright'); (async()=>{const b=await chromium.launch({headless:true,args:['--no-sandbox']}); await b.close()})().catch(e=>{console.error(e);process.exit(1)})"; then
+            npx playwright install-deps chromium
+          fi
+      - name: Save browser dependencies
+        if: steps.browser-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            node_modules
+            ~/.cache/ms-playwright
+          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
       - name: Start isolated dashboard without a physical printer
         working-directory: integrations/mks-wifi
         env:
@@ -125,7 +152,7 @@ jobs:
           NEPTUNE_TIMELINE_DB_PATH: /tmp/neptune-hmi-browser.sqlite
         run: |
           python ../../scripts/hmi_browser_fixture.py
-          .venv/bin/neptune-observatory --host 127.0.0.1 --port 8000 > /tmp/observatory-browser.log 2>&1 &
+          PYTHONPATH=src .venv/bin/python -c 'from mks_wifi_bridge.observatory import main; main()' --host 127.0.0.1 --port 8000 > /tmp/observatory-browser.log 2>&1 &
           for i in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:8000/ >/dev/null; then exit 0; fi
             sleep 1
@@ -140,18 +167,23 @@ jobs:
           HMI_SCREENSHOT_DIR: /tmp/neptune-appliance-screenshots
           SCULPTURE_SCREENSHOT_DIR: /tmp/neptune-sculpture-previews
         run: |
-          node scripts/test-hmi-navigation.cjs
-          node scripts/test-hmi-3d-gallery.cjs
-          node scripts/test-hmi-three-performance.cjs
-          node scripts/test-appliance-hmi.cjs
-          node scripts/test-hmi-cinematic.cjs
-          node scripts/test-sculpture-browser.cjs
-          node scripts/test-hmi-operator.cjs
-          node scripts/test-hmi-gcode-import.cjs
-          node scripts/test-hmi-orca-workflow.cjs
-          node scripts/test-native-sd-hmi.cjs
-          node scripts/test-fabrication-lifecycle-hmi.cjs
-          node scripts/test-model-registry-hmi.cjs
+          for suite in \
+            scripts/test-hmi-navigation.cjs \
+            scripts/test-hmi-3d-gallery.cjs \
+            scripts/test-hmi-three-performance.cjs \
+            scripts/test-appliance-hmi.cjs \
+            scripts/test-hmi-cinematic.cjs \
+            scripts/test-sculpture-browser.cjs \
+            scripts/test-hmi-operator.cjs \
+            scripts/test-hmi-gcode-import.cjs \
+            scripts/test-hmi-orca-workflow.cjs \
+            scripts/test-native-sd-hmi.cjs \
+            scripts/test-fabrication-lifecycle-hmi.cjs \
+            scripts/test-model-registry-hmi.cjs; do
+            echo "::group::$suite"
+            /usr/bin/time -f 'Browser suite elapsed: %e seconds' node "$suite"
+            echo "::endgroup::"
+          done
       - name: Upload HMI geometry gallery screenshot
         if: always()
         uses: actions/upload-artifact@v4

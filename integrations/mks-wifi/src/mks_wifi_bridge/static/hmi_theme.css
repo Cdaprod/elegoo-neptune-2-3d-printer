@@ -92,7 +92,7 @@ body[data-idle-phase=waking] #idle-overlay{transition-duration:.7s}
 #view-controls #operations-frame{display:block;width:100%;height:100%;min-height:0}
 
 /* Removable/local G-code import actions in the 1280x400 fabrication gallery. */
-#view-models .models-head{gap:7px;min-width:0;overflow:hidden}
+#view-models .models-head{gap:7px;min-width:0;overflow:visible}
 #view-models .models-head .heading{min-width:120px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #view-models #sd-import-status{font-size:10px;max-width:146px;min-width:85px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #view-models #import-gcode{min-height:39px;border-color:#4d9fbd;background:#174562;font-size:12px;white-space:nowrap}

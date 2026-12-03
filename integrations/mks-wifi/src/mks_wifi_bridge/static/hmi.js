@@ -445,10 +445,10 @@
  $('registry-manifest-import').onclick=()=>$('registry-manifest-file').click();
  $('registry-manifest-file').onchange=async()=>{const file=$('registry-manifest-file').files[0];if(!file)return;try{if(file.size>65536)throw Error('Manifest exceeds declaration limit');const result=await registryAction('import_manifest',{manifest:JSON.parse(await file.text()),approve:false});await populateRegistry({...inspected.file,model_id:result.model_id,revision_id:result.revision_id});text('registry-detail','Declarations imported as candidates; no authority approved or original file changed');}catch(error){text('registry-detail',error.message);}finally{$('registry-manifest-file').value='';}};
  const registryPages={models:{before:null,previous:[]},models_source:{before:null,previous:[]},unassigned:{before:null,previous:[]}};
- const registryPager=document.createElement('span');registryPager.hidden=true;registryPager.style.cssText='display:none;gap:3px';
+ const registryPager=document.createElement('span');registryPager.hidden=true;registryPager.style.cssText='display:none;gap:3px;flex:none';
  const registryPrevious=document.createElement('button'),registryNext=document.createElement('button');
  for(const [button,label,text] of [[registryPrevious,'Previous registry page','←'],[registryNext,'Next registry page','→']]){button.textContent=text;button.setAttribute('aria-label',label);registryPager.append(button);}
- $('model-count').after(registryPager);
+ document.querySelector('.gallery-actions').before(registryPager);
  let registrySearchTimer;
  $('model-filter').addEventListener('input',()=>{if(!registryPages[$('storage-provider').value])return;clearTimeout(registrySearchTimer);registrySearchTimer=setTimeout(()=>{for(const page of Object.values(registryPages)){page.before=null;page.previous=[];}loadFiles();},200);});
  const archivePages=Object.fromEntries(['history','unprinted','discovered'].map(kind=>[kind,{before:null,previous:[],scroll:0} ]));
@@ -484,7 +484,7 @@
  async function loadFiles(){
   if(state.loading)return;state.loading=true;const host=$("models");const requestedProvider=$("storage-provider").value,requestedFilter=$("model-filter").value;
   try{
-   const collection=$('storage-provider').value;registryPager.style.display=registryPages[collection]?'inline-flex':'none';$('archive-files').hidden=!!registryPages[collection];
+   const collection=$('storage-provider').value;registryPager.hidden=!registryPages[collection];registryPager.style.display=registryPages[collection]?'inline-flex':'none';$('archive-files').hidden=!!registryPages[collection];
    $('new-model').hidden=!['models','models_source','unassigned'].includes(collection);
    if(['models','models_source','unassigned'].includes(collection)){
     delete host.dataset.layout;

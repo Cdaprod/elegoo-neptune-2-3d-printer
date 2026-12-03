@@ -52,8 +52,9 @@ const path=require('node:path');
   await swipe(700,180,-180,0);
   await page.locator('#view-print-bay.active').waitFor();
   const frame=page.frameLocator('#print-bay-frame');
-  await frame.locator('#candidate-panel').waitFor();
-  assert.equal(await frame.locator('#candidate-panel').isVisible(),true);
+  await frame.locator('#bay-mode-incoming[aria-pressed="true"]').waitFor();
+  await frame.locator('#bay-mode-archive').click();
+  await frame.locator('#candidate-panel:visible').waitFor();
   await frame.locator('#bay-mode-cad').click();
   await frame.locator('.plate canvas').first().waitFor();
   await frame.getByText('Ready to send',{exact:true}).first().waitFor();
@@ -81,9 +82,9 @@ const path=require('node:path');
   });
   assert.equal(await page.locator('.model').count(),5,'Expected all five local G-code fixtures');
   for(let i=0;i<5;i++){
-   const model=page.locator('.model').nth(i);
-   const img=model.locator('img');
-   await img.scrollIntoViewIfNeeded();
+   const img=page.locator('#models .model').nth(i).locator('img');
+   // Gallery refresh replaces card nodes; locator actions must tolerate reattachment.
+   await img.evaluate(image=>image.scrollIntoView({block:'nearest',inline:'nearest'}));
    await img.evaluate(async image=>{
     image.loading='eager';
     try{await image.decode();}
@@ -186,7 +187,7 @@ const path=require('node:path');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
   const appDir=path.resolve(__dirname,'../integrations/mks-wifi');
-  const authServer=spawn(path.join(appDir,'.venv/bin/neptune-observatory'),['--host','0.0.0.0','--port','8002'],{cwd:appDir,env:{...process.env,PYTHONPATH:'src',MKS_WIFI_HOST:'printer.example.invalid',NEPTUNE_OBSERVATORY_TOKEN:'browser-test-only',NEPTUNE_CONTROL_EXECUTION_ENABLED:'false',NEPTUNE_OCTOPRINT_CONTROLS_ENABLED:'false',NEPTUNE_MANUFACTURING_STORAGE:'/tmp/neptune-hmi-auth-test',NEPTUNE_MANUFACTURING_PROJECTS:'/tmp/neptune-hmi-auth-test/projects',NEPTUNE_TIMELINE_DB_PATH:'/tmp/neptune-hmi-auth-test.sqlite'},stdio:'ignore'});
+  const authServer=spawn(path.join(appDir,'.venv/bin/python'),['-c','from mks_wifi_bridge.observatory import main; main()','--host','0.0.0.0','--port','8002'],{cwd:appDir,env:{...process.env,PYTHONPATH:'src',MKS_WIFI_HOST:'printer.example.invalid',NEPTUNE_OBSERVATORY_TOKEN:'browser-test-only',NEPTUNE_CONTROL_EXECUTION_ENABLED:'false',NEPTUNE_OCTOPRINT_CONTROLS_ENABLED:'false',NEPTUNE_MANUFACTURING_STORAGE:'/tmp/neptune-hmi-auth-test',NEPTUNE_MANUFACTURING_PROJECTS:'/tmp/neptune-hmi-auth-test/projects',NEPTUNE_TIMELINE_DB_PATH:'/tmp/neptune-hmi-auth-test.sqlite'},stdio:'ignore'});
   try{
    const authPage=await browser.newPage({viewport:{width:1280,height:400}});
    for(let i=0;i<60;i++){try{await authPage.goto('http://127.0.0.1:8002/hmi');break;}catch{await new Promise(r=>setTimeout(r,250));}}

@@ -38,3 +38,40 @@ The **Machine** view now presents the guarded OctoPrint controls when the OctoPr
 The **Print History** view uses `GET /api/print/history?limit=500` and Observatory's SQLite `print_sessions` table. It supports filename search, outcome filters, recorded timestamps, duration, progress and CSV export. This history reflects sessions observed while Observatory was running, not historical jobs that OctoPrint recorded before Observatory started. The session metadata retention is 365 days; the feedrate samples retain their separate shorter retention period. Session outcomes are explicitly marked unverified when the available evidence does not establish successful completion. The browser shows up to 500 latest records per request and reports the total separately; it does not yet implement pagination.
 
 Do not enable machine controls without bench validation. Deploying these changes does not automatically enable them. Keep `NEPTUNE_OCTOPRINT_CONTROLS_ENABLED=false` for history-only monitoring.
+
+
+## First-layer inspection checkpoint (opt-in)
+
+OctoPrint supports the host-side `@pause` command in locally streamed G-code:
+https://docs.octoprint.org/en/main/features/atcommands.html
+
+The Print Bay manual inspection action appears only for a fresh, content-identified
+OctoPrint USB local job. It binds each attended pause/resume request to the
+observed file path and SHA-1 and requires explicit confirmation. The server
+rechecks the live OctoPrint job path and state before sending the command.
+A successful request does not prove that movement has ceased or resumed.
+
+To prepare a deliberately paused first-layer inspection print in OrcaSlicer:
+
+1. Use a separate **OctoPrint USB inspection** printer preset, with by-layer
+   printing (not sequential by-object printing).
+2. In that preset's machine pause G-code, use the host command `@pause`.
+3. In the sliced Preview, insert one pause immediately before the second layer.
+   Inspect the exported G-code itself to ensure the pause occurs after all
+   first-layer deposition and before the second-layer extrusion. A marker or
+   nominal layer number alone does not prove correct placement.
+4. Archive the resulting executable as its own immutable artifact; never
+   overwrite an existing G-code object or silently rewrite a submitted file.
+5. Commission with a small sacrificial print while attending the printer.
+   Verify OctoPrint reports a pause, firmware motion has actually stopped, and
+   the first layer is complete. Inspect without reaching into moving/hot areas.
+   Verify resume scripts, extrusion position, temperatures and any parking
+   behavior before approving resume.
+6. Resume explicitly through the guarded Print Bay inspection action or the
+   existing OctoPrint operator controls. No unattended or automatic resume.
+
+This is for verified host-streamed jobs only, not native printer SD playback.
+The exact pause location, pause parking, thermal behavior and recovery are not
+yet bench-validated for this Neptune 2. Do not infer layer completion from
+elapsed time, print percentage, instantaneous Z, or browser polling. A
+per-submission automatic first-layer option is not implemented by this change.
