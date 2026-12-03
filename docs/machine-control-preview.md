@@ -30,17 +30,17 @@ The Macro Library includes **Neptune 3-Axis Orbital Dance**. Its existing macro
 card opens the normal parameter dialog and exact-command preview. Orbit size is
 limited to 3–10% of the nominal XY build envelope (default 7%); commanded
 feedrate is limited to 3000–9000 mm/min (50–150 mm/s), defaulting to 6000 mm/min
-(100 mm/s). The initial Z lift requests 10 mm/s. Firmware maximum feedrate and
+(100 mm/s). The initial Z lift requests 3 mm/s. Dance segments use eased feed transitions, a 60 mm/s path ceiling and a 3 mm/s Z-component ceiling. These are conservative starting values, not measured resonance-free speeds. Firmware maximum feedrate and
 acceleration remain authoritative and may reduce these requested speeds; the
 dashboard has no measured motor-speed signal. The generated path uses a two-turn
 helix, figure eight, and phase-shifted XYZ wave, followed by an elevated-center
-park and final `G28`. It is 120 commands at the default settings. Every XYZ
+park and final `G28`. It is 117 commands at the default settings. Every XYZ
 point is checked against the Observatory nominal 220 × 220 × 250 mm printable
 volume before the preview is returned. It emits no E movement, heater, or print
 commands. `G90` establishes absolute positioning after the initial home.
 
 The choreography uses an initial `M400` compatibility preflight, then `M400`
-barriers after homing and each motion phase. Marlin documents `M400` as waiting
+barriers after homing, initial positioning, final park and final homing. Intermediate dance phases no longer drain the planner. Marlin documents `M400` as waiting
 until planner moves finish. `M400` returned `ok` in the user's run, but that
 acknowledgment does not prove the planner barrier completed on this exact
 Elegoo build. A rejected preflight is first and sends no movement. A later

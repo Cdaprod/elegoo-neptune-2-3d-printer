@@ -172,7 +172,7 @@ def test_external_temperature_target_change_is_persisted_once(tmp_path) -> None:
             },
         }
 
-    start = datetime.now(UTC) - timedelta(days=1)
+    start = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=4)
     first, changed, repeat = (
         start.isoformat(),
         (start + timedelta(seconds=2)).isoformat(),
@@ -196,7 +196,7 @@ def test_dashboard_temperature_target_change_correlates_to_command_without_claim
     tmp_path,
 ) -> None:
     timeline = MotionTimeline(tmp_path / "timeline.sqlite3")
-    start = datetime.now(UTC) - timedelta(days=1)
+    start = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=4)
     base = start.isoformat()
     observed = (start + timedelta(seconds=2)).isoformat()
 

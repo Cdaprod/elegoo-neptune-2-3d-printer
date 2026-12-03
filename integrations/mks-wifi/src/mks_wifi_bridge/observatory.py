@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .capabilities import CapabilityRegistry
 from .client import DEFAULT_HOST, DEFAULT_PORT, list_sd_root
-from .commands import CAPABILITIES, DryRunCommandService, PreviewError
+from .commands import DANCE_MACRO_IDS, CAPABILITIES, DryRunCommandService, PreviewError
 from .executor import (
     KNOWN_COMMANDS,
     KNOWN_MACROS,
@@ -975,7 +975,7 @@ def create_app(
             }
             for item in history[-30:]
             if str(item.get("macro_id", "")).startswith(("home_", "jog_"))
-            or item.get("macro_id") == "neptune_3_axis_orbital_dance"
+            or item.get("macro_id") in DANCE_MACRO_IDS
         ]
         motion["operation_events"] = operation_events
         activity_operations = list(history[-10:])
