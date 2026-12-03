@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import re
 import math
+import re
 
 import pytest
 
@@ -59,7 +59,7 @@ def test_orbital_dance_preview_is_non_extruding_ordered_and_within_nominal_bound
     assert commands[1] == "G28"
     assert commands[3] == "G90"
     assert commands[4] == "G1 Z30 F180"
-    assert commands[5] == "G1 X110 Y110 F6000"
+    assert commands[5] == "G1 X110 Y110 F3600"
     assert commands[-2] == "G28"
     assert commands[-1] == "M400"
     assert commands[-3] == "M400"
@@ -236,3 +236,19 @@ def test_orbital_dance_limits_coordinated_z_speed(amplitude, feed):
         assert 0 < rate <= min(feed, 3600)
         assert rate * abs(target[2] - previous[2]) / distance <= 180 + 1e-9
         previous = target
+
+
+@pytest.mark.parametrize("macro_id", [
+    "neptune_torus_knot", "neptune_lissajous", "neptune_helix", "neptune_infinity",
+])
+def test_spatial_choreography_preview(macro_id):
+    preview = DryRunCommandService().preview(
+        macro_id, {"amplitude_percent": 10, "feed_mm_min": 9000}
+    )
+    commands = preview["commands"]
+    assert preview["motion_classification"] == "planned_gcode_preview_only"
+    assert commands[:4] == ["M400", "G28", "M400", "G90"]
+    assert commands[-3:] == ["M400", "G28", "M400"]
+    assert len(commands) <= 120
+    assert all(" E" not in command for command in commands)
+    assert {command.split()[0] for command in commands} == {"M400", "G28", "G90", "G1"}
