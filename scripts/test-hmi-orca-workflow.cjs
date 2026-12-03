@@ -192,7 +192,12 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   inspection.on('pageerror',error=>inspectionErrors.push(error.message));
   const digest='e'.repeat(40),path='verified-local.gcode';
   let liveState='printing',liveIdentity=true;
-  await inspection.route('**/api/fabrication/staging/queue',route=>route.fulfill({json:{items:[],usb_delivery_enabled:true}}));
+  const pagingStages=Array.from({length:8},(_,i)=>({
+   id:String(i+1).repeat(32),sha256:String(i+1).repeat(64),filename:'Fixture '+(i+1)+'.gcode',
+   created_at:'2026-12-'+String(12-i).padStart(2,'0')+'T00:00:00Z',status:'delivered_octoprint_local'
+  }));
+  await inspection.route('**/api/fabrication/staging/queue',route=>route.fulfill({json:{items:pagingStages,usb_delivery_enabled:true}}));
+  await inspection.route('**/api/fabrication/library/executables',route=>route.fulfill({json:{items:pagingStages.map(item=>({...item,ingested_at:item.created_at,source_packages:[]}))}}));
   await inspection.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:true}}));
   await inspection.route('**/api/printer/status',route=>route.fulfill({json:{
    stale:false,data_age_seconds:0,connection:{connected:true,transport:'OctoPrint API'},
@@ -215,6 +220,25 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   await inspection.locator('#inspection-action:enabled').waitFor();
   assert.equal(await action.innerText(),'Pause');
   assert.deepEqual(inspectionWrites,[]);
+  const queue=inspection.locator('#archive-stage-cards');
+  await inspection.locator('#incoming-next:enabled').waitFor();
+  const firstQueue=await queue.innerText();
+  await inspection.locator('#incoming-next').click();
+  assert.notEqual(await queue.innerText(),firstQueue);
+  await inspection.locator('#incoming-prev').click();
+  assert.equal(await queue.innerText(),firstQueue);
+  await inspection.locator('#bay-mode-archive').click();
+  await inspection.locator('#archive-next:enabled').waitFor();
+  const firstArchive=await inspection.locator('#candidate-list').innerText();
+  await inspection.locator('#archive-next').click();
+  assert.notEqual(await inspection.locator('#candidate-list').innerText(),firstArchive);
+  await inspection.locator('#archive-prev').click();
+  assert.equal(await inspection.locator('#candidate-list').innerText(),firstArchive);
+  const panes=await inspection.locator('#candidate-list').evaluate(el=>({
+   width:el.scrollWidth,clientWidth:el.clientWidth,height:el.scrollHeight,clientHeight:el.clientHeight
+  }));
+  assert.ok(panes.width<=panes.clientWidth+2&&panes.height<=panes.clientHeight+2,JSON.stringify(panes));
+  await inspection.locator('#bay-mode-incoming').click();
   const menu=inspection.locator('#inspection-schedule-menu');
   await menu.waitFor({state:'visible'});
   await menu.locator('summary').click();

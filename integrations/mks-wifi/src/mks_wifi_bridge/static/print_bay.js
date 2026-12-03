@@ -9,7 +9,7 @@ const hmiMode=document.body.classList.contains('hmi');
 const pages={incoming:0,archive:0,cad:0};
 if(hmiMode)$('bay-mode-switch').insertBefore($('message'),$('inspection-action'));
 function pageSize(kind){
- if(kind==='incoming')return Math.max(1,Math.floor((innerHeight-130)/54));
+ if(kind==='incoming')return Math.max(1,Math.floor((innerHeight-152)/54));
  if(kind==='archive')return Math.max(2,Math.min(4,Math.floor((innerWidth-30)/250)));
  return Math.max(1,Math.min(3,Math.floor((innerWidth-550)/210)));
 }
@@ -341,6 +341,7 @@ function paintReview(){
   :reviewLayerError||
   (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
    !inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
+ $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
  const monitoring=reviewStep==='monitoring';
  $('review-checks').hidden=monitoring;
  $('review-checks').textContent=wantsInspection
@@ -354,6 +355,7 @@ function paintReview(){
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
  const authorized=controlsAvailable&&deliveryAvailable&&validStatus;
  $('review-confirm').disabled=monitoring||stageActionInFlight||!authorized||(wantsInspection&&!inspectionReady);
+ $('review-readiness').dataset.tone=authorized&&!reviewError&&(!wantsInspection||inspectionReady)&&!monitoring?'ready':'warning';
  $('review-confirm').textContent=wantsInspection&&inspectionReady?'Start · inspect after layer '+layer:'Confirm & Start Print';
  $('review-readiness').textContent=monitoring
   ?'Start requested · verify live printer telemetry'
@@ -615,8 +617,8 @@ async function refreshLiveJob(){
  }catch(error){if(!lastParentTelemetry)$('live-job').textContent='Live printer telemetry unavailable · '+error.message;}finally{telemetryRefreshing=false;}
 }
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
-$('candidate-query').oninput=()=>{candidateKey='';refreshExecutableCandidates();};
-$('clear-candidate-filter').onclick=()=>{packageFilter='';candidateKey='';refreshExecutableCandidates();};
+$('candidate-query').oninput=()=>{pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
+$('clear-candidate-filter').onclick=()=>{packageFilter='';pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
 $('bay-mode-incoming').onclick=()=>setBayMode('incoming');
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');
