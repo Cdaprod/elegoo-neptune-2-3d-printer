@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .capabilities import CapabilityRegistry
-from .commands import MACROS, DryRunCommandService, PreviewError
+from .commands import DANCE_MACRO_IDS, MACROS, DryRunCommandService, PreviewError
 
 KNOWN_COMMANDS = frozenset(
     {
@@ -919,7 +919,7 @@ class CommandExecutor:
             expected_state = _required_printer_state(macro_id)
             _require_fresh_state(snapshot, expected_state)
             state = snapshot.get("telemetry") or {}
-            if macro_id == "neptune_3_axis_orbital_dance":
+            if macro_id in DANCE_MACRO_IDS:
                 _require_dance_cool_telemetry(state)
             commands = preview["commands"]
             used = {_command_family(command) for command in commands}
@@ -947,7 +947,7 @@ class CommandExecutor:
             planned_start: float | None = None
             planned_distance: float | None = None
             estimated_duration: float | None = None
-            if macro_id.startswith("home_") or macro_id == "neptune_3_axis_orbital_dance":
+            if macro_id.startswith("home_") or macro_id in DANCE_MACRO_IDS:
                 observed_axes = (
                     [macro_id.removeprefix("home_")]
                     if macro_id.startswith("home_") and macro_id != "home_axes"
@@ -1083,7 +1083,7 @@ class CommandExecutor:
                     if snapshot_provider is not None:
                         current_snapshot = snapshot_provider()
                         _require_fresh_state(current_snapshot, expected_state)
-                        if operation.macro_id == "neptune_3_axis_orbital_dance":
+                        if operation.macro_id in DANCE_MACRO_IDS:
                             _require_dance_cool_telemetry(current_snapshot.get("telemetry") or {})
                     dispatched_at = datetime.now(UTC).isoformat()
                     operation.command_dispatched = True
@@ -1183,7 +1183,7 @@ class CommandExecutor:
                     operation.error = None
                     if not operation.commissioning and (
                         operation.macro_id.startswith("home_")
-                        or operation.macro_id == "neptune_3_axis_orbital_dance"
+                        or operation.macro_id in DANCE_MACRO_IDS
                     ):
                         for axis in operation.observed_axes:
                             self.homed_axes.add(axis)

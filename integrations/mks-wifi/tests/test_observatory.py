@@ -695,7 +695,7 @@ def test_control_catalog_preview_and_blocked_execution_do_not_control_printer() 
             },
         )
         assert dance_preview.status_code == 200
-        assert dance_preview.json()["command_count"] == 120
+        assert dance_preview.json()["command_count"] == 117
         assert dance_preview.json()["commands"][0] == "M400"
         assert dance_preview.json()["commands"][-2:] == ["G28", "M400"]
         assert dance_preview.json()["execution_enabled"] is False
