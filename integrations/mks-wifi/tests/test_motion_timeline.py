@@ -172,10 +172,11 @@ def test_external_temperature_target_change_is_persisted_once(tmp_path) -> None:
             },
         }
 
+    start = datetime.now(UTC) - timedelta(days=1)
     first, changed, repeat = (
-        "2026-11-02T12:00:00+00:00",
-        "2026-11-02T12:00:02+00:00",
-        "2026-11-02T12:00:04+00:00",
+        start.isoformat(),
+        (start + timedelta(seconds=2)).isoformat(),
+        (start + timedelta(seconds=4)).isoformat(),
     )
     timeline.record_snapshot(poll(first, 0))
     timeline.record_snapshot(poll(changed, 200))
@@ -195,8 +196,9 @@ def test_dashboard_temperature_target_change_correlates_to_command_without_claim
     tmp_path,
 ) -> None:
     timeline = MotionTimeline(tmp_path / "timeline.sqlite3")
-    base = "2026-11-02T12:00:00+00:00"
-    observed = "2026-11-02T12:00:02+00:00"
+    start = datetime.now(UTC) - timedelta(days=1)
+    base = start.isoformat()
+    observed = (start + timedelta(seconds=2)).isoformat()
 
     def snapshot(at: str, target: float) -> dict:
         return {

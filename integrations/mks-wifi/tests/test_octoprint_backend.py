@@ -27,6 +27,8 @@ class StubBackend(OctoPrintBackend):
         self.calls.append(endpoint)
         if self.disconnected:
             raise OctoPrintError("OctoPrint disconnected")
+        if endpoint == "/api/plugin/neptune_layer_inspection":
+            raise OctoPrintError("Optional inspection plugin unavailable")
         if endpoint == "/api/version":
             return {"server": "1.11.0"}
         if endpoint == "/api/connection":
