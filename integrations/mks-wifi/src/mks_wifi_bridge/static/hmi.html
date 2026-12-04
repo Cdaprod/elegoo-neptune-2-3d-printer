@@ -68,9 +68,11 @@ body:has(#view-controls.active) nav button,body:has(#view-models.active) nav but
 #model-tools label{display:block;margin:5px 0;font-size:12px}#model-tools select{max-width:100%}#model-tools button{min-height:40px;font-size:12px;margin:3px 0;width:100%}
 .operations-context{display:none!important}#app.operations-menu nav>[data-go]{display:none}#app.operations-menu nav>.operations-context{display:block!important}#app.operations-menu nav button{min-width:0;min-height:38px;font-size:13px;padding:4px 10px}#app.operations-menu nav .operations-back{flex:.8;color:#92cbe9}
 
+
 /* Independent archive filters; collection choice remains separate from type/status/sort. */
 /* One appliance toolbar and one artifact lane; no stacked gallery rows. */
 #view-models{grid-template-rows:42px minmax(0,1fr);min-height:0;overflow:hidden}#view-models .models-head{gap:5px;position:relative;justify-content:space-between;flex-wrap:nowrap}#view-models .models-head>select,#view-models .models-head>input{flex:1;min-width:0;width:0;font-size:12px;min-height:38px}#view-models #gallery-quick{flex:1.4}#view-models #model-filter{flex:1.2}.gallery-actions{position:relative;flex:none;z-index:25}.gallery-actions summary{list-style:none;cursor:pointer;padding:8px 15px;border:1px solid #35536c;border-radius:8px;background:#112a42;font-size:20px}.gallery-action-menu{position:absolute;right:0;top:100%;width:230px;max-height:calc(100dvh - 145px);overflow-y:auto;overscroll-behavior:contain;padding:8px;display:grid;gap:6px;background:#102437;border:1px solid #35536c;border-radius:8px;box-shadow:0 8px 20px #0008}.gallery-actions:not([open]) .gallery-action-menu{display:none}#view-models .gallery-action-menu #sd-import-status{max-width:none}#view-models .gallery-action-menu button{width:100%;min-height:36px;text-align:left}#view-models #models{min-height:0;overflow-x:auto;overflow-y:hidden}#view-models .models-head{min-height:0;max-width:100%}#view-models .models-head>select,#view-models .models-head>input{max-width:100%}@media(max-width:900px){#view-models .models-head>select{font-size:10px;padding:3px}#view-models #gallery-sort{flex:.8}#view-models #model-filter{flex:.8}}</style>
+
 <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>

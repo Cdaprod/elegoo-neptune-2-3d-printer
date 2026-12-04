@@ -97,8 +97,10 @@ const fs=require('node:fs');
   });
   for(const axis of ['x','y','z'])for(const direction of ['negative','positive']){
    const request=ops.waitForRequest(r=>r.url().endsWith('/api/control/execute'));
+
    await ops.locator(`#control-cards .axis-direction[data-macro-id="jog_${axis}_${direction}"]`).click();
    const payload=(await request).postDataJSON();assert.equal(payload.macro_id,`jog_${axis}_${direction}`);
+
    assert.equal(Number(payload.parameters.distance_mm),direction==='negative'?-1:1);
    assert.ok(payload.parameters.feed_mm_min<=120,'Shared feed respects Z bounds');
   }
@@ -129,6 +131,7 @@ const fs=require('node:fs');
   }
   await gesture.detach();
   const card=ops.locator('[data-macro-id=motors_enable]');
+
   // The catalog can recreate its tiles between separate Playwright calls.
   // Observe geometry atomically in the browser after the new tile is laid out.
   async function motorGeometry(){
@@ -153,6 +156,7 @@ const fs=require('node:fs');
   // Assert the original tile returns, rather than sampling a transient hidden state.
   const afterHeight=(await motorGeometry()).height;
   assert.ok(Math.abs(afterHeight-cardHeight)<1,'Execution must not resize cards');
+
   await card.getByText('Preview operation',{exact:true}).click();
   await ops.locator('#execute-dialog[open]').waitFor();
   assert.equal(await ops.locator('#execute-dialog input[type=checkbox]').count(),0);
