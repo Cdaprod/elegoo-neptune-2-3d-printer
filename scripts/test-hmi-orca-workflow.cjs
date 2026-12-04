@@ -2,6 +2,7 @@
  * All submission records below are simulated. This test never sends printer writes. */
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
+const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
 
 (async()=>{
  const browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader']});
@@ -21,6 +22,8 @@ const assert=require('node:assert/strict');
    ?route.fulfill({status:503,json:{detail:'Transient read failure'}})
    :route.fulfill({json:{items:emptyQueue?[]:stages,usb_delivery_enabled:true}}));
   await page.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:controlsEnabled}}));
+  await page.route('**/api/fabrication/inspection/capabilities',route=>route.fulfill({json:{scheduled_pause:false,automatic_parking:false}}));
+  await page.route('**/api/fabrication/artifacts/*/layers',route=>route.fulfill({json:{layer_count:366,scheme:'orca'}}));
   await page.route('**/api/fabrication/artifacts/*/thumbnail',route=>route.fulfill({status:404,body:'No preview'}));
   await page.route('**/api/fabrication/library/executables',route=>route.fulfill({json:{items:[
    {sha256:executable,filename,ingested_at:'2026-12-01T19:00:00Z',source_packages:[{source_sha256:packageSha,plate:'1'}]},
@@ -37,7 +40,7 @@ const assert=require('node:assert/strict');
     progress_percent:{status:'unavailable'},elapsed_seconds:{status:'unavailable'}},
    telemetry:{nozzle_temperature:{status:'available',value:25},bed_temperature:{status:'available',value:24}}
   }}));
-  await page.goto('http://127.0.0.1:8000/hmi',{waitUntil:'domcontentloaded'});
+  await page.goto(base+'/hmi',{waitUntil:'domcontentloaded'});
   await page.locator('nav [data-go="print-bay"]').click();
   const bay=page.frameLocator('#print-bay-frame');
   await bay.locator('#archive-stage-cards .incoming-queue-item').first().waitFor();
@@ -67,13 +70,13 @@ const assert=require('node:assert/strict');
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
   assert.match(await bay.locator('#review-title').innerText(),/V010/);
-  assert.equal(await bay.locator('[data-review-check]').count(),4);
+  assert.equal(await bay.locator('#review-inspection-enabled').isChecked(),true);
+  assert.equal(await bay.locator('[data-review-check]').count(),0);
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
-  for(const check of await bay.locator('[data-review-check]').all())await check.check();
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Review does not bypass disabled execution controls');
   const reviewGeometry=await bay.locator('body').evaluate(()=>{
    const root=document.querySelector('main').getBoundingClientRect();
-   const selectors=['#incoming-review-flow','#review-checks','#review-confirm','#review-back'];
+   const selectors=['#incoming-review-flow','#review-inspection-enabled','#review-confirm','#review-back'];
    return {viewport:[innerWidth,innerHeight],scroll:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],
     controls:selectors.map(selector=>{const b=document.querySelector(selector).getBoundingClientRect();return {selector,x:b.x,y:b.y,right:b.right,bottom:b.bottom};}),
     root:{left:root.left,top:root.top,right:root.right,bottom:root.bottom}};
@@ -84,29 +87,21 @@ const assert=require('node:assert/strict');
    control.x>=reviewGeometry.root.left-3&&control.right<=reviewGeometry.root.right+3&&
    control.y>=reviewGeometry.root.top-3&&control.bottom<=reviewGeometry.root.bottom+3,
    'Review control clipped '+JSON.stringify(control));
-  const cards=await bay.locator('.review-check').evaluateAll(labels=>labels.map(label=>{
-   const rect=element=>{const b=element.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height};};
-   return {card:rect(label),children:[...label.querySelectorAll('input,strong,small')].map(rect)};
-  }));
-  for(const {card,children} of cards){
-   assert.ok(card.height>=44,'Readiness touch target too short '+JSON.stringify(card));
-   for(const child of children)assert.ok(child.top>=card.top-1&&child.bottom<=card.bottom+1&&child.left>=card.left-1&&child.right<=card.right+1,'Readiness content escapes card '+JSON.stringify({card,child}));
-  }
-  for(let i=0;i<cards.length;i++)for(let j=i+1;j<cards.length;j++){
-   const a=cards[i].card,b=cards[j].card;
-   assert.ok(a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1,'Readiness cards overlap');
-  }
   assert.equal(await bay.locator('.incoming-head').isVisible(),false,'Review must reclaim queue space');
   if(process.env.HMI_SCREENSHOT_DIR){
    const fs=require('node:fs');fs.mkdirSync(process.env.HMI_SCREENSHOT_DIR,{recursive:true});
    await page.screenshot({path:process.env.HMI_SCREENSHOT_DIR+'/hmi-print-review-1280x400.png'});
   }
-  assert.deepEqual(writes,[],'Review and readiness checkboxes must not contact the printer');
+  assert.deepEqual(writes,[],'Review and inspection selection must not contact the printer');
   await bay.locator('#review-back').click();
   await bay.locator('#incoming-selection[data-step="selection"]').waitFor();
-  await bay.locator('#archive-stage-cards .incoming-queue-item').nth(1).click();
+  if(await bay.locator('#archive-stage-cards .incoming-queue-item').count()<2){
+   await bay.locator('#incoming-next').click();
+   await bay.locator('#archive-stage-cards .incoming-queue-item').first().click();
+  }else await bay.locator('#archive-stage-cards .incoming-queue-item').nth(1).click();
   assert.match(await bay.locator('#incoming-title').innerText(),/Legacy/);
   assert.match(await bay.locator('#incoming-provenance').innerText(),/unverified/i);
+  if(await bay.locator('#incoming-prev').isEnabled())await bay.locator('#incoming-prev').click();
   await bay.locator('#archive-stage-cards .incoming-queue-item').first().click();
   assert.match(await bay.locator('#incoming-title').innerText(),/V010/);
   await bay.locator('#bay-mode-archive').click();
@@ -123,7 +118,8 @@ const assert=require('node:assert/strict');
   await bay.locator('#refresh-candidates').click();
   await bay.locator('#bay-mode-incoming').click();
   await bay.locator('#archive-error:not([hidden])').waitFor();
-  assert.equal(await bay.locator('#archive-stage-cards .incoming-queue-item').count(),2,'Transient failure discarded queue');
+  assert.equal(await bay.locator('#archive-stage-cards .incoming-queue-item').count(),1,'Transient failure discarded visible queue item');
+  assert.match(await bay.locator('#incoming-page').innerText(),/1 \/ 2/,'Transient failure discarded queued pages');
   assert.equal(await bay.locator('#incoming-actions .primary').isDisabled(),true);
   failStageRefresh=false;
   controlsEnabled=true;
@@ -131,7 +127,7 @@ const assert=require('node:assert/strict');
   await bay.locator('#incoming-actions .primary:enabled').waitFor({timeout:12000});
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
-  for(const check of await bay.locator('[data-review-check]').all())await check.check();
+  await bay.locator('#review-inspection-enabled').uncheck();
   await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   controlsEnabled=false;
   await bay.locator('#review-confirm:disabled').waitFor({timeout:12000});
@@ -186,7 +182,7 @@ const assert=require('node:assert/strict');
   await bay.locator('#archive-stage-cards .incoming-queue-item').first().waitFor({timeout:12000});
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
-  for(const check of await bay.locator('[data-review-check]').all())await check.check();
+  await bay.locator('#review-inspection-enabled').uncheck();
   await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   assert.deepEqual(stageWrites,[],'Readiness acknowledgment alone must not start printing');
   page.once('dialog',dialog=>dialog.accept());
@@ -201,7 +197,12 @@ const assert=require('node:assert/strict');
   inspection.on('pageerror',error=>inspectionErrors.push(error.message));
   const digest='e'.repeat(40),path='verified-local.gcode';
   let liveState='printing',liveIdentity=true;
-  await inspection.route('**/api/fabrication/staging/queue',route=>route.fulfill({json:{items:[],usb_delivery_enabled:true}}));
+  const pagingStages=Array.from({length:8},(_,i)=>({
+   id:String(i+1).repeat(32),sha256:String(i+1).repeat(64),filename:'Fixture '+(i+1)+'.gcode',
+   created_at:'2026-12-'+String(12-i).padStart(2,'0')+'T00:00:00Z',status:'delivered_octoprint_local'
+  }));
+  await inspection.route('**/api/fabrication/staging/queue',route=>route.fulfill({json:{items:pagingStages,usb_delivery_enabled:true}}));
+  await inspection.route('**/api/fabrication/library/executables',route=>route.fulfill({json:{items:pagingStages.map(item=>({...item,ingested_at:item.created_at,source_packages:[]}))}}));
   await inspection.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:true}}));
   await inspection.route('**/api/printer/status',route=>route.fulfill({json:{
    stale:false,data_age_seconds:0,connection:{connected:true,transport:'OctoPrint API'},
@@ -215,11 +216,48 @@ const assert=require('node:assert/strict');
    liveState=body.operation==='pause'?'paused':'printing';
    return route.fulfill({json:{accepted:true,verified_complete:false}});
   });
-  await inspection.goto('http://127.0.0.1:8000/print-bay?presentation=hmi');
+  await inspection.route('**/api/fabrication/inspection/active',route=>route.fulfill({json:{
+   available:true,filename:path,automatic_parking:true,current_layer:12,layer_count:165,
+   scheduled_after_layers:[20],service:{filename:path,available_modes:['inspection','cleaning','maintenance'],resume_blocked:false}
+  }}));
+  await inspection.goto(base+'/print-bay?presentation=hmi');
   const action=inspection.locator('#inspection-action');
   await inspection.locator('#inspection-action:enabled').waitFor();
-  assert.match(await action.innerText(),/Pause for inspection/);
+  assert.equal(await action.innerText(),'Pause');
   assert.deepEqual(inspectionWrites,[]);
+  const queue=inspection.locator('#archive-stage-cards');
+  await inspection.locator('#incoming-next:enabled').waitFor();
+  const firstQueue=await queue.innerText();
+  await inspection.locator('#incoming-next').click();
+  assert.notEqual(await queue.innerText(),firstQueue);
+  await inspection.locator('#incoming-prev').click();
+  assert.equal(await queue.innerText(),firstQueue);
+  await inspection.locator('#bay-mode-archive').click();
+  await inspection.locator('#archive-next:enabled').waitFor();
+  const firstArchive=await inspection.locator('#candidate-list').innerText();
+  await inspection.locator('#archive-next').click();
+  assert.notEqual(await inspection.locator('#candidate-list').innerText(),firstArchive);
+  await inspection.locator('#archive-prev').click();
+  assert.equal(await inspection.locator('#candidate-list').innerText(),firstArchive);
+  const panes=await inspection.locator('#candidate-list').evaluate(el=>({
+   width:el.scrollWidth,clientWidth:el.clientWidth,height:el.scrollHeight,clientHeight:el.clientHeight
+  }));
+  assert.ok(panes.width<=panes.clientWidth+2&&panes.height<=panes.clientHeight+2,JSON.stringify(panes));
+  await inspection.locator('#bay-mode-incoming').click();
+  const menu=inspection.locator('#inspection-schedule-menu');
+  await menu.waitFor({state:'visible'});
+  await menu.locator('summary').click();
+  const geometry=await menu.locator('.schedule-options').evaluate(el=>{
+   const bounds=node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:r.height};};
+   return {width:innerWidth,height:innerHeight,box:bounds(el),
+    scroll:[el.scrollWidth,el.clientWidth,el.scrollHeight,el.clientHeight],
+    actions:[...el.querySelectorAll('button,input')].filter(n=>n.getClientRects().length).map(bounds)};
+  });
+  assert.ok(geometry.box.left>=0&&geometry.box.right<=geometry.width+1&&geometry.box.bottom<=geometry.height+1,JSON.stringify(geometry));
+  assert.ok(geometry.scroll[0]<=geometry.scroll[1]+1&&geometry.scroll[2]<=geometry.scroll[3]+1,JSON.stringify(geometry));
+  for(const action of geometry.actions)assert.ok(action.height>=43&&action.bottom<=geometry.height+1,JSON.stringify(action));
+  await menu.locator('summary').click();
+  assert.deepEqual(inspectionWrites,[],'Opening pause options is read-only');
   inspection.once('dialog',dialog=>dialog.dismiss());
   await action.click();
   assert.deepEqual(inspectionWrites,[]);

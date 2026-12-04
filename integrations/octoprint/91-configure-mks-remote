@@ -35,7 +35,7 @@ config_path = config_dir / "config.yaml"
 
 # Install the packaged, single-file read-only terminal bridge atomically to
 # the persistent user plugin directory before OctoPrint starts.
-for plugin_name in ("neptune_terminal", "neptune_sd_read"):
+for plugin_name in ("neptune_terminal", "neptune_sd_read", "neptune_layer_inspection"):
     plugin_source = Path("/opt/neptune-plugins") / (plugin_name + ".py")
     plugin_path = config_dir / "plugins" / (plugin_name + ".py")
     plugin_path.parent.mkdir(parents=True, exist_ok=True)

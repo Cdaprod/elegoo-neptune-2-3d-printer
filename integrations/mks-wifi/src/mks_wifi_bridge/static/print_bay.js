@@ -5,6 +5,41 @@ const $ = id => document.getElementById(id);
 const text = (tag, value) => {const e=document.createElement(tag);e.textContent=value;return e;};
 let projects=[], artifacts=[], selectedPlate=null, views=[], generation=0, worker={online:false}, jobs=[], renderKey=null, refreshing=false, deliveryInFlight=false;
 let packageFilter='';
+const hmiMode=document.body.classList.contains('hmi');
+const pages={incoming:0,archive:0,cad:0};
+if(hmiMode)$('bay-mode-switch').insertBefore($('message'),$('inspection-action'));
+function pageSize(kind){
+ if(kind==='incoming')return Math.max(1,Math.floor((innerHeight-152)/54));
+ if(kind==='archive')return Math.max(2,Math.min(4,Math.floor((innerWidth-30)/250)));
+ return Math.max(1,Math.min(3,Math.floor((innerWidth-550)/210)));
+}
+function pageItems(kind,items){
+ if(!hmiMode)return items;
+ const size=pageSize(kind),count=Math.max(1,Math.ceil(items.length/size));
+ pages[kind]=Math.min(Math.max(0,pages[kind]),count-1);
+ $(kind+'-pager').hidden=count<=1;
+ $(kind+'-page').textContent=(pages[kind]+1)+' / '+count;
+ $(kind+'-prev').disabled=pages[kind]===0;
+ $(kind+'-next').disabled=pages[kind]===count-1;
+ return items.slice(pages[kind]*size,(pages[kind]+1)*size);
+}
+for(const kind of Object.keys(pages))for(const [suffix,delta] of [['prev',-1],['next',1]]){
+ $(kind+'-'+suffix).onclick=()=>{
+  pages[kind]+=delta;
+  if(kind==='incoming'&&stageSnapshot){archiveStageKey='';renderArchiveStages(stageSnapshot,stageCapabilities);}
+  if(kind==='archive'){candidateKey='';renderCachedCandidates();}
+  if(kind==='cad'){renderKey=null;renderPlates();}
+ };
+}
+function renderCachedCandidates(){
+ if(candidateRows!==null)paintCandidates(candidateRows);
+}
+window.addEventListener('resize',()=>{
+ if(!hmiMode)return;
+ if(document.body.dataset.workspace==='incoming'&&stageSnapshot){archiveStageKey='';renderArchiveStages(stageSnapshot,stageCapabilities);}
+ if(document.body.dataset.workspace==='archive'){candidateKey='';renderCachedCandidates();}
+ if(document.body.dataset.workspace==='cad'){renderKey=null;renderPlates();}
+});
 let presentationActive=window.parent===window||new URLSearchParams(location.search).get('presentation')!=='hmi';
 function setBayMode(mode){
  if(!document.body.classList.contains('hmi'))return;
@@ -21,7 +56,7 @@ window.addEventListener('message',event=>{
  if(event.data?.type==='neptune:focus-package'){
   const sha=event.data.sha256;
   if(typeof sha==='string'&&/^[0-9a-f]{64}$/.test(sha)){
-   packageFilter=sha;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
+   packageFilter=sha;pages.archive=0;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
   }
   return;
  }
@@ -38,7 +73,7 @@ async function api(path, body) {
   const r=await fetch('/api/manufacturing'+path, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!r.ok){let j;try{j=await r.json();}catch{}const error=Error(j?.detail||`Request failed (${r.status})`);error.status=r.status;throw error;}return r.json();
 }
-function message(value){$('message').textContent=value;}
+function message(value){$('message').textContent=value;$('message').title=value;}
 function project(){return projects.find(p=>p.name===$('projects').value);}
 function fileUrl(a,name){return `/api/manufacturing/artifacts/${a.id}/files/${encodeURIComponent(name)}`;}
 function mesh(buffer){
@@ -79,12 +114,13 @@ function stateFor(plate){return preparationState(project(),plate,artifacts,jobs,
 function selected(){return project()?.plates.find(p=>p.name===selectedPlate);}
 function renderPlates(){
   const p=project();$('empty').hidden=!!p;$('selected').hidden=!p;$('build-details').hidden=!p;
-  if(!p){dispose();$('plates').replaceChildren();$('selected').hidden=true;renderKey=null;return;}
+  if(!p){dispose();$('plates').replaceChildren();$('selected').hidden=true;$('cad-pager').hidden=true;renderKey=null;return;}
   $('project-name').textContent=p.name;$('repository').textContent=p.repository;
   const key=JSON.stringify([p.name,p.source,selectedPlate,artifacts.map(a=>[a.id,a.fresh,a.staged])]);
   if(key!==renderKey){
     renderKey=key;dispose();$('plates').replaceChildren();
-    for(const plate of p.plates){
+    const visible=pageItems('cad',p.plates);$('plates').style.setProperty('--page-columns',String(Math.max(1,visible.length)));
+    for(const plate of visible){
       const state=stateFor(plate),a=state.artifact||artifacts.find(a=>a.project===p.name&&a.plate===plate.name);
       const card=text('div','');card.className='plate'+(plate.name===selectedPlate?' selected':'');card.tabIndex=0;card.setAttribute('role','button');card.setAttribute('aria-label','Select '+plate.name);card.dataset.plate=plate.name;
       const canvas=document.createElement('canvas');canvas.setAttribute('aria-label',plate.name+' interactive 3D preview');card.append(canvas,text('h3',plate.name));
@@ -144,7 +180,7 @@ async function queue(action){
   try{await api(`/projects/${encodeURIComponent(project().name)}/jobs`,{plate:selectedPlate,action});message('Preparation queued. This plate will become ready automatically.');await refresh();}catch(e){message(e.message);}
 }
 $('login').onsubmit=async e=>{e.preventDefault();try{const r=await fetch('/api/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:$('token').value})});if(!r.ok)throw Error('Sign-in failed');$('token').value='';$('login').hidden=true;message('Signed in');refreshWorkspace();}catch(e){message(e.message);}};
-$('projects').onchange=()=>{selectedPlate=project()?.plates[0]?.name;renderPlates();renderArtifacts();};$('refresh').onclick=refresh;
+$('projects').onchange=()=>{pages.cad=0;selectedPlate=project()?.plates[0]?.name;renderPlates();renderArtifacts();};$('refresh').onclick=refresh;
 $('retry').onclick=()=>queue('build-slice-stage');$('deploy').onclick=()=>artifactAction('deploy');$('export-sd').onclick=()=>artifactAction('export-sd');
 for(const button of document.querySelectorAll('[data-action]'))button.onclick=()=>queue(button.dataset.action);
 $('inventory-panel').addEventListener('toggle',async e=>{if(e.target.open)try{const rows=await api('/inventory');$('inventory').replaceChildren(...rows.map(r=>text('p',`${r.root}/${r.file} · ${r.status}`)));if(!rows.length)$('inventory').textContent='No inventory roots configured or no candidate files found.';}catch(err){message(err.message);}});
@@ -168,8 +204,46 @@ let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[];
 let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
 let reviewStageId='',reviewStageSha='',reviewStep='selection',reviewError='';
+let inspectionCapability=null,reviewLayerMetadata=null,reviewLayerError='';
 let lastParentTelemetry=0;
 let inspectionSnapshot=null,inspectionReceivedAt=0,inspectionBusy=false;
+let activeCheckpoint=null,activeCheckpointAt=0,activeCheckpointLoading=false;
+function paintCheckpoint(){
+ const menu=$('inspection-schedule-menu'),job=inspectionJob(inspectionSnapshot);
+ const live=$('live-job');
+ const active=job&&activeCheckpoint?.available===true&&
+   activeCheckpoint.filename===job.path&&activeCheckpoint.automatic_parking===true;
+ const service=job&&activeCheckpoint?.service?.filename===job.path?activeCheckpoint.service:null;
+ const modes=service?.available_modes||[];
+ const selectable=job?.operation==='pause'&&modes.length>0;
+ menu.hidden=!(job?.operation==='pause'&&(active||selectable));
+ if(menu.hidden)menu.open=false;
+ $('inspection-layer-actions').hidden=!active;
+ $('inspection-service-actions').hidden=!selectable;
+ for(const button of document.querySelectorAll('[data-pause-mode]')){
+  button.disabled=inspectionBusy||!modes.includes(button.dataset.pauseMode);
+ }
+ if(job?.operation==='resume'&&service?.resume_blocked){
+  $('inspection-action').disabled=true;
+  $('inspection-action').textContent='Resume blocked';
+  $('inspection-action').title='Parking/restoration unverified; cancel or recover locally';
+ }
+ if(active){
+  const next=activeCheckpoint.scheduled_after_layers?.join(', ')||'none';
+  live.textContent=(live.dataset.base||live.textContent)+' · layer '+activeCheckpoint.current_layer+'/'+activeCheckpoint.layer_count+
+   ' · checkpoint '+next+(activeCheckpoint.pause_reason?' · '+activeCheckpoint.pause_reason.replaceAll('_',' '):'');
+  $('inspection-specific-layer').max=String(activeCheckpoint.layer_count-1);
+ }else if(live.dataset.base)live.textContent=live.dataset.base;
+}
+async function refreshCheckpoint(){
+ if(activeCheckpointLoading||Date.now()-activeCheckpointAt<8000)return;
+ const job=inspectionJob(inspectionSnapshot);
+ if(!job){activeCheckpoint=null;paintCheckpoint();return;}
+ activeCheckpointLoading=true;activeCheckpointAt=Date.now();
+ try{const response=await fetch('/api/fabrication/inspection/active',{credentials:'same-origin',cache:'no-store'});
+  activeCheckpoint=response.ok?await response.json():null;
+ }catch{activeCheckpoint=null;}finally{activeCheckpointLoading=false;paintCheckpoint();}
+}
 function inspectionJob(snapshot){
  const telemetry=snapshot?.telemetry||{}, identity=telemetry.content_identity;
  const file=identity?.value, state=telemetry.printer_state?.value;
@@ -184,14 +258,37 @@ function inspectionJob(snapshot){
 function paintInspection(){
  const button=$('inspection-action'),job=inspectionJob(inspectionSnapshot);
  button.hidden=!job;
- if(!job){button.disabled=true;return;}
+ if(!job){button.disabled=true;$('inspection-schedule-menu').hidden=true;$('inspection-schedule-menu').open=false;return;}
  button.dataset.operation=job.operation;
- button.textContent=job.operation==='resume'?'Resume after inspection':'Pause for inspection';
+ const service=activeCheckpoint?.service?.filename===job.path?activeCheckpoint.service:null;
+ button.textContent=job.operation==='resume'?'Resume':'Pause';
+ if(service?.resume_blocked&&job.operation==='resume')button.textContent='Resume blocked';
  button.title=job.path+' · manual control of the verified local print';
  button.disabled=inspectionBusy||stageCapabilities?.enabled!==true||
-   inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000>5;
+   inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000>5||
+   (job.operation==='resume'&&service?.resume_blocked===true);
+ refreshCheckpoint();
 }
-async function inspectPrint(){
+async function editCheckpoint(command,afterLayer){
+ const active=activeCheckpoint,job=inspectionJob(inspectionSnapshot);
+ if(!active?.available||!job||active.filename!==job.path||inspectionBusy)return;
+ if(command==='schedule'&&(!Number.isInteger(afterLayer)||
+    afterLayer<=active.current_layer||afterLayer>=active.layer_count)){
+  message('Choose a layer after the current one and before the final layer');return;
+ }
+ inspectionBusy=true;paintInspection();
+ try{
+  const response=await fetch('/api/fabrication/inspection/active',{method:'POST',credentials:'same-origin',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({command,stage_id:active.stage_id,after_layer:afterLayer})});
+  const result=await response.json().catch(()=>({}));if(!response.ok)throw Error(result.detail||'Checkpoint update failed');
+  message(command==='clear'?'Scheduled pause cleared':'Pause scheduled after layer '+afterLayer);
+  activeCheckpointAt=0;await refreshCheckpoint();$('inspection-schedule-menu').open=false;
+ }catch(error){message(error.message);}finally{inspectionBusy=false;paintInspection();}
+}
+$('inspection-next-layer').onclick=()=>editCheckpoint('schedule',(activeCheckpoint?.current_layer||0)+1);
+$('inspection-set-layer').onclick=()=>editCheckpoint('schedule',Number($('inspection-specific-layer').value));
+$('inspection-clear').onclick=()=>editCheckpoint('clear');
+async function inspectPrint(mode=null){
  const displayed=inspectionJob(inspectionSnapshot);
  if(!displayed||inspectionBusy||$('inspection-action').disabled)return;
  inspectionBusy=true;paintInspection();
@@ -202,15 +299,19 @@ async function inspectPrint(){
   if(!fresh||fresh.path!==displayed.path||fresh.digest!==displayed.digest||fresh.operation!==displayed.operation)
    throw Error('Active job or printer state changed; review telemetry again');
   const action=fresh.operation==='pause'?'PAUSE':'RESUME';
-  if(!confirm(action+' current verified print: '+fresh.path+'? Confirm you are attending the printer and the power switch is reachable.'+(action==='RESUME'?' Confirm inspection is complete and travel is clear.':' Wait for motion to stop before inspection.')))return;
-  const result=await fetch('/api/octoprint/control',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:fresh.operation,confirmation:'CONFIRM '+action,attended:true,power_switch_reachable:true,expected_job:{path:fresh.path,digest:fresh.digest}})});
+  if(mode&&fresh.operation!=='pause')throw Error('Service mode requires a running print');
+  if(!confirm(action+(mode?' · '+mode:'')+' current verified print: '+fresh.path+'? Confirm you are attending the printer and the power switch is reachable.'+(action==='RESUME'?' Confirm inspection is complete and travel is clear.':' Wait for motion to stop before inspection.')))return;
+  const result=await fetch('/api/octoprint/control',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:fresh.operation,confirmation:'CONFIRM '+action,attended:true,power_switch_reachable:true,expected_job:{path:fresh.path,digest:fresh.digest},...(mode?{pause_mode:mode}:{})})});
   const data=await result.json().catch(()=>({}));
   if(!result.ok||data.accepted!==true)throw Error(data.detail||'Inspection control not confirmed');
   message(action+' request accepted · wait for observed printer state');
  }catch(error){message(error.message+' · inspect printer state before retrying');}
  finally{inspectionBusy=false;inspectionSnapshot=null;paintInspection();refreshLiveJob();}
 }
-$('inspection-action').onclick=inspectPrint;
+$('inspection-action').onclick=()=>inspectPrint();
+for(const button of document.querySelectorAll('[data-pause-mode]')){
+ button.onclick=()=>{ $('inspection-schedule-menu').open=false;inspectPrint(button.dataset.pauseMode); };
+}
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
 
 function reviewStage(){
@@ -229,32 +330,62 @@ function paintReview(){
  $('review-title').textContent=item.filename;
  $('review-title').title=item.filename;
  $('review-artifact').textContent='Exact G-code · SHA-256 '+item.sha256.slice(0,20)+' · '+item.status.replaceAll('_',' ');
+ const wantsInspection=$('review-inspection-enabled').checked;
+ $('review-inspection-mode').hidden=!wantsInspection;
+ $('review-inspection-layer').hidden=!wantsInspection||$('review-inspection-mode').value!=='specified';
+ const layer=Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value);
+ const validLayer=!!reviewLayerMetadata&&Number.isInteger(layer)&&layer>=1&&layer<reviewLayerMetadata.layer_count;
+ const inspectionReady=inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
+ $('review-inspection-status').textContent=!wantsInspection
+  ?reviewLayerMetadata?.layer_count===1?'Single layer · finish normally':'Uninterrupted print'
+  :reviewLayerError||
+  (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
+   !inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
+ $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
  const monitoring=reviewStep==='monitoring';
  $('review-checks').hidden=monitoring;
+ $('review-checks').textContent=wantsInspection
+  ?'The complete original G-code remains archived. A scheduled checkpoint pauses after the selected layer and waits for your Resume or Cancel action.'
+  :'This job will print continuously. Pause, Resume and Cancel remain available during execution.';
  $('review-monitor').hidden=!monitoring;
  $('review-confirm').hidden=monitoring;
  $('review-back').textContent=monitoring?'Back to queue':'Back to selection';
- const checked=[...document.querySelectorAll('[data-review-check]')].every(input=>input.checked);
  const controlsAvailable=stageCapabilities?.enabled===true;
  const deliveryAvailable=item.status==='delivered_octoprint_local'||stageSnapshot?.usb_delivery_enabled===true;
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
  const authorized=controlsAvailable&&deliveryAvailable&&validStatus;
- $('review-confirm').disabled=monitoring||stageActionInFlight||!checked||!authorized;
+ $('review-confirm').disabled=monitoring||stageActionInFlight||!authorized||(wantsInspection&&!inspectionReady);
+ $('review-readiness').dataset.tone=authorized&&!reviewError&&(!wantsInspection||inspectionReady)&&!monitoring?'ready':'warning';
+ $('review-confirm').textContent=wantsInspection&&inspectionReady?'Start · inspect after layer '+layer:'Confirm & Start Print';
  $('review-readiness').textContent=monitoring
   ?'Start requested · verify live printer telemetry'
   :reviewError||(!controlsAvailable
     ?'OctoPrint operator controls are disabled · review remains available'
     :!deliveryAvailable?'OctoPrint delivery is unavailable'
     :!validStatus?'Stage is no longer eligible for starting'
-    :!checked?'Confirm all four physical readiness checks'
+    :wantsInspection&&!inspectionReady?'Layer inspection is unavailable; disable it for an uninterrupted print'
     :'Ready for explicit physical start confirmation');
 }
 function openReview(item){
  if(!item||!['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status))return;
  reviewStageId=item.id;reviewStageSha=item.sha256;reviewStep='review';reviewError='';
+ inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';
+ $('review-inspection-enabled').checked=true;$('review-inspection-mode').value='first';$('review-inspection-layer').value='1';
  selectedStageId=item.id;resetReviewChecks();
  archiveStageKey='';
  renderArchiveStages(stageSnapshot,stageCapabilities);
+ Promise.all([
+  fetch('/api/fabrication/inspection/capabilities',{credentials:'same-origin',cache:'no-store'}),
+  fetch('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers',{credentials:'same-origin',cache:'no-store'})
+ ]).then(async ([capabilities,layers])=>{
+  const cap=await capabilities.json(),meta=await layers.json();
+  if(reviewStageId!==item.id||reviewStageSha!==item.sha256)return;
+  inspectionCapability=capabilities.ok?cap:null;
+  reviewLayerMetadata=layers.ok?meta:null;
+  reviewLayerError=layers.ok?'':meta.detail||'Layer metadata unavailable';
+  if(layers.ok&&meta.layer_count===1)$('review-inspection-enabled').checked=false;
+  $('review-inspection-layer').max=String(Math.max(1,(meta.layer_count||1)-1));paintReview();
+ }).catch(()=>{if(reviewStageId===item.id){reviewLayerError='Layer metadata unavailable';paintReview();}});
 }
 function closeReview(){
  reviewStageId='';reviewStageSha='';reviewStep='selection';reviewError='';
@@ -284,7 +415,10 @@ async function submitReviewedPrint(){
    const delivered=await postStageAction(stageId,'deliver',{confirmation:'DELIVER '+stageId,compatibility_acknowledged:true});
    if(delivered.selected||delivered.print_started)throw Error('Unexpected delivery side effect; inspect printer state');
   }else if(status!=='delivered_octoprint_local')throw Error('Submission no longer eligible for physical start');
-  await postStageAction(stageId,'start',{confirmation:'START '+stageId});
+  const enabled=$('review-inspection-enabled').checked;
+  const afterLayer=enabled?Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value):null;
+  await postStageAction(stageId,'start',{confirmation:'START '+stageId,
+   inspection:{enabled,after_layer:afterLayer}});
   reviewStep='monitoring';
   message('Start request accepted. Physical print activity is not yet verified; supervise the first layer.');
  }catch(error){
@@ -299,7 +433,10 @@ async function submitReviewedPrint(){
 $('review-back').onclick=closeReview;
 $('review-confirm').onclick=submitReviewedPrint;
 for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.addEventListener('change',()=>{reviewError='';paintReview();});
+for(const control of ['review-inspection-enabled','review-inspection-mode','review-inspection-layer'])
+ $(''+control).addEventListener('change',()=>{reviewError='';paintReview();});
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad');}
+let candidateRows=null;
 async function refreshExecutableCandidates(){
  if(!archiveActive()||candidatesRefreshing||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
  candidatesRefreshing=true;
@@ -309,9 +446,14 @@ async function refreshExecutableCandidates(){
   if(!response.ok)throw Error('Archived executable inventory unavailable ('+response.status+')');
   $('login').hidden=true;
   const data=await response.json(), rows=data.items||[];
+  if(!archiveActive()||(hmiMode&&document.body.dataset.workspace!=='archive'))return;
+  candidateRows=rows;paintCandidates(rows);
+ }catch(error){message('Archived candidates unavailable: '+error.message);}finally{candidatesRefreshing=false;}
+}
+function paintCandidates(rows){
   const query=($('candidate-query').value||'').trim().toLowerCase();
   if(!archiveActive()||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
-  const nextKey=JSON.stringify([rows,packageFilter,query,pendingStages.map(stage=>[stage.sha256,stage.status])]);
+  const nextKey=JSON.stringify([rows,packageFilter,query,pages.archive,pendingStages.map(stage=>[stage.sha256,stage.status])]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
   const scoped=rows.filter(item=>!packageFilter||(item.source_packages||[]).some(source=>source.source_sha256===packageFilter));
@@ -323,13 +465,14 @@ async function refreshExecutableCandidates(){
    :matched.length+' archived executable(s) · newest first';
   $('clear-candidate-filter').hidden=!packageFilter;
   const host=$('candidate-list');host.replaceChildren();
+  const visible=pageItems('archive',hmiMode?matched:matched.slice(0,60));host.style.setProperty('--page-columns',String(Math.max(1,visible.length)));
   if(!matched.length){
    host.append(text('p',packageFilter
     ?'No executable G-code is registered for this exact 3MF package. Upload the sliced .gcode.3mf from OrcaSlicer, then refresh.'
     :'No matching archived executable G-code. Upload a sliced plate from OrcaSlicer or clear the search.'));
    return;
   }
-  for(const item of matched.slice(0,60)){
+  for(const item of visible){
    const card=document.createElement('button');card.type='button';card.className='candidate-item';
    const label=text('span','');label.className='candidate-identity';
    const source=(item.source_packages||[])[0];
@@ -355,8 +498,7 @@ async function refreshExecutableCandidates(){
    };
    card.append(label,action);host.append(card);
   }
-  if(matched.length>60)host.append(text('p','Showing 60 of '+matched.length+' matches. Refine the search to find an older exact artifact.'));
- }catch(error){message('Archived candidates unavailable: '+error.message);}finally{candidatesRefreshing=false;}
+  if(!hmiMode&&matched.length>60)host.append(text('p','Showing 60 of '+matched.length+' matches. Refine the search to find an older exact artifact.'));
 }
 async function refreshArchiveStages(){
  if(!archiveActive()||stagesRefreshing)return;
@@ -415,7 +557,10 @@ function renderArchiveStages(data,capabilities){
    selectedImage.onerror=()=>{selectedImage.hidden=true;caption.textContent='Preview unavailable · original retained';};
    selectedImage.src='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail';
   }
-  for(const item of items){const card=text('article','');card.className='plate';
+  // Keep the selected job's review actions available even when its queue page changes.
+  const visible=pageItems('incoming',items);
+  const visibleIds=new Set(visible.map(item=>item.id));
+  for(const item of items){if(hmiMode&&!visibleIds.has(item.id)&&item.id!==selectedStageId)continue;const card=text('article','');card.className='plate';
    const image=document.createElement('img');if(!document.body.classList.contains('hmi'))image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
@@ -433,7 +578,7 @@ function renderArchiveStages(data,capabilities){
     entry.setAttribute('aria-pressed',String(item.id===selectedStageId));
     entry.title=item.status.replaceAll('_',' ')+' · '+item.filename;
     entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};
-    $('archive-stage-cards').append(entry);
+    if(visibleIds.has(item.id))$('archive-stage-cards').append(entry);
     if(item.id===selectedStageId)selectedActions.append(...Array.from(card.querySelectorAll('button')).sort((a,b)=>Number(b.classList.contains('primary'))-Number(a.classList.contains('primary'))));
    }else $('archive-stage-cards').append(card);
   }
@@ -459,6 +604,8 @@ function paintLiveJob(snapshot){
   :state==='unknown'||state==='unavailable'
   ?'Printer connected · no verified active print · '+(job.source||'read-only telemetry')
   :'Printer '+state+' · '+(filename||'No verified file')+' · '+progressText+' · '+elapsedText;
+ $('live-job').dataset.base=$('live-job').textContent;
+ paintCheckpoint();
 }
 async function refreshLiveJob(){
  if(!archiveActive()||telemetryRefreshing||Date.now()-lastParentTelemetry<8000)return;
@@ -470,8 +617,8 @@ async function refreshLiveJob(){
  }catch(error){if(!lastParentTelemetry)$('live-job').textContent='Live printer telemetry unavailable · '+error.message;}finally{telemetryRefreshing=false;}
 }
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
-$('candidate-query').oninput=()=>{candidateKey='';refreshExecutableCandidates();};
-$('clear-candidate-filter').onclick=()=>{packageFilter='';candidateKey='';refreshExecutableCandidates();};
+$('candidate-query').oninput=()=>{pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
+$('clear-candidate-filter').onclick=()=>{packageFilter='';pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
 $('bay-mode-incoming').onclick=()=>setBayMode('incoming');
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');
