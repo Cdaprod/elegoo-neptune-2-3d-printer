@@ -67,7 +67,7 @@ window.addEventListener('message',event=>{
  }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
- if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace!=='cad')dispose();else renderPlates();if(presentationActive)refreshWorkspace();}
+ if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace!=='cad'){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();}else {renderPlates();schedulePreviewFrame();}if(presentationActive)refreshWorkspace();}
 });
 async function api(path, body) {
   const r=await fetch('/api/manufacturing'+path, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -106,7 +106,7 @@ async function preview(canvas, plate, artifact){
     group.rotation.x=-Math.PI/2;const box=new THREE.Box3().setFromObject(group), center=box.getCenter(new THREE.Vector3());group.position.sub(center);
     const size=box.getSize(new THREE.Vector3()).length();camera.position.set(size*.85,size*.65,size);camera.lookAt(0,0,0);
     const controls=new OrbitControls(camera,canvas);controls.enableDamping=true;controls.enablePan=false;
-    const view={renderer,controls,scene,camera};views.push(view);document.body.dataset.previewContexts=String(views.length);
+    const view={renderer,controls,scene,camera};views.push(view);document.body.dataset.previewContexts=String(views.length);schedulePreviewFrame();
   }catch(e){renderer?.dispose();renderer?.forceContextLoss();canvas.replaceWith(text('p',e.message));}
 }
 function dispose(){generation++;for(const v of views){v.controls.dispose();v.scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});v.renderer.dispose();v.renderer.forceContextLoss();v.renderer.domElement.width=1;v.renderer.domElement.height=1;}views=[];document.body.dataset.previewContexts='0';}
@@ -184,10 +184,14 @@ $('projects').onchange=()=>{pages.cad=0;selectedPlate=project()?.plates[0]?.name
 $('retry').onclick=()=>queue('build-slice-stage');$('deploy').onclick=()=>artifactAction('deploy');$('export-sd').onclick=()=>artifactAction('export-sd');
 for(const button of document.querySelectorAll('[data-action]'))button.onclick=()=>queue(button.dataset.action);
 $('inventory-panel').addEventListener('toggle',async e=>{if(e.target.open)try{const rows=await api('/inventory');$('inventory').replaceChildren(...rows.map(r=>text('p',`${r.root}/${r.file} · ${r.status}`)));if(!rows.length)$('inventory').textContent='No inventory roots configured or no candidate files found.';}catch(err){message(err.message);}});
-let lastRender=0;
+let lastRender=0,previewFrame=0;
+function previewCanRender(){return presentationActive&&!document.hidden&&views.length>0&&(!hmiMode||document.body.dataset.workspace==='cad');}
+function schedulePreviewFrame(){if(!previewFrame&&previewCanRender())previewFrame=requestAnimationFrame(animate);}
 function animate(now){
- requestAnimationFrame(animate);
- if(!presentationActive||document.hidden||now-lastRender<1000/30)return;
+ previewFrame=0;
+ if(!previewCanRender())return;
+ schedulePreviewFrame();
+ if(!previewCanRender()||now-lastRender<1000/30)return;
  lastRender=now;
  for(const v of views){
   const w=v.renderer.domElement.clientWidth,h=v.renderer.domElement.clientHeight;if(!w||!h)continue;
@@ -197,7 +201,8 @@ function animate(now){
   if(v.drawn&&!resized&&!changed)continue;
   v.renderer.render(v.scene,v.camera);v.drawn=true;
  }
-}requestAnimationFrame(animate);
+}schedulePreviewFrame();
+document.addEventListener('visibilitychange',schedulePreviewFrame);
 
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
