@@ -1,5 +1,6 @@
 """Archive invariants without physical printer activity."""
 
+import hashlib
 import sqlite3
 from types import SimpleNamespace
 
@@ -264,6 +265,15 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
         calls.append(endpoint)
         if endpoint == "/api/connection":
             return {"current": {"state": "Operational", "port": "/dev/ttyUSB-printer"}}
+        if endpoint == "/api/files/local":
+            return {
+                "files": [
+                    {
+                        "name": uploads[-1][0],
+                        "hash": hashlib.sha1(uploads[-1][1]).hexdigest(),
+                    }
+                ]
+            }
         assert endpoint == "/api/printerprofiles"
         return {
             "profiles": {
@@ -290,7 +300,7 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
 
     def upload(base, key, name, data):
         uploads.append((name, data))
-        return {"selected": False, "print_started": False}
+        return {"status": "imported", "filename": name, "selected": False, "print_started": False}
 
     monkeypatch.setattr(module, "upload_local_gcode", upload)
     client = TestClient(module.create_app(make_service(backend=backend), timeline=timeline))
@@ -306,7 +316,7 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
     result = client.post(endpoint, json=confirmation)
     assert result.status_code == 200 and result.json()["print_started"] is False
     assert len(uploads) == 1 and uploads[0][1] == source.read_bytes()
-    assert calls == ["/api/connection", "/api/printerprofiles"]
+    assert calls == ["/api/connection", "/api/printerprofiles", "/api/files/local"]
     assert client.post(endpoint, json=confirmation).status_code == 409
     assert len(uploads) == 1
     foreign = tmp_path / "Neptune-compatible-name.gcode"
@@ -319,6 +329,110 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
     )
     assert blocked.status_code == 409 and "another printer" in blocked.json()["detail"]
     assert len(uploads) == 1
+
+
+def test_print_start_requires_verified_stage_and_explicit_operator_confirmation(
+    tmp_path, monkeypatch
+):
+    from fastapi.testclient import TestClient
+    from test_observatory import make_service
+
+    import mks_wifi_bridge.observatory as module
+    from mks_wifi_bridge.motion_timeline import MotionTimeline
+
+    monkeypatch.setenv("NEPTUNE_HMI_IMPORT_ENABLED", "true")
+    monkeypatch.setenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "true")
+    timeline = MotionTimeline(tmp_path / "start.sqlite")
+    store = FabricationArchive(timeline)
+    source = tmp_path / "verified.gcode"
+    source.write_bytes(b"G90\nG1 X10 Y10 E1\n")
+    sha = store.ingest(source)
+    calls = []
+    delivered_name = "a" * 32 + ".gcode"
+
+    async def get(endpoint):
+        if endpoint == "/api/connection":
+            return {"current": {"state": "Operational", "port": "/dev/ttyUSB-printer"}}
+        if endpoint == "/api/job":
+            return {"state": "Operational"}
+        if endpoint == "/api/files/local":
+            return {
+                "files": [
+                    {
+                        "name": delivered_name,
+                        "hash": hashlib.sha1(source.read_bytes()).hexdigest(),
+                    }
+                ]
+            }
+        return {"state": {"flags": {"operational": True}}, "temperature": {}}
+
+    async def start_local_file(filename):
+        calls.append(filename)
+        return {"accepted": True}
+
+    backend = SimpleNamespace(
+        get=get,
+        start_local_file=start_local_file,
+        base_url="http://octoprint",
+        api_key="test-only",
+    )
+    service = make_service(backend=backend)
+    monkeypatch.setattr(
+        service,
+        "status_payload",
+        lambda: {
+            "stale": False,
+            "connection": {"connected": True},
+            "data_age_seconds": 0.5,
+            "telemetry": {"printer_state": {"value": "idle"}},
+        },
+    )
+    with TestClient(module.create_app(service, timeline=timeline)) as client:
+        stage = client.post(f"/api/fabrication/artifacts/{sha}/stage").json()
+        endpoint = f"/api/fabrication/staging/{stage['id']}/start"
+        assert client.post(endpoint, json={}).status_code == 422
+        assert (
+            client.post(endpoint, json={"confirmation": "START " + stage["id"]}).status_code == 409
+        )
+        assert not calls
+        with store.db() as db:
+            db.execute(
+                "UPDATE artifact_stages SET status='delivered_octoprint_local',"
+                "delivered_filename=? WHERE id=?",
+                (delivered_name, stage["id"]),
+            )
+        unavailable = client.post(
+            endpoint,
+            json={
+                "confirmation": "START " + stage["id"],
+                "inspection": {"enabled": True, "after_layer": 1},
+            },
+        )
+        assert unavailable.status_code == 409
+        assert not calls
+        with store.db() as db:
+            assert (
+                db.execute(
+                    "SELECT status FROM artifact_stages WHERE id=?", (stage["id"],)
+                ).fetchone()[0]
+                == "delivered_octoprint_local"
+            )
+        result = client.post(endpoint, json={"confirmation": "START " + stage["id"]})
+        assert result.status_code == 200, result.text
+        assert result.json()["accepted"]
+        assert not result.json()["verified_complete"]
+        assert calls == [delivered_name]
+        assert (
+            client.post(endpoint, json={"confirmation": "START " + stage["id"]}).status_code == 409
+        )
+        assert calls == [delivered_name]
+        with store.db() as db:
+            assert (
+                db.execute(
+                    "SELECT status FROM artifact_stages WHERE id=?", (stage["id"],)
+                ).fetchone()[0]
+                == "print_start_requested"
+            )
 
 
 def test_quality_is_append_only_and_never_rewrites_machine_outcome(tmp_path):

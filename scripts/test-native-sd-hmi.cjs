@@ -38,8 +38,9 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   await page.route('**/api/factory-usb',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({available:true,selection_enabled:false,content_retrieval:false,observations:{}})}));
   await page.goto(base+'/hmi');
   await page.locator('nav [data-go="models"]').tap();
-  await page.locator('.model[data-provider="printer_sd"]').waitFor();
+  await page.locator('#gallery-quick').selectOption('advanced');
   await page.locator('#storage-provider').selectOption('printer_sd');
+  await page.locator('.model[data-provider="printer_sd"]').waitFor();
   assert.equal(await page.locator('.model:visible').count(),1);
   await page.locator('.model:visible').tap();
   assert.equal(await page.locator('#model-viewer-host canvas').count(),0,'Directory names are not geometry');
@@ -57,7 +58,13 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   if(screenshots){fs.mkdirSync(screenshots,{recursive:true});await page.screenshot({path:screenshots+'/native-sd-inspector-1280x400.png'});}
   await page.locator('#inspector-close').tap();
   await page.locator('#storage-provider').selectOption('native_cache');
+  // Refresh now lives in the single contextual Gallery toolbar.
+  const galleryMenu=page.locator('.gallery-actions');
+  await galleryMenu.locator('summary').tap();
+  assert.equal(await galleryMenu.evaluate(el=>el.open),true);
   await page.locator('#refresh-files').tap();
+  await galleryMenu.locator('summary').tap();
+  assert.equal(await galleryMenu.evaluate(el=>el.open),false);
   await page.locator('.model[data-provider="native_cache"]').waitFor();
   await page.locator('.model[data-provider="native_cache"] img').evaluate(async img=>{img.loading='eager';await img.decode();if(!img.naturalWidth)throw new Error('Empty native SD thumbnail');});
   if(screenshots)await page.screenshot({path:screenshots+'/native-sd-gallery-1280x400.png'});
@@ -72,6 +79,9 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    await page.locator('#manage-model').tap();
    await page.locator('#view-controls.active').waitFor();
    assert.equal(await page.locator('#model-viewer-host canvas').count(),0);
+   // Model management enters the operations context, where primary navigation is hidden.
+   if(!(await page.locator('nav [data-go="models"]').isVisible()))
+    await page.locator('.operations-back').tap();
    await page.locator('nav [data-go="models"]').tap();
    await page.locator('.model[data-provider="native_cache"]').waitFor();
   }

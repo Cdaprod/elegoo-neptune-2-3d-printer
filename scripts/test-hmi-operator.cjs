@@ -48,6 +48,8 @@ const fs=require('node:fs');
   await page.touchscreen.tap(80,360);
   await page.locator('body[data-idle-phase=active]').waitFor({timeout:7000});
   await page.locator('nav [data-go=models]').click();
+  await page.locator('#gallery-quick').selectOption('advanced');
+  await page.locator('#storage-provider').selectOption('all');
   await page.locator('.model').first().waitFor();
   const total=await page.locator('.model').count();assert.ok(total>=5);
   await page.locator('#model-filter').fill('Saddle');
@@ -95,8 +97,10 @@ const fs=require('node:fs');
   });
   for(const axis of ['x','y','z'])for(const direction of ['negative','positive']){
    const request=ops.waitForRequest(r=>r.url().endsWith('/api/control/execute'));
-   await ops.locator(`#control-cards .axis-direction[data-macro-id="jog_${axis}_${direction}"]`).click();await request;
-   const payload=jogRequests.at(-1);assert.equal(payload.macro_id,`jog_${axis}_${direction}`);
+
+   await ops.locator(`#control-cards .axis-direction[data-macro-id="jog_${axis}_${direction}"]`).click();
+   const payload=(await request).postDataJSON();assert.equal(payload.macro_id,`jog_${axis}_${direction}`);
+
    assert.equal(Number(payload.parameters.distance_mm),direction==='negative'?-1:1);
    assert.ok(payload.parameters.feed_mm_min<=120,'Shared feed respects Z bounds');
   }
@@ -127,13 +131,32 @@ const fs=require('node:fs');
   }
   await gesture.detach();
   const card=ops.locator('[data-macro-id=motors_enable]');
-  const cardHeight=(await card.boundingBox()).height;
-  assert.ok((await card.locator('.operation-primary').boundingBox()).height > cardHeight * .5,'Primary action dominates tile');
-  assert.ok((await card.locator('.operation-secondary').boundingBox()).height >= 44,'Secondary touch target');
+
+  // The catalog can recreate its tiles between separate Playwright calls.
+  // Observe geometry atomically in the browser after the new tile is laid out.
+  async function motorGeometry(){
+   const handle=await ops.waitForFunction(()=>{
+    const tile=document.querySelector('[data-macro-id=motors_enable]');
+    const primary=tile?.querySelector('.operation-primary');
+    const secondary=tile?.querySelector('.operation-secondary');
+    if(!tile||!primary||!secondary)return false;
+    const bounds=[tile,primary,secondary].map(element=>element.getBoundingClientRect());
+    if(bounds.some(rect=>rect.width<=0||rect.height<=0))return false;
+    return {height:bounds[0].height,primary:bounds[1].height,secondary:bounds[2].height};
+   },null,{timeout:15000});
+   const geometry=await handle.jsonValue();await handle.dispose();return geometry;
+  }
+  const initialGeometry=await motorGeometry(),cardHeight=initialGeometry.height;
+  assert.ok(initialGeometry.primary > cardHeight * .5,'Primary action dominates tile');
+  assert.ok(initialGeometry.secondary >= 44,'Secondary touch target');
   await motor.tap();
   await ops.waitForFunction(()=>document.getElementById('operation-history')?.textContent.includes('M17'));
   assert.equal(await card.locator('pre,details,[data-operation-status]').count(),0,'Command output belongs in Console, not the action card');
-  assert.ok(Math.abs((await card.boundingBox()).height-cardHeight)<1,'Execution must not resize cards');
+  // The catalog may briefly rebuild tiles after an acknowledged action.
+  // Assert the original tile returns, rather than sampling a transient hidden state.
+  const afterHeight=(await motorGeometry()).height;
+  assert.ok(Math.abs(afterHeight-cardHeight)<1,'Execution must not resize cards');
+
   await card.getByText('Preview operation',{exact:true}).click();
   await ops.locator('#execute-dialog[open]').waitFor();
   assert.equal(await ops.locator('#execute-dialog input[type=checkbox]').count(),0);

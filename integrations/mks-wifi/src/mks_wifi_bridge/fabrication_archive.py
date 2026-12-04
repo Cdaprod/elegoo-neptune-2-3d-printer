@@ -12,6 +12,7 @@ import sqlite3
 import tempfile
 import uuid
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 
 from .gcode_fabrication import MAX_SOURCE_BYTES, FabricationPreviewService
@@ -94,7 +95,33 @@ class FabricationArchive:
                     id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
                     source_execution_id TEXT, status TEXT NOT NULL DEFAULT 'staged',
                     FOREIGN KEY(sha256) REFERENCES fabrication_artifacts(sha256));
+                CREATE TABLE IF NOT EXISTS stage_inspection(
+                    stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
+                    source_sha256 TEXT NOT NULL REFERENCES fabrication_artifacts(sha256),
+                    execution_sha256 TEXT NOT NULL REFERENCES fabrication_artifacts(sha256),
+                    host_filename TEXT NOT NULL, host_sha1 TEXT NOT NULL,
+                    policy TEXT NOT NULL, created_at TEXT NOT NULL,
+                    execution_id TEXT UNIQUE);
+                CREATE TABLE IF NOT EXISTS stage_inspection_events(
+                    id TEXT PRIMARY KEY, stage_id TEXT NOT NULL REFERENCES artifact_stages(id),
+                    observed_at TEXT NOT NULL, event_type TEXT NOT NULL,
+                    payload TEXT NOT NULL, source TEXT NOT NULL);
             """)
+            if not any(
+                row["name"] == "delivered_filename"
+                for row in db.execute("PRAGMA table_info(artifact_stages)")
+            ):
+                db.execute("ALTER TABLE artifact_stages ADD COLUMN delivered_filename TEXT")
+            if not any(
+                row["name"] == "slicer_submission_key"
+                for row in db.execute("PRAGMA table_info(artifact_stages)")
+            ):
+                db.execute("ALTER TABLE artifact_stages ADD COLUMN slicer_submission_key TEXT")
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS artifact_stages_slicer_submission_key "
+                "ON artifact_stages(slicer_submission_key) "
+                "WHERE slicer_submission_key IS NOT NULL"
+            )
 
     def reconcile(self, indexer, limit=4):
         """Bounded automatic ingestion; missing sources never delete the archive."""
@@ -274,6 +301,155 @@ class FabricationArchive:
                 "INSERT OR IGNORE INTO execution_identity VALUES(?,?,?,?)",
                 (execution_id, sha, evidence, transport),
             )
+            inspection = db.execute(
+                "SELECT stage_id,source_sha256,execution_sha256,policy "
+                "FROM stage_inspection WHERE execution_sha256=?",
+                (sha,),
+            ).fetchall()
+            if len(inspection) == 1 and transport == "octoprint_usb":
+                record = inspection[0]
+                bound = db.execute(
+                    "UPDATE stage_inspection SET execution_id=? "
+                    "WHERE stage_id=? AND execution_id IS NULL",
+                    (execution_id, record["stage_id"]),
+                ).rowcount
+                if bound:
+                    payload = json.dumps(
+                        {
+                            "stage_id": record["stage_id"],
+                            "source_sha256": record["source_sha256"],
+                            "execution_sha256": sha,
+                            "policy": json.loads(record["policy"]),
+                        },
+                        sort_keys=True,
+                    )
+                    db.execute(
+                        "INSERT OR IGNORE INTO execution_events VALUES(?,?,?,?,?,?)",
+                        (
+                            hashlib.sha256(
+                                (execution_id + record["stage_id"]).encode()
+                            ).hexdigest(),
+                            execution_id,
+                            now(),
+                            "inspection_policy",
+                            payload,
+                            "observatory_host_execution",
+                        ),
+                    )
+                    for event in db.execute(
+                        "SELECT * FROM stage_inspection_events WHERE stage_id=?",
+                        (record["stage_id"],),
+                    ).fetchall():
+                        db.execute(
+                            "INSERT OR IGNORE INTO execution_events VALUES(?,?,?,?,?,?)",
+                            (
+                                event["id"],
+                                execution_id,
+                                event["observed_at"],
+                                event["event_type"],
+                                event["payload"],
+                                event["source"],
+                            ),
+                        )
+
+    def register_inspection_copy(self, stage_id, source_sha, original, execution, policy):
+        """Archive the exact host execution stream and bind it to its source stage."""
+        from .fabrication_ingestion import ArtifactSubmission, FabricationIngestion
+
+        with self.db() as db:
+            stage = db.execute(
+                "SELECT sha256,status FROM artifact_stages WHERE id=?", (stage_id,)
+            ).fetchone()
+        if (
+            stage is None
+            or stage["sha256"] != source_sha
+            or (stage["status"] != "delivered_octoprint_local")
+        ):
+            raise ValueError("Exact delivered source stage required")
+        if hashlib.sha256(original).hexdigest() != source_sha:
+            raise ValueError("Canonical original changed")
+        digest = hashlib.sha256(execution).hexdigest()
+        filename = f"{stage_id}-{digest[:16]}.gcode"
+        submission = ArtifactSubmission(
+            filename,
+            "observatory_host_execution",
+            f"neptune://stage/{stage_id}",
+            expected_sha256=digest,
+        )
+        saved = FabricationIngestion(self).submit(submission, BytesIO(execution))
+        if saved != digest:
+            raise ValueError("Host execution copy identity changed")
+        host_sha1 = hashlib.sha1(execution, usedforsecurity=False).hexdigest()
+        encoded_policy = json.dumps(policy, sort_keys=True)
+        with self.db() as db:
+            prior = db.execute(
+                "SELECT source_sha256,execution_sha256,policy "
+                "FROM stage_inspection WHERE stage_id=?",
+                (stage_id,),
+            ).fetchone()
+            if prior and tuple(prior) != (source_sha, digest, encoded_policy):
+                raise ValueError("Stage inspection policy cannot be silently replaced")
+            db.execute(
+                "INSERT OR IGNORE INTO artifact_relationships VALUES(?,?,'derived_from')",
+                (digest, source_sha),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO stage_inspection "
+                "(stage_id,source_sha256,execution_sha256,host_filename,host_sha1,"
+                "policy,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (stage_id, source_sha, digest, filename, host_sha1, encoded_policy, now()),
+            )
+        return {"sha256": digest, "filename": filename, "sha1": host_sha1}
+
+    def record_inspection_event(self, stage_id, event_type, payload):
+        """Append one observed checkpoint or operator edit without rewriting policy."""
+        if event_type not in {
+            "checkpoint_scheduled",
+            "checkpoint_cleared",
+            "checkpoint_consumed",
+            "pause_requested",
+            "paused",
+            "resume_requested",
+            "cancel_requested",
+        } or not isinstance(payload, dict):
+            raise ValueError("Invalid inspection event")
+        encoded = json.dumps(payload, sort_keys=True)
+        if len(encoded) > 2000:
+            raise ValueError("Inspection event exceeds limit")
+        identity = hashlib.sha256((stage_id + event_type + encoded).encode()).hexdigest()
+        with self.db() as db:
+            row = db.execute(
+                "SELECT execution_id FROM stage_inspection WHERE stage_id=?", (stage_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Unknown inspection stage")
+            timestamp = now()
+            db.execute(
+                "INSERT OR IGNORE INTO stage_inspection_events VALUES(?,?,?,?,?,?)",
+                (identity, stage_id, timestamp, event_type, encoded, "octoprint_host"),
+            )
+            if row["execution_id"]:
+                db.execute(
+                    "INSERT OR IGNORE INTO execution_events VALUES(?,?,?,?,?,?)",
+                    (
+                        identity,
+                        row["execution_id"],
+                        timestamp,
+                        event_type,
+                        encoded,
+                        "octoprint_host",
+                    ),
+                )
+
+    def inspection_identity(self, stage_id):
+        with self.db() as db:
+            row = db.execute(
+                "SELECT host_filename,host_sha1,source_sha256,execution_sha256 "
+                "FROM stage_inspection WHERE stage_id=?",
+                (stage_id,),
+            ).fetchone()
+        return dict(row) if row else None
 
     def reconcile_execution_content(self, execution_id, snapshot):
         """Match an upstream content digest, never a file name or size.
@@ -706,7 +882,8 @@ class FabricationArchive:
         identity = uuid.uuid4().hex
         with self.db() as db:
             db.execute(
-                "INSERT INTO artifact_stages VALUES(?,?,?,?,?)",
+                "INSERT INTO artifact_stages(id,sha256,created_at,source_execution_id,status) "
+                "VALUES(?,?,?,?,?)",
                 (
                     identity,
                     sha,
@@ -722,6 +899,65 @@ class FabricationArchive:
             "sha256": sha,
             "baseline_id": baseline_id,
             "status": "staged_requires_compatibility_confirmation",
+            "physical_execution": False,
+        }
+
+    def stage_slicer_submission(self, executable_sha, package_sha=None):
+        """Idempotent, non-actuating staging for one exact slicer package/executable pair.
+
+        This is a scoped *submission* operation, not a machine-control operation.
+        Only a verified executable that was derived from the given canonical
+        package may enter the pending queue. An active stage is reused on retry;
+        previously delivered/started work is never silently rearmed.
+        """
+        self.verified(executable_sha)
+        if package_sha is not None:
+            self.verified(package_sha)
+        with self.db() as db:
+            kind = db.execute(
+                "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+                (executable_sha,),
+            ).fetchone()
+            if kind is None or kind["artifact_kind"] != "execution_gcode":
+                raise ValueError("Only verified executable G-code may be staged")
+            if package_sha is not None:
+                source = db.execute(
+                    "SELECT 1 FROM artifact_relationships "
+                    "WHERE parent_sha256=? AND child_sha256=? "
+                    "AND relationship='derived_from'",
+                    (executable_sha, package_sha),
+                ).fetchone()
+                if source is None:
+                    raise ValueError("Executable is not derived from this exact sliced package")
+            # Submission identity must not occupy source_execution_id: that
+            # column denotes a physical execution, not an Orca request.
+            # One stable key makes retries atomic without confusing history.
+            submission_key = "orca:" + (package_sha or executable_sha) + ":" + executable_sha
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute(
+                "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
+                (submission_key,),
+            ).fetchone()
+            if prior is not None:
+                return {
+                    "id": prior["id"],
+                    "sha256": prior["sha256"],
+                    "status": prior["status"],
+                    "reused": True,
+                    "physical_execution": False,
+                }
+            identity = uuid.uuid4().hex
+            status = "staged_requires_compatibility_confirmation"
+            db.execute(
+                "INSERT INTO artifact_stages(id,sha256,created_at,slicer_submission_key,status) "
+                "VALUES(?,?,?,?,?)",
+                (identity, executable_sha, now(), submission_key, status),
+            )
+        return {
+            "id": identity,
+            "sha256": executable_sha,
+            "status": status,
+            "reused": False,
             "physical_execution": False,
         }
 

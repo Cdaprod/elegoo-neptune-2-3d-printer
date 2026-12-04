@@ -6,14 +6,331 @@
 @media(min-width:800px) and (max-height:600px){main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:10px;padding:12px 20px}header{grid-column:1/-1;padding-bottom:8px}h1{font-size:23px;margin:3px 0}header .eyebrow{font-size:9px}.project{padding:6px 0}.project h2{font-size:18px;margin:8px 0}.project select{max-width:100%;padding:8px}.plates{padding:0;gap:10px}.plate{flex-basis:210px;padding:9px}.plate.selected{padding:8px}.plate canvas{height:95px}.plate h3{font-size:15px;margin:5px 0}.card{margin:0;padding:12px}main>section.card,details,footer,#message,#login{grid-column:1/-1}.actions{margin:12px 0}.actions button{padding:8px}footer{margin:12px 0}}
 .status-dot{width:10px;height:10px;border-radius:50%;background:#ffc56b;display:inline-block}.status-dot.ready{background:#46e58e}.status-dot.failed{background:#ff727c}summary{cursor:pointer;font-weight:650;min-height:24px}#plate-name{font-size:28px}#preparation-detail{line-height:1.6}#delivery-note{display:block;line-height:1.5}
 @media(min-width:800px) and (max-height:600px){main{padding:10px 20px;gap:8px}.plate canvas{height:90px}#selected.card{padding:10px}#selected{display:grid;grid-template-columns:1fr 1fr;column-gap:20px}#selected>.row:first-child{grid-column:1/-1}#plate-name{font-size:22px;margin:5px 0;grid-column:1;grid-row:2}#selected>.row:nth-of-type(2){grid-column:1;grid-row:3}#preparation-detail{grid-column:1;grid-row:4;font-size:13px;margin:5px 0;line-height:1.4}#delivery-actions{grid-column:2;grid-row:2/5;align-self:center;margin:5px 0}#retry{grid-column:2;grid-row:2/4;align-self:center}#delivery-note{grid-column:1/-1;font-size:12px}}
-body.hmi{height:100dvh;min-height:0;overflow:hidden;background:#09131e}body.hmi main{height:100%;max-width:none;padding:4px;display:grid;grid-template-columns:190px minmax(280px,1fr) 360px;grid-template-rows:minmax(0,1fr);gap:10px;overflow:hidden}body.hmi main>header,body.hmi footer,body.hmi details{display:none}body.hmi .project{padding:8px;overflow-y:auto}body.hmi .project h2{font-size:16px;overflow-wrap:anywhere}body.hmi .project select{width:100%;min-height:48px;font-size:13px}body.hmi .plates{min-height:0;overflow-x:auto;overflow-y:hidden;touch-action:pan-x}body.hmi .plate{flex-basis:210px;display:grid;grid-template-rows:minmax(0,1fr) auto auto}body.hmi .plate canvas{height:calc(100dvh - 90px);min-height:0}body.hmi .project{grid-column:1;grid-row:1}body.hmi .plates{grid-column:2;grid-row:1}body.hmi #selected{grid-column:3;grid-row:1;display:block;overflow-y:auto;overscroll-behavior:contain}body.hmi #selected .actions{display:flex;flex-direction:column;margin:8px 0}body.hmi button{min-height:48px}body.hmi #plate-name{font-size:20px}body.hmi #login,body.hmi #message,body.hmi #empty{grid-column:1/-1}body.hmi #message{max-height:70px;overflow:auto}body.hmi #login:not([hidden])~.project{display:none}
+
+.live-job{padding:8px 11px;margin:9px 0;border-radius:9px;background:#102c40;border:1px solid #2c4e65;min-height:40px;font-size:12px;white-space:normal}.live-job strong{color:#70d2f2}.candidate-controls{margin:9px 0}.candidate-controls input{flex:1;min-width:130px;padding:9px}.candidate-controls button{padding:8px;min-height:44px}.candidate-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:10px;max-height:270px;overflow:auto}.candidate-item{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px;background:#10243a;border:1px solid #35506a;border-radius:10px}.candidate-item div{min-width:0}.candidate-item strong{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.candidate-item small{display:block;font-size:10px;margin-top:5px}.candidate-item button{flex-shrink:0;min-height:44px;padding:9px}#bay-mode-switch,#incoming-selection{display:none}#bay-mode-switch button[aria-pressed="true"]{background:#195b86;border-color:#70d0f0}@media(max-width:700px){.candidate-list{grid-template-columns:1fr}}
+
+/* Appliance presentation is viewport-constrained. All controls remain in their workspace. */
+body.hmi{height:100dvh;min-height:0;overflow:hidden}
+body.hmi main{height:100%;max-width:none;min-height:0;min-width:0;padding:4px;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:40px minmax(0,1fr);gap:6px;overflow:hidden}
+body.hmi main>header,body.hmi footer,body.hmi main>details,body.hmi #empty{display:none!important}
+body.hmi #bay-mode-switch{position:static;grid-column:1;grid-row:1;display:flex;align-items:stretch;gap:6px;min-width:0;margin:0}
+body.hmi #bay-mode-switch button{min-height:0;min-width:120px;padding:5px 14px;font-size:12px}
+body.hmi .project,body.hmi #plates,body.hmi #selected,body.hmi #candidate-panel,body.hmi #archive-stage-panel{display:none!important}
+body.hmi #candidate-panel,body.hmi #archive-stage-panel:not([hidden]){grid-column:1;grid-row:2;min-height:0;min-width:0;margin:0;padding:8px;overflow:hidden}
+body.hmi[data-workspace="archive"] #candidate-panel{display:flex!important;flex-direction:column;gap:6px}
+body.hmi #candidate-panel>.row{flex:none}
+body.hmi #candidate-panel h2{margin:0;font-size:16px;line-height:1.2}
+body.hmi #candidate-panel .live-job{min-height:0;margin:0;padding:5px 8px;font-size:11px}
+body.hmi #candidate-panel .candidate-controls{flex-wrap:nowrap;margin:0}
+body.hmi #candidate-panel .candidate-controls label{display:none}
+body.hmi #candidate-panel .candidate-controls input{min-height:36px;min-width:0;flex:1;font-size:12px}
+body.hmi #candidate-panel .candidate-list{flex:1;min-height:0;max-height:none;display:flex;flex-direction:row;gap:8px;overflow-x:auto;overflow-y:hidden;align-items:stretch;padding:0}
+body.hmi #candidate-panel .candidate-item{flex:0 0 270px;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;padding:10px;min-width:0}
+body.hmi #candidate-panel .candidate-item strong{white-space:normal;overflow-wrap:anywhere}
+body.hmi #candidate-panel .candidate-item button{min-height:42px;max-width:none}
+body.hmi[data-workspace="incoming"] #archive-stage-panel:not([hidden]){display:grid!important;grid-template-columns:minmax(175px,.75fr) minmax(0,2.75fr);grid-template-rows:minmax(0,1fr);gap:8px}
+body.hmi #archive-stage-panel>.incoming-head{grid-column:1;grid-row:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:5px;padding:8px;background:#102437;border:1px solid #29435a;border-radius:10px}
+body.hmi #archive-stage-panel>.incoming-head h2{font-size:14px;margin:0}
+body.hmi #archive-stage-panel>.incoming-head>p{font-size:10px;margin:0;line-height:1.35;color:#93b5c9}
+body.hmi #archive-stage-panel #archive-error{margin-top:auto;font-size:10px}
+body.hmi #archive-stage-panel #archive-stage-cards{flex:1;min-height:0;display:flex;flex-direction:column;gap:5px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:2px}
+body.hmi #archive-stage-panel #archive-error{flex:none;max-height:38px;overflow:auto;color:#ffc56b;margin:0}
+body.hmi #archive-stage-panel .incoming-queue-item{flex:none;display:grid;gap:3px;min-width:0}
+body.hmi .incoming-queue-item strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+body.hmi .incoming-queue-item small{font-size:10px;line-height:1.2}
+body.hmi .incoming-review .incoming-provenance{overflow-wrap:anywhere}
+body.hmi .incoming-review .incoming-actions{flex:none}
+body.hmi .incoming-review .incoming-actions .primary{background:linear-gradient(180deg,#73d8ee,#408fba);color:#071321}
+body.hmi .incoming-review strong,body.hmi .incoming-review .incoming-status{flex:none}
+body.hmi #candidate-panel .candidate-item strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.hmi[data-workspace="cad"] .project select{width:100%;min-height:42px;font-size:12px}
+body.hmi[data-workspace="cad"] .project h2{font-size:16px;overflow-wrap:anywhere}
+body.hmi[data-workspace="cad"] #plates .plate{display:grid;grid-template-rows:minmax(0,1fr) auto auto;min-height:0}
+body.hmi[data-workspace="cad"] #plates .plate canvas{height:100%;min-height:0}
+body.hmi[data-workspace="cad"] #plate-name{font-size:19px}
+body.hmi #archive-stage-panel .plate{display:none!important}
+body.hmi #archive-stage-panel #incoming-selection:not([hidden]){grid-column:2;grid-row:1;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(260px,1fr);grid-template-rows:minmax(0,1fr);gap:8px;min-width:0;min-height:0}
+body.hmi .incoming-preview,body.hmi .incoming-review{min-width:0;min-height:0;border:1px solid #29435a;background:#102437;border-radius:10px;padding:9px;overflow:hidden}
+body.hmi .incoming-preview{display:flex;flex-direction:column;gap:5px}
+body.hmi .incoming-preview img{width:100%;height:0;min-height:0;flex:1;object-fit:contain}
+body.hmi .incoming-preview .preview-caption{flex:none;font-size:10px;color:#8bcce7}
+body.hmi .incoming-review{display:flex;flex-direction:column;gap:6px}
+body.hmi .incoming-review strong{font-size:14px;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+body.hmi .incoming-review .incoming-status{font-size:11px;color:#a9cde0}
+body.hmi .incoming-review .incoming-provenance{font-size:10px;color:#ffcd8a;line-height:1.3}
+body.hmi .incoming-review .incoming-actions{margin-top:auto;display:grid;gap:5px}
+body.hmi .incoming-review button{width:100%;min-height:42px;padding:6px 9px;font-size:12px}
+body.hmi .incoming-queue-item{width:100%;padding:7px;text-align:left;min-height:46px;font-size:11px;overflow-wrap:anywhere}
+body.hmi .incoming-queue-item[aria-pressed="true"]{border-color:#5ed7e9;background:#155577}
+body.hmi[data-workspace="cad"] main{grid-template-columns:190px minmax(0,1fr) 340px}
+body.hmi[data-workspace="cad"] #bay-mode-switch{grid-column:1/-1}
+body.hmi[data-workspace="cad"] .project{display:block!important;grid-column:1;grid-row:2;min-height:0;overflow:auto;padding:5px}
+body.hmi[data-workspace="cad"] #plates{display:flex!important;grid-column:2;grid-row:2;min-height:0;overflow-x:auto;overflow-y:hidden;padding:0}
+body.hmi[data-workspace="cad"] #selected:not([hidden]){display:block!important;grid-column:3;grid-row:2;min-height:0;overflow:auto;padding:9px;margin:0}
+body.hmi[data-workspace="cad"] #selected .actions{display:flex;flex-direction:column}
+
+body.hmi #login:not([hidden]){position:absolute;inset:auto;top:45px;left:12px;right:auto;bottom:auto;width:min(440px,calc(100% - 24px));min-height:0;z-index:12;display:flex;align-items:center;gap:8px;padding:8px;background:#0b1d31f5;border:1px solid #4d7594;border-radius:10px;backdrop-filter:none}
+body.hmi #login input{min-width:0;flex:1;font-size:12px;padding:8px}
+body.hmi #login button{min-height:40px}
+body.hmi #message:not(:empty){position:absolute;right:8px;bottom:8px;z-index:13;max-width:55vw;max-height:65px;overflow:auto;padding:7px 10px;background:#13263cf2;border:1px solid #40617c;border-radius:8px;font-size:11px}
+
+/* Purpose-built manufacturing workspace: compact queue, dedicated preview and preflight. */
+body.hmi #bay-mode-switch{gap:4px;padding:0 4px;align-items:center}
+body.hmi #bay-mode-switch button{min-width:130px;min-height:36px;padding:6px 14px;border-radius:7px;border-color:#294558;background:linear-gradient(145deg,#142838,#101d2b);font-weight:650;letter-spacing:.015em}
+body.hmi #bay-mode-switch button[aria-pressed="true"]{background:linear-gradient(135deg,#22627b,#133b53);border-color:#66b6cd;color:#effbff;box-shadow:inset 0 1px 0 #81d6ea33}
+body.hmi[data-workspace="incoming"] #archive-stage-panel:not([hidden]){grid-template-columns:208px minmax(0,1fr);gap:6px;padding:0;border:none;background:transparent}
+body.hmi #archive-stage-panel>.incoming-head{padding:10px 8px;gap:8px;border-color:#263d50;background:linear-gradient(155deg,#172838,#0f1d2b);border-radius:8px}
+body.hmi #archive-stage-panel>.incoming-head h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:#bfd9e6}
+body.hmi #archive-stage-panel>.incoming-head>p{font-size:10px;line-height:1.25}
+body.hmi #archive-stage-panel #archive-stage-cards{gap:5px;padding:0;overscroll-behavior:contain}
+body.hmi .incoming-queue-item{position:relative;display:grid;grid-template-columns:1fr;gap:4px;align-content:center;min-height:52px;padding:8px 10px;border-radius:7px;border:1px solid #304858;background:linear-gradient(125deg,#1b2d3d,#122331)}
+body.hmi .incoming-queue-item strong{font-size:11px;font-weight:650;line-height:1.2}
+body.hmi .incoming-queue-item small{font-size:9px;color:#98adbf;line-height:1.2}
+body.hmi .incoming-queue-item[aria-pressed="true"]{background:linear-gradient(115deg,#235873,#153348);border-color:#71bed5;box-shadow:inset 3px 0 0 #7bd5e7}
+body.hmi #archive-stage-panel #incoming-selection:not([hidden]){grid-template-columns:minmax(0,1.2fr) minmax(295px,.85fr);gap:6px}
+body.hmi .incoming-preview,body.hmi .incoming-review{border:1px solid #293e4d;border-radius:8px;background:linear-gradient(145deg,#152838,#0d1a27);padding:10px;gap:7px}
+body.hmi .incoming-preview{position:relative;align-items:stretch}
+body.hmi .incoming-preview img{min-height:0;width:100%;flex:1;object-fit:contain;filter:drop-shadow(0 6px 16px #0007)}
+body.hmi .incoming-preview .preview-caption{padding-top:5px;border-top:1px solid #2b4050;font-size:10px}
+body.hmi .incoming-review strong{font-size:16px;line-height:1.15;letter-spacing:-.015em}
+body.hmi .incoming-review .incoming-status{font-size:10px;line-height:1.3;color:#a4c8d6}
+body.hmi .incoming-review .incoming-provenance{font-size:10px;line-height:1.25}
+body.hmi .incoming-review .incoming-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:6px;margin-top:auto}
+body.hmi .incoming-review button{width:auto;min-height:54px;border-radius:7px;padding:7px 11px;font-size:11px}
+body.hmi .incoming-review .incoming-actions .primary{min-width:0;text-align:left;font-size:13px;background:linear-gradient(135deg,#66cce5,#247996);border-color:#88d9e9;color:#071925;opacity:1}
+body.hmi .incoming-review .incoming-actions button:not(.primary){max-width:145px;font-size:10px;white-space:normal}
+.incoming-review-flow[hidden]{display:none!important}
+body.hmi #incoming-selection[data-step="review"]{grid-template-columns:minmax(0,1fr)!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-preview,body.hmi #incoming-selection[data-step="review"]>.incoming-review{display:none!important}
+body.hmi .incoming-review-flow:not([hidden]){display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0;gap:8px;padding:12px 14px;background:linear-gradient(135deg,#162838,#101d2b 60%,#122c39);border:1px solid #355266;border-radius:8px;overflow:hidden}
+.review-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.review-heading>div{display:grid;gap:3px;min-width:0}
+.review-heading strong{font-size:16px;color:#e4f4ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.review-artifact{color:#9cc0d0;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.review-stage-marker{font-size:10px;letter-spacing:.09em;color:#78c7db;white-space:nowrap}
+.review-inspection{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;color:#dcecf3}
+.review-inspection label{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.review-inspection input[type="checkbox"]{width:18px;height:18px;flex:none;accent-color:#63bfce}
+.review-inspection select,.review-inspection input[type="number"]{min-height:36px;padding:4px 7px;background:#102a3a;color:#e5f4f8;border:1px solid #47758b;border-radius:6px}
+.review-inspection input[type="number"]{width:58px}
+.review-inspection #review-inspection-status{max-width:180px;color:#f1c68e;font-size:10px;line-height:1.2}
+.review-inspection [hidden]{display:none!important}
+.review-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:7px;min-height:0}
+.review-checks[hidden]{display:none!important}
+body.hmi .review-checks:not([hidden]){display:flex;align-items:center;padding:12px 16px;color:#a9cdd8;font-size:12px;line-height:1.5;grid-template-columns:none;grid-template-rows:none}
+.review-check{min-width:0;min-height:0;display:flex;gap:10px;align-items:center;cursor:pointer;border:1px solid #345064;border-radius:7px;padding:9px 12px;background:linear-gradient(115deg,#213548,#162b3d)}
+.review-check:has(input:checked){background:linear-gradient(115deg,#1b554f,#17383d);border-color:#65baa4}
+.review-check input{appearance:none;width:22px;height:22px;min-width:22px;min-height:22px;padding:0;margin:0;border:1px solid #6c8797;border-radius:5px;background:#142432}
+.review-check input:checked{border-color:#76d6b5;background:#42a989}
+.review-check input:checked:after{content:"✓";display:block;color:#081d1c;font-size:17px;text-align:center;line-height:20px}
+.review-check input:focus-visible{outline:2px solid #8cdef0;outline-offset:2px}
+.review-check span{display:grid;gap:3px;min-width:0}
+.review-check strong{font-size:12px;font-weight:700;color:#e5f0f7}
+.review-check small{font-size:10px;line-height:1.25}
+.review-footer{display:flex;align-items:center;gap:8px;min-height:43px}
+.review-footer #review-readiness{flex:1;min-width:0;color:#f1c68e;font-size:11px;line-height:1.3}
+.review-footer button{flex:none;min-height:42px;padding:8px 14px;border-radius:6px;font-size:12px;font-weight:700}
+.review-footer #review-confirm{min-width:185px;background:linear-gradient(135deg,#72d4e9,#2887a6);border-color:#75c8dd;color:#072331}
+.review-footer #review-confirm:disabled{background:#253b49;border-color:#3b5260;color:#a0b1be;opacity:.65}
+.review-monitor:not([hidden]){display:grid;place-content:center;justify-items:center;gap:12px;min-height:0;text-align:center;border:1px solid #346879;background:linear-gradient(145deg,#143e4d,#142938);border-radius:8px;padding:16px}
+.review-monitor strong{font-size:22px;color:#e6f5fb}
+.review-monitor span{max-width:540px;font-size:12px;line-height:1.5;color:#a9cdd8}
+body.hmi #candidate-panel .candidate-item{border-radius:8px;background:linear-gradient(125deg,#182d3f,#102130);border-color:#2b4658;gap:8px}
+body.hmi #candidate-panel .candidate-item{width:270px;text-align:left;cursor:pointer;align-items:stretch;justify-content:space-between;outline-offset:-3px}
+body.hmi #candidate-panel .candidate-item:focus-visible{outline:2px solid #8bdeed}
+body.hmi #candidate-panel .candidate-item:disabled{cursor:default;opacity:.67}
+body.hmi #candidate-panel .candidate-item:not(:disabled):hover{border-color:#72bbd2;background:linear-gradient(125deg,#1f4359,#102b41)}
+.candidate-identity{min-width:0;display:grid;gap:8px;align-content:start}
+.candidate-identity strong{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.candidate-identity small{display:block;color:#8fb1c3;font-size:10px;overflow-wrap:anywhere}
+.candidate-action{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;min-height:42px;border-radius:7px;padding:9px 11px;background:linear-gradient(120deg,#266b83,#194658);border:1px solid #4b8aa1;color:#e4f4fb;font-size:12px;font-weight:700}
+.candidate-action:after{content:"›";font-size:22px;line-height:1;color:#b9ebf4}
+.candidate-item:disabled .candidate-action{background:#1b3744;color:#a7bfca;border-color:#36586b}
+body.hmi[data-workspace="cad"] #plates .plate{border-radius:8px;border-color:#304c5d;background:linear-gradient(150deg,#1d3544,#101d2b);padding:9px;gap:5px;overflow:hidden}
+body.hmi[data-workspace="cad"] #plates .plate.selected{border-color:#79c7df;box-shadow:inset 0 0 0 1px #79c7df55}
+body.hmi[data-workspace="cad"] #plates .plate h3{margin:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.hmi[data-workspace="cad"] #plates .plate .badge{font-size:10px;line-height:1.2}
+body.hmi[data-workspace="cad"] #selected{border-radius:8px;border-color:#304a5d;background:linear-gradient(145deg,#172a3c,#0d1b2a)}
+body.hmi[data-workspace="cad"] #selected button{border-radius:7px}
+@media(max-width:980px){
+ body.hmi[data-workspace="incoming"] #archive-stage-panel:not([hidden]){grid-template-columns:170px minmax(0,1fr)}
+ body.hmi #archive-stage-panel #incoming-selection:not([hidden]){grid-template-columns:minmax(0,1fr) minmax(225px,.85fr)}
+ .review-check{padding:6px 8px}
+ .review-footer #review-confirm{min-width:155px}
+}
+
+
+/* Physical 1280x400 commissioning: use width rather than stacking readiness rows. */
+body.hmi #archive-stage-panel:has(#incoming-selection[data-step="review"]){grid-template-columns:minmax(0,1fr)!important}
+body.hmi #archive-stage-panel:has(#incoming-selection[data-step="review"])>.incoming-head{display:none}
+body.hmi #archive-stage-panel #incoming-selection[data-step="review"]{grid-column:1}
+body.hmi #archive-stage-panel #incoming-selection[data-step="review"]{grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr)!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-preview{display:flex!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-review{display:none!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-review-flow{grid-column:2}
+body.hmi .incoming-review-flow:not([hidden]){grid-template-rows:80px minmax(0,1fr) 44px;gap:6px;padding:6px 8px}
+body.hmi .review-heading{align-items:flex-start;flex-wrap:wrap;gap:3px}
+body.hmi .review-heading .eyebrow{display:none}
+body.hmi .review-heading>div{gap:2px}
+body.hmi .review-heading strong{font-size:13px;line-height:16px}
+body.hmi .review-inspection{display:flex;width:100%;margin-left:0;justify-content:flex-start}
+body.hmi .review-inspection #review-inspection-status{max-width:none}
+body.hmi .review-inspection select,body.hmi .review-inspection input[type="number"]{min-height:36px;max-width:145px;font-size:11px}
+body.hmi .review-artifact{font-size:10px;line-height:12px}
+body.hmi .review-checks:not([hidden]){display:flex;align-items:center;grid-template-columns:none;grid-template-rows:none;gap:6px}
+body.hmi .review-check{padding:5px 8px;gap:7px;overflow:hidden}
+body.hmi .review-check span{gap:2px}
+body.hmi .review-check strong{font-size:12px;line-height:14px}
+body.hmi .review-check small{font-size:10px;line-height:12px}
+body.hmi .review-footer{min-height:44px}
+body.hmi .review-footer button{min-height:44px}
+body.hmi #incoming-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:14px;line-height:17px}
+body.hmi .incoming-review .incoming-actions .primary{background:linear-gradient(135deg,#24627a,#173b50);color:#e7f6fb;border-color:#5399b1}
+
+
+/* Industrial pictograms are decorative, clipped to each semantic surface.
+   No icon enters layout flow, changes hit targets, or substitutes for state text. */
+body.hmi .review-check,body.hmi .incoming-queue-item,body.hmi .incoming-review,body.hmi .candidate-item,body.hmi .incoming-actions .primary{position:relative;isolation:isolate;overflow:hidden}
+body.hmi .review-check::before,body.hmi .incoming-queue-item::before,body.hmi .incoming-review::before,body.hmi .candidate-item::before,body.hmi .incoming-actions .primary::before{content:"";position:absolute;pointer-events:none;z-index:-1;inset:0 0 0 35%;background-image:linear-gradient(90deg,#10283800,#89d4ec70);-webkit-mask-image:var(--surface-art);mask-image:var(--surface-art);-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:right center;mask-position:right center;-webkit-mask-size:auto 140%;mask-size:auto 140%;opacity:.24}
+body.hmi .review-check{background:linear-gradient(115deg,#152635 30%,#20394a);border-color:#3c596b}
+body.hmi .review-check:has(input:checked){background:linear-gradient(115deg,#17463f 30%,#25594d);border-color:#6cc9ae}
+body.hmi .review-check:has(input:checked)::before{background-image:linear-gradient(90deg,#173c3900,#89e1b7);opacity:.35}
+body.hmi .review-check input,body.hmi .review-check span{position:relative;z-index:1}
+body.hmi .review-check span{flex:1}
+body.hmi .review-check strong,body.hmi .review-check small{text-shadow:0 1px 3px #07111e}
+body.hmi .review-check[data-visual="plate"]{--surface-art:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%2096%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.7%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M12%2048%2066%2022%20116%2048%2062%2074Z%20M12%2048v8l50%2026%2054-26v-8%20M62%2074v8%20M31%2049l36-17%2030%2016-35%2017Z%22%2F%3E%3Cpath%20d%3D%22m47%2040%2015%208%2018-8M45%2057l18%209%2018-9%22%2F%3E%3C%2Fsvg%3E")}
+body.hmi .review-check[data-visual="filament"]{--surface-art:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%2096%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.7%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%3E%3Ccircle%20cx%3D%2263%22%20cy%3D%2248%22%20r%3D%2231%22%2F%3E%3Ccircle%20cx%3D%2263%22%20cy%3D%2248%22%20r%3D%2213%22%2F%3E%3Ccircle%20cx%3D%2263%22%20cy%3D%2248%22%20r%3D%2225%22%20stroke-dasharray%3D%222%204%22%2F%3E%3Cpath%20d%3D%22M63%2017v18m31%2013H76M63%2079V61M32%2048h18M90%2066q28%209%2020%2025%22%2F%3E%3C%2Fsvg%3E")}
+body.hmi .review-check[data-visual="settings"]{--surface-art:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%2096%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.7%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M28%2015h54l18%2018v53H28Z%20M82%2015v18h18M39%2043h34M39%2055h24M39%2067h32M39%2078h20%22%2F%3E%3Cpath%20d%3D%22m77%2052%209%208-9%208m-11-16-9%208%209%208%22%2F%3E%3C%2Fsvg%3E")}
+body.hmi .review-check[data-visual="supervision"]{--surface-art:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%2096%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.7%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M10%2048q53-60%20106%200-53%2060-106%200Z%22%2F%3E%3Ccircle%20cx%3D%2263%22%20cy%3D%2248%22%20r%3D%2220%22%2F%3E%3Ccircle%20cx%3D%2263%22%20cy%3D%2248%22%20r%3D%227%22%2F%3E%3Cpath%20d%3D%22M63%208v10m0%2060v10M15%2017l12%2012m72%2039%2012%2012M15%2080l12-12m72-39%2012-12%22%2F%3E%3C%2Fsvg%3E")}
+body.hmi .incoming-queue-item{--surface-art:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%2096%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.7%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M22%2022h84v54H22Z%20M31%2031h27v16H31Z%20M66%2035h31M66%2043h22M31%2056h66M31%2065h44%22%2F%3E%3C%2Fsvg%3E")}
+body.hmi .incoming-review{--surface-art:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%2096%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.7%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M30%2017h68v65H30Z%20M42%2031h42M42%2044h42M42%2057h27M42%2070h33%22%2F%3E%3Ccircle%20cx%3D%2287%22%20cy%3D%2268%22%20r%3D%228%22%2F%3E%3C%2Fsvg%3E")}
+body.hmi .candidate-item{--surface-art:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%2096%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.7%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M20%2032h88v48H20Z%20M15%2022h98v17H15Z%20M48%2048h32M52%2059h24%22%2F%3E%3C%2Fsvg%3E")}
+body.hmi .incoming-actions .primary{--surface-art:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%2096%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.7%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M25%2024h77v56H25Z%20M36%2040h29m-29%2013h23m-23%2013h19M72%2053l9%209%2018-20%22%2F%3E%3C%2Fsvg%3E")}
+body.hmi .incoming-queue-item::before,body.hmi .incoming-review::before,body.hmi .candidate-item::before{opacity:.13}
+body.hmi .incoming-actions .primary::before{opacity:.32}
+body.hmi .incoming-review::before{inset:0 0 52px 45%}
+body.hmi .incoming-preview{background:radial-gradient(ellipse at center,#203d4e,#101c28 72%)}
+body.hmi .incoming-preview img[hidden]+.preview-caption{margin-top:auto;border-top:0}
+
+
+body.hmi #bay-mode-switch #inspection-action:not([hidden]){margin-left:auto;min-width:190px;min-height:36px;border:1px solid #b08855;background:linear-gradient(115deg,#3b2d23,#60492c);color:#f9e1b4;font-weight:700}
+body.hmi #bay-mode-switch #inspection-action[data-operation="resume"]{border-color:#66b49c;background:linear-gradient(115deg,#183e39,#255b50);color:#d6fae9}
+body.hmi #bay-mode-switch #inspection-action:disabled{opacity:.6}
+body.hmi #inspection-schedule-menu:not([hidden]){position:relative;z-index:20;margin-left:4px}
+body.hmi #inspection-schedule-menu summary{min-height:36px;display:flex;align-items:center;padding:5px 12px;border:1px solid #527d96;border-radius:7px;background:#173347;cursor:pointer;font-size:12px;white-space:nowrap}
+body.hmi #inspection-schedule-menu .schedule-options{position:absolute;right:0;top:100%;width:250px;display:grid;gap:6px;padding:9px;background:#0c2031;border:1px solid #527d96;border-radius:9px;box-shadow:0 8px 18px #0009}
+body.hmi #inspection-schedule-menu .schedule-options button{width:100%;min-height:44px}
+body.hmi #inspection-schedule-menu label{font-size:11px;display:grid;grid-template-columns:1fr 78px;align-items:center;gap:5px}
+body.hmi #inspection-schedule-menu input{min-width:0;width:100%;min-height:40px;background:#122b3e;color:#effaff;border:1px solid #527d96;border-radius:5px}
+
+#inspection-service-actions:not([hidden]),#inspection-layer-actions:not([hidden]){display:grid;gap:5px}
+#inspection-service-actions[hidden],#inspection-layer-actions[hidden]{display:none!important}
+.service-menu-label{font-size:10px;letter-spacing:.09em;color:#a9c3d4;font-weight:700}
+#inspection-service-actions button{border-color:#c68b49;color:#ffd8a2;background:#3c2d20}
+#inspection-service-actions button:disabled{opacity:.45}
+body.hmi #inspection-schedule-menu .schedule-options{max-height:285px;overflow:auto;overscroll-behavior:contain}
+body.hmi #bay-mode-switch #inspection-action[data-operation="resume"]:not(:disabled){color:#9cf3b9;border-color:#55cb86}
+body.hmi #bay-mode-switch #inspection-action[data-operation="resume"]:disabled{color:#f9c28a;border-color:#b08855}
+ /* Status text belongs in the spare toolbar region, never over a touch target. */
+body.hmi #message:not(:empty){top:4px;bottom:auto;left:430px;right:208px;max-width:none;max-height:36px;height:36px;display:flex;align-items:center;overflow:hidden;pointer-events:none;padding:4px 8px;font-size:10px;line-height:1.2;z-index:2}
+
+/* Appliance refinement: retain the existing gradients, cards, masks and workspaces.
+   Near-black neutral surfaces; vivid accents describe actions, not decoration. */
+body.hmi {
+ --bay-black:#050709;--bay-surface:#101419;--bay-raised:#171e25;
+ --bay-line:#35414c;--bay-text:#f1f5f9;--bay-muted:#a6b4c1;
+ --bay-cyan:#42e5ff;--bay-orange:#ff9b38;--bay-green:#55ed95;--bay-red:#ff6379;
+ background:var(--bay-black);color:var(--bay-text)
+}
+body.hmi main{background:var(--bay-black);grid-template-rows:44px minmax(0,1fr)}
+body.hmi #bay-mode-switch{flex-wrap:nowrap;gap:5px;padding:0 3px}
+body.hmi #bay-mode-switch>button{flex:none;min-width:116px;min-height:42px;padding:5px 10px;background:linear-gradient(145deg,#171f27,#0d1117);border-color:var(--bay-line);color:var(--bay-muted)}
+body.hmi #bay-mode-switch>button[aria-pressed="true"]{background:linear-gradient(135deg,#14323b,#101b22);border-color:var(--bay-cyan);color:var(--bay-text);box-shadow:inset 0 -2px 0 var(--bay-cyan)}
+body.hmi #archive-stage-panel>.incoming-head,body.hmi .incoming-review,body.hmi .incoming-review-flow:not([hidden]),body.hmi #candidate-panel .candidate-item,body.hmi[data-workspace="cad"] #plates .plate,body.hmi[data-workspace="cad"] #selected{background:linear-gradient(145deg,#1a232b,#101419 70%);border-color:var(--bay-line)}
+body.hmi .incoming-preview{background:radial-gradient(ellipse at center,#222e38,#0a0e13 75%);border-color:var(--bay-line)}
+body.hmi .incoming-queue-item{background:linear-gradient(125deg,#1a232c,#10151b);border-color:var(--bay-line)}
+body.hmi .incoming-queue-item[aria-pressed="true"]{background:linear-gradient(125deg,#16363e,#111c24);border-color:var(--bay-cyan);box-shadow:inset 3px 0 0 var(--bay-cyan)}
+body.hmi #candidate-panel .candidate-item:not(:disabled):hover{background:linear-gradient(125deg,#193039,#10191e);border-color:var(--bay-cyan)}
+body.hmi .candidate-action,body.hmi .incoming-review .incoming-actions .primary{background:linear-gradient(135deg,#14333c,#10232b);border-color:var(--bay-cyan);color:var(--bay-cyan)}
+body.hmi .candidate-item:disabled .candidate-action{background:var(--bay-raised);border-color:var(--bay-line);color:var(--bay-muted)}
+body.hmi .review-footer #review-confirm:not(:disabled){background:linear-gradient(135deg,#193c2b,#10261e);border-color:var(--bay-green);color:var(--bay-green)}
+body.hmi .review-footer #review-confirm:disabled{background:var(--bay-raised);border-color:var(--bay-line);color:var(--bay-muted)}
+body.hmi .review-inspection input[type="checkbox"]{width:22px;height:22px;accent-color:var(--bay-orange)}
+body.hmi .review-inspection label{min-height:44px}
+body.hmi .review-inspection select,body.hmi .review-inspection input[type="number"]{min-height:44px;background:var(--bay-surface);border-color:var(--bay-line)}
+body.hmi .review-inspection #review-inspection-status,body.hmi .review-footer #review-readiness,body.hmi .incoming-provenance{color:var(--bay-orange)}
+body.hmi .review-monitor:not([hidden]){background:linear-gradient(145deg,#18342b,#111a18);border-color:var(--bay-green)}
+body.hmi .status-dot.ready{background:var(--bay-green)}body.hmi .status-dot.failed{background:var(--bay-red)}
+body.hmi .status-dot{background:var(--bay-orange)}
+body.hmi .live-job{background:var(--bay-surface);border-color:var(--bay-line)}
+body.hmi #bay-mode-switch #inspection-action:not([hidden]){min-width:128px;min-height:42px;color:var(--bay-orange);background:linear-gradient(125deg,#382314,#18130f);border-color:var(--bay-orange)}
+body.hmi #bay-mode-switch #inspection-action[data-operation="resume"]:not(:disabled){background:linear-gradient(125deg,#173b28,#101b15);color:var(--bay-green);border-color:var(--bay-green)}
+body.hmi #bay-mode-switch #inspection-action[data-operation="resume"]:disabled{color:var(--bay-orange);border-color:var(--bay-orange)}
+body.hmi #inspection-schedule-menu summary{min-height:42px;background:var(--bay-raised);border-color:var(--bay-line);color:var(--bay-text)}
+body.hmi #inspection-schedule-menu .schedule-options{width:min(540px,calc(100vw - 20px));max-height:none;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:10px;overflow:visible;background:linear-gradient(135deg,#1a222a,#0b1015);border-color:var(--bay-line);box-shadow:0 8px 18px #000c;padding:8px}
+body.hmi #inspection-schedule-menu .schedule-options>div:only-child,body.hmi #inspection-schedule-menu .schedule-options:has(>div[hidden])>div:not([hidden]){grid-column:1/-1}
+body.hmi #inspection-schedule-menu .schedule-options button{min-width:0;min-height:44px;padding:5px 8px;font-size:12px}
+body.hmi #inspection-service-actions button{background:linear-gradient(135deg,#332316,#17120f);border-color:var(--bay-orange);color:var(--bay-orange)}
+body.hmi #inspection-layer-actions button{background:linear-gradient(135deg,#16323b,#101a20);border-color:var(--bay-line);color:var(--bay-cyan)}
+body.hmi #inspection-schedule-menu .checkpoint-input{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:5px}
+body.hmi #inspection-schedule-menu .checkpoint-input label{grid-template-columns:auto minmax(0,1fr)}
+body.hmi #inspection-schedule-menu input{background:var(--bay-surface);border-color:var(--bay-line);min-height:44px}
+body.hmi #inspection-schedule-menu:not([open]) .schedule-options{display:none}
+body.hmi button:focus-visible,body.hmi input:focus-visible,body.hmi select:focus-visible,body.hmi summary:focus-visible{outline:2px solid var(--bay-cyan);outline-offset:-2px}
+body.hmi #message:not(:empty){position:static;flex:1;min-width:0;max-width:none;height:auto;max-height:42px;margin:0;padding:3px 6px;color:var(--bay-orange);background:transparent;border:0;overflow:hidden;line-height:1.2;font-size:11px}
+body.hmi .bay-pager:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none;min-height:40px;color:var(--bay-muted);font-size:11px}
+body.hmi .bay-pager button{min-width:44px;min-height:40px;padding:0 8px;font-size:22px;background:var(--bay-raised);border-color:var(--bay-line);color:var(--bay-cyan)}
+body.hmi #candidate-panel #archive-pager:not([hidden]){flex:none;min-width:142px;margin-left:auto}
+body.hmi #candidate-panel .candidate-controls{min-width:0}
+body.hmi #candidate-panel #candidate-scope{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.hmi #review-inspection-status[data-tone="ready"],body.hmi #review-readiness[data-tone="ready"]{color:var(--bay-green)}
+body.hmi #review-inspection-status[data-tone="neutral"]{color:var(--bay-muted)}
+body.hmi #candidate-panel .candidate-list{display:grid;grid-template-columns:repeat(var(--page-columns,3),minmax(0,1fr));grid-template-rows:minmax(0,1fr);overflow:hidden}
+body.hmi #candidate-panel .candidate-item{width:100%;min-width:0;min-height:0}
+body.hmi #archive-stage-panel #archive-stage-cards{overflow:hidden;justify-content:flex-start}
+body.hmi #archive-stage-panel .incoming-queue-item{min-height:44px;flex:0 0 auto;padding:5px 8px}
+body.hmi #archive-stage-panel #archive-error{overflow:hidden}
+body.hmi[data-workspace="cad"] #plates{display:grid!important;grid-template-columns:repeat(var(--page-columns,2),minmax(0,1fr));grid-template-rows:minmax(0,1fr);overflow:hidden}
+body.hmi[data-workspace="cad"] #plates .plate{min-width:0;width:100%}
+body.hmi[data-workspace="cad"] .project{overflow:hidden;display:flex!important;flex-direction:column;gap:5px}
+body.hmi[data-workspace="cad"] .project #repository{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.hmi[data-workspace="cad"] #cad-pager{margin-top:auto}
+body.hmi[data-workspace="cad"] #selected:not([hidden]){display:flex!important;flex-direction:column;gap:5px;overflow:hidden}
+body.hmi[data-workspace="cad"] #selected #preparation-detail{font-size:11px;line-height:1.25;margin:0;overflow-wrap:anywhere}
+body.hmi[data-workspace="cad"] #selected .actions{margin:auto 0 0;gap:5px;flex-direction:row;flex-wrap:nowrap}
+body.hmi[data-workspace="cad"] #selected .actions button{min-width:0;min-height:44px;padding:5px;font-size:11px}
+body.hmi[data-workspace="cad"] #delivery-note{font-size:10px}
+body.hmi .incoming-review-flow:not([hidden]){grid-template-rows:auto minmax(0,1fr) 44px}
+body.hmi .review-heading{display:grid;grid-template-columns:minmax(0,1fr) auto}
+body.hmi .review-inspection{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px}
+body.hmi .review-inspection #review-inspection-status{grid-column:1/-1;min-height:12px}
+body.hmi .review-footer #review-confirm{min-width:140px}
+body.hmi .review-footer button{padding:6px 10px}
+body.hmi .review-checks:not([hidden]){padding:5px 8px;font-size:11px;line-height:1.35}
+@media(max-height:270px){
+ body.hmi[data-workspace="archive"] #candidate-panel{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);grid-template-rows:40px 20px minmax(0,1fr);gap:5px;padding:6px}
+ body.hmi #candidate-panel>.row:first-child{grid-column:1;grid-row:1;min-width:0;flex-wrap:nowrap}
+ body.hmi #candidate-panel>.row:first-child .eyebrow{display:none}
+ body.hmi #candidate-panel>.row:first-child h2{font-size:13px}
+ body.hmi #candidate-panel #refresh-candidates{padding:5px 8px;min-height:40px}
+ body.hmi #candidate-panel .candidate-controls{grid-column:2;grid-row:1}
+ body.hmi #candidate-panel .live-job{grid-column:1/-1;grid-row:2;padding:2px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ body.hmi #candidate-panel .candidate-list{grid-column:1/-1;grid-row:3}
+ body.hmi .incoming-head>p{display:none}
+ body.hmi #candidate-panel>.row:first-child small{display:none}
+ body.hmi #candidate-panel .candidate-list{gap:5px}
+ body.hmi #candidate-panel .candidate-item{padding:6px;gap:4px}
+ body.hmi #candidate-panel .candidate-identity{gap:3px}
+ body.hmi .candidate-action{min-height:38px;padding:4px 6px}
+ body.hmi .review-checks:not([hidden]){font-size:10px}
+}
 </style><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
-<body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
-<form id="login"><input id="token" type="password" autocomplete="current-password" placeholder="Observatory access token" aria-label="Access token"><button>Sign in</button></form>
+<body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><div id="bay-mode-switch" class="row" aria-label="Manufacturing workspace"><button id="bay-mode-incoming" type="button" aria-pressed="false">Incoming jobs</button><button id="bay-mode-archive" type="button" aria-pressed="true">Archived prints</button><button id="bay-mode-cad" type="button" aria-pressed="false">CAD builds</button><button id="inspection-action" type="button" hidden disabled>Pause for inspection</button><details id="inspection-schedule-menu" hidden><summary>Pause options</summary><div class="schedule-options"><div id="inspection-service-actions" hidden><span class="service-menu-label">TOOLHEAD SERVICE</span><button type="button" data-pause-mode="inspection">Inspect · park</button><button type="button" data-pause-mode="cleaning">Pause + clean</button><button type="button" data-pause-mode="maintenance">Maintenance park</button></div><div id="inspection-layer-actions"><span class="service-menu-label">LAYER CHECKPOINT</span><button id="inspection-next-layer" type="button">After current layer</button><div class="checkpoint-input"><label>Layer <input id="inspection-specific-layer" type="number" min="1" step="1"></label><button id="inspection-set-layer" type="button">Set</button></div><button id="inspection-clear" type="button">Clear scheduled pause</button></div></div></details></div><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
+<form id="login" hidden><input id="token" type="password" autocomplete="current-password" placeholder="Observatory access token" aria-label="Access token"><button>Sign in</button></form>
 <div id="message" role="status" aria-live="polite"></div>
-<details id="archive-stage-panel" class="card" hidden><summary style="min-height:48px">Archived artifacts · independent repeat staging</summary><p>Copies go to OctoPrint local storage only. Start an approved print separately. Native SD writing remains unverified.</p><div id="archive-stage-cards" class="plates"></div></details><section class="project"><div class="row"><label for="projects" class="eyebrow">Active project</label><select id="projects"></select></div><h2 id="project-name">Your manufacturing workspace</h2><small id="repository"></small></section>
-<div id="empty" class="card" hidden>No manufacturing projects discovered. Add a validated <code>manufacturing.yaml</code> to a configured project directory. Existing CAD and Orca files can be reviewed in the inventory below.</div>
-<div id="plates" class="plates" aria-label="Manufacturing plates"></div>
+<section id="archive-stage-panel" class="card" hidden><div class="incoming-head"><h2>Incoming print jobs</h2><p>Newest submission first · explicit operator confirmation required</p><div id="archive-error" role="status" aria-live="polite" hidden></div><div id="archive-stage-cards" class="plates" aria-label="Incoming submission queue"></div><div id="incoming-pager" class="bay-pager" role="group" aria-label="incoming pages" hidden><button type="button" id="incoming-prev" aria-label="Previous incoming page">‹</button><span id="incoming-page" aria-live="polite"></span><button type="button" id="incoming-next" aria-label="Next incoming page">›</button></div></div><section id="incoming-selection" aria-label="Selected submission"><div class="incoming-preview"><img id="incoming-thumbnail" alt="Selected sliced G-code approximation"><span id="incoming-preview-caption" class="preview-caption">Sliced executable preview · geometry provenance unverified</span></div><div class="incoming-review"><strong id="incoming-title">Select a submitted print</strong><span id="incoming-status" class="incoming-status">No verified submission selected</span><span id="incoming-provenance" class="incoming-provenance">Source 3MF relationship unverified</span><div id="incoming-actions" class="incoming-actions"></div></div><section id="incoming-review-flow" class="incoming-review-flow" aria-label="Print preflight review" hidden><div class="review-heading"><div><span class="eyebrow">PRINT BAY / OPERATOR PREFLIGHT</span><strong id="review-title">Review exact submission</strong><span id="review-artifact" class="review-artifact"></span></div><div class="review-inspection"><label title="Scheduled layer inspection requires a commissioned OctoPrint host adapter"><input id="review-inspection-enabled" type="checkbox" checked> Pause for layer inspection</label><select id="review-inspection-mode" aria-label="Inspection checkpoint"><option value="first">After first layer</option><option value="specified">After specified layer</option></select><input id="review-inspection-layer" type="number" min="1" step="1" value="1" aria-label="Completed layer to inspect" hidden><span id="review-inspection-status" role="status">Checking layer metadata…</span></div></div><div id="review-checks" hidden></div><div id="review-monitor" class="review-monitor" hidden><strong>Start request submitted</strong><span>Physical execution is not yet confirmed. Monitor live telemetry and supervise the first layer.</span></div><div class="review-footer"><span id="review-readiness" role="status" aria-live="polite">Complete preflight before starting</span><button id="review-back" type="button">Back to queue</button><button id="review-confirm" type="button" class="primary" disabled>Confirm &amp; Start Print</button></div></section></section></section><section class="project"><div class="row"><label for="projects" class="eyebrow">Active project</label><select id="projects"></select></div><h2 id="project-name">Your manufacturing workspace</h2><small id="repository"></small><div id="cad-pager" class="bay-pager" role="group" aria-label="cad pages" hidden><button type="button" id="cad-prev" aria-label="Previous cad page">‹</button><span id="cad-page" aria-live="polite"></span><button type="button" id="cad-next" aria-label="Next cad page">›</button></div></section>
+<div id="empty" class="card" hidden>No declarative manufacturing projects configured. You can still select any archived executable below; a manufacturing.yaml is only needed for automated CAD builds.</div>
+<section id="candidate-panel" class="card"><div class="row"><div><div class="eyebrow">Available to manufacture</div><h2>Archived executable G-code</h2><small>Select the exact sliced artifact; no manufacturing manifest or reslicing required.</small></div><button id="refresh-candidates" type="button">Refresh</button></div><div id="live-job" class="live-job" role="status" aria-live="polite">Checking printer telemetry…</div><div class="row candidate-controls"><label for="candidate-query" class="eyebrow">Search</label><input id="candidate-query" type="search" placeholder="Filter archived prints…" autocomplete="off"><small id="candidate-scope" aria-live="polite">Newest archived executables</small><button id="clear-candidate-filter" type="button" hidden>All prints</button><div id="archive-pager" class="bay-pager" role="group" aria-label="archive pages" hidden><button type="button" id="archive-prev" aria-label="Previous archive page">‹</button><span id="archive-page" aria-live="polite"></span><button type="button" id="archive-next" aria-label="Next archive page">›</button></div></div><div id="candidate-list" class="candidate-list" role="list"><p>Loading archived print candidates…</p></div></section><div id="plates" class="plates" aria-label="Manufacturing plates"></div>
 <section id="selected" class="card" hidden>
 <div class="row"><span id="readiness-dot" class="status-dot"></span><strong id="state">Checking preparation</strong></div>
 <h2 id="plate-name"></h2><div class="row"><code id="output"></code><span id="revision" class="badge"></span></div>

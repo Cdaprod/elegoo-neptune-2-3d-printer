@@ -83,3 +83,14 @@ def test_content_mismatch(tmp_path, name, data):
     source.write_bytes(data)
     with pytest.raises(ValueError):
         validate_transport_content(source, name)
+
+
+@pytest.mark.parametrize("suffix", [".gcode", ".gcode.3mf"])
+def test_native_orca_filename(suffix):
+    name = "0.4V010_printed_parts_Panchroma PLA Matte - Neptune 2(V010_printed_parts.3mf)_0.2_8h21m"
+    expected = "slicer_project" if suffix.endswith(".3mf") else "execution_gcode"
+    assert transport_kind(name + suffix) == expected
+    with pytest.raises(ValueError):
+        transport_kind("../" + name + suffix)
+    with pytest.raises(ValueError):
+        transport_kind("folder/" + name + suffix)

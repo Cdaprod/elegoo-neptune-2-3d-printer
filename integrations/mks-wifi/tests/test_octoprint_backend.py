@@ -27,6 +27,8 @@ class StubBackend(OctoPrintBackend):
         self.calls.append(endpoint)
         if self.disconnected:
             raise OctoPrintError("OctoPrint disconnected")
+        if endpoint == "/api/plugin/neptune_layer_inspection":
+            raise OctoPrintError("Optional inspection plugin unavailable")
         if endpoint == "/api/version":
             return {"server": "1.11.0"}
         if endpoint == "/api/connection":
@@ -533,3 +535,112 @@ def test_fixed_octoprint_transport_sd_job_mapping_and_unknown_outcome(server, st
         await transport.close()
 
     asyncio.run(scenario())
+
+
+def test_stage_addressed_local_start_is_explicit_and_validated(monkeypatch):
+    backend = OctoPrintBackend("http://octoprint:80", "test-secret")
+    calls = []
+
+    def capture(endpoint, payload):
+        calls.append((endpoint, payload))
+        return {"accepted": True}
+
+    monkeypatch.setattr(backend, "_post_json_sync", capture)
+    stage = "a" * 32
+    result = asyncio.run(backend.start_local_file(stage + ".gcode"))
+    assert result["accepted"] is True
+    assert calls == [("/api/files/local/" + stage + ".gcode", {"command": "select", "print": True})]
+    with pytest.raises(ValueError):
+        asyncio.run(backend.start_local_file("../other.gcode"))
+    with pytest.raises(ValueError):
+        asyncio.run(backend.start_local_file("arbitrary.gcode"))
+    assert len(calls) == 1
+
+
+def test_inspection_controls_require_exact_attended_local_job(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "true")
+    backend = StubBackend()
+    service = make_service(backend)
+    operations: list[str] = []
+    digest = "a" * 40
+    path = "part.gcode"
+    job_state = "Printing"
+    job_path = path
+    original_get = backend.get
+
+    async def fake_get(endpoint: str) -> dict[str, Any]:
+        if endpoint == "/api/job":
+            return {
+                "job": {"file": {"origin": "local", "path": job_path}},
+                "state": job_state,
+            }
+        return await original_get(endpoint)
+
+    async def fake_execute(operation: str) -> dict[str, Any]:
+        operations.append(operation)
+        return {"accepted": True, "operation": operation}
+
+    app = create_app(
+        service,
+        bind_host="0.0.0.0",
+        auth_token="test-only-observatory-secret",
+        control_enabled=True,
+        timeline=MotionTimeline(tmp_path / "inspection.sqlite3"),
+    )
+    headers = {"Authorization": "Bearer test-only-observatory-secret"}
+    payload = {
+        "operation": "pause",
+        "confirmation": "CONFIRM PAUSE",
+        "attended": True,
+        "power_switch_reachable": True,
+        "expected_job": {"path": path, "digest": digest},
+    }
+    with TestClient(app) as client:
+        backend.get = fake_get  # type: ignore[method-assign]
+        backend.execute_control = fake_execute  # type: ignore[method-assign]
+        service.telemetry["connection_transport"] = "usb"
+        service.telemetry["printer_state"] = {"status": "available", "value": "printing"}
+        service.telemetry["content_identity"] = {
+            "status": "available",
+            "value": {
+                "algorithm": "sha1",
+                "origin": "local",
+                "path": path,
+                "digest": digest,
+            },
+        }
+        assert (
+            client.post(
+                "/api/octoprint/control", json={**payload, "attended": False}, headers=headers
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                "/api/octoprint/control",
+                json={**payload, "expected_job": {"path": path, "digest": "b" * 40}},
+                headers=headers,
+            ).status_code
+            == 409
+        )
+        job_path = "other.gcode"
+        assert (
+            client.post("/api/octoprint/control", json=payload, headers=headers).status_code == 409
+        )
+        assert operations == []
+        job_path = path
+        response = client.post("/api/octoprint/control", json=payload, headers=headers)
+        assert response.status_code == 200
+        assert response.json()["verified_complete"] is False
+        assert operations == ["pause"]
+        service.telemetry["printer_state"]["value"] = "paused"
+        job_state = "Paused"
+        response = client.post(
+            "/api/octoprint/control",
+            json={**payload, "operation": "resume", "confirmation": "CONFIRM RESUME"},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        assert operations == ["pause", "resume"]
