@@ -13,6 +13,7 @@ import math
 import os
 import sqlite3
 import time
+import uuid
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
@@ -28,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .capabilities import CapabilityRegistry
 from .client import DEFAULT_HOST, DEFAULT_PORT, list_sd_root
-from .commands import CAPABILITIES, DryRunCommandService, PreviewError
+from .commands import CAPABILITIES, DANCE_MACRO_IDS, DryRunCommandService, PreviewError
 from .executor import (
     KNOWN_COMMANDS,
     KNOWN_MACROS,
@@ -974,7 +975,7 @@ def create_app(
             }
             for item in history[-30:]
             if str(item.get("macro_id", "")).startswith(("home_", "jog_"))
-            or item.get("macro_id") == "neptune_3_axis_orbital_dance"
+            or item.get("macro_id") in DANCE_MACRO_IDS
         ]
         motion["operation_events"] = operation_events
         activity_operations = list(history[-10:])
@@ -1227,6 +1228,9 @@ def create_app(
     from .slicer_library import install as install_slicer_library
 
     install_slicer_library(app, require_auth, require_control_token, fabrication_archive)
+    from .layer_checkpoints import install as install_layer_metadata
+
+    install_layer_metadata(app, require_auth, fabrication_archive, printer.backend)
     from .slicer_intake import install as install_slicer_intake
 
     install_slicer_intake(app, fabrication_archive)
@@ -1520,14 +1524,46 @@ def create_app(
 
     @app.get("/api/fabrication/library/executables", dependencies=[Depends(require_auth)])
     def archived_executables():
+        # Exact executable hashes, not inferred project identities or filename matches.
+        # Older archived G-code without typed custody remains discoverable by extension;
+        # the staging and delivery gates independently verify its bytes.
         with fabrication_archive.db() as db:
             rows = db.execute(
-                "SELECT a.sha256,a.filename FROM fabrication_artifacts a "
+                "SELECT a.sha256,a.filename,a.ingested_at,a.size,a.metadata "
+                "FROM fabrication_artifacts a "
                 "LEFT JOIN artifact_custody c ON c.sha256=a.sha256 "
-                "WHERE c.sha256 IS NULL OR (c.archived=1 AND c.artifact_kind='execution_gcode') "
+                "WHERE (c.archived=1 AND c.artifact_kind='execution_gcode') "
+                "OR (c.sha256 IS NULL AND "
+                "(lower(a.filename) LIKE '%.gcode' OR lower(a.filename) LIKE '%.gco' "
+                "OR lower(a.filename) LIKE '%.gc' OR lower(a.filename) LIKE '%.g')) "
                 "ORDER BY a.ingested_at DESC,a.sha256 DESC LIMIT 1000"
             ).fetchall()
-        return {"items": [dict(row) for row in rows]}
+        items = []
+        for row in rows:
+            metadata = json.loads(row["metadata"])
+            packages = metadata.get("slicer_package_sources", [])
+            items.append(
+                {
+                    "sha256": row["sha256"],
+                    "filename": row["filename"],
+                    "ingested_at": row["ingested_at"],
+                    "size": row["size"],
+                    "source_packages": [
+                        {
+                            "source_sha256": source["source_sha256"],
+                            "plate": str(source.get("plate", "")),
+                            "member": source.get("member", ""),
+                        }
+                        for source in packages
+                        if isinstance(source, dict)
+                        and isinstance(source.get("source_sha256"), str)
+                        and len(source["source_sha256"]) == 64
+                    ]
+                    if isinstance(packages, list)
+                    else [],
+                }
+            )
+        return {"items": items}
 
     @app.get("/api/fabrication/staging/queue", dependencies=[Depends(require_auth)])
     async def archive_stages():
@@ -1643,10 +1679,38 @@ def create_app(
                     raise ValueError(
                         "Delivery outcome unknown; inspect OctoPrint, never retry automatically"
                     ) from None
+                # Persist only a verified exact file identity. A reported upload by
+                # itself does not establish that OctoPrint retained the intended bytes.
+                try:
+                    if result.get("status") not in {"imported", "already_imported"}:
+                        raise ValueError("OctoPrint file identity was not verified")
+                    delivered_filename = result["filename"]
+                    listing = await printer.backend.get("/api/files/local")
+                    files = listing.get("files", [])
+                    matching = [
+                        entry
+                        for entry in files
+                        if isinstance(entry, dict) and entry.get("name") == delivered_filename
+                    ]
+                    if (
+                        len(matching) != 1
+                        or matching[0].get("hash") != hashlib.sha1(payload).hexdigest()
+                    ):
+                        raise ValueError("Delivered OctoPrint file hash is unverified")
+                except (ValueError, KeyError, TypeError, OctoPrintError):
+                    with fabrication_archive.db() as db:
+                        db.execute(
+                            "UPDATE artifact_stages SET status='delivery_unknown' WHERE id=?",
+                            (stage_id,),
+                        )
+                    raise ValueError(
+                        "Delivery identity unverified; inspect OctoPrint, never retry automatically"
+                    ) from None
                 with fabrication_archive.db() as db:
                     db.execute(
-                        "UPDATE artifact_stages SET status='delivered_octoprint_local' WHERE id=?",
-                        (stage_id,),
+                        "UPDATE artifact_stages SET status='delivered_octoprint_local',"
+                        "delivered_filename=? WHERE id=? AND status='delivery_in_progress'",
+                        (delivered_filename, stage_id),
                     )
                 return {
                     **result,
@@ -1657,6 +1721,206 @@ def create_app(
                     "print_started": False,
                 }
             except (OSError, ValueError, KeyError, TypeError, OctoPrintError) as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+    @app.post(
+        "/api/fabrication/staging/{stage_id}/start",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def archive_start_print(stage_id: str, request: Request):
+        """One explicit operator action; never an automatic startup or retry."""
+        if (
+            not app.state.hmi_import_enabled
+            or not octoprint_mode
+            or printer.backend is None
+            or os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() != "true"
+        ):
+            raise HTTPException(423, "OctoPrint operator print controls are disabled")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                raise HTTPException(413, "Start confirmation exceeds limit")
+        try:
+            confirmation = json.loads(raw)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, "Explicit operator confirmation required") from exc
+        from .layer_checkpoints import (
+            InspectionPolicy,
+            InspectionUnavailable,
+            host_execution_copy,
+            parse_inspection_request,
+        )
+
+        try:
+            inspection = parse_inspection_request(confirmation, stage_id)
+        except InspectionUnavailable as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        async with app.state.octoprint_control_lock, printer.io_lock:
+            if command_executor.active_id:
+                raise HTTPException(409, "Complete the current operation before printing")
+            snapshot = printer.status_payload()
+            if (
+                snapshot.get("stale")
+                or not snapshot.get("connection", {}).get("connected")
+                or snapshot.get("data_age_seconds") is None
+                or snapshot["data_age_seconds"] > 5
+                or (snapshot.get("telemetry") or {}).get("printer_state", {}).get("value") != "idle"
+            ):
+                raise HTTPException(409, "Fresh, idle printer telemetry is required")
+            try:
+                connection = (await printer.backend.get("/api/connection")).get("current", {})
+                if str(connection.get("state", "")).lower() != "operational" or not str(
+                    connection.get("port", "")
+                ).startswith(("/dev/ttyUSB", "/dev/serial/")):
+                    raise ValueError("An operational OctoPrint USB owner is required")
+                job = await printer.backend.get("/api/job")
+                if (job.get("state") or "").lower() not in {"operational", "idle", "ready"}:
+                    raise ValueError("OctoPrint does not report an idle print job")
+                with fabrication_archive.db() as db:
+                    row = db.execute(
+                        "SELECT sha256,status,delivered_filename FROM artifact_stages WHERE id=?",
+                        (stage_id,),
+                    ).fetchone()
+                if row is None or row["status"] != "delivered_octoprint_local":
+                    raise ValueError("Stage is not verified as delivered or was already started")
+                filename = row["delivered_filename"]
+                if not filename:
+                    raise ValueError("Older delivery lacks an exact verified OctoPrint name")
+                path = await asyncio.to_thread(fabrication_archive.verified, row["sha256"])
+                with path.open("rb") as stream:
+                    expected_sha1 = hashlib.file_digest(stream, "sha1").hexdigest()
+                listing = await printer.backend.get("/api/files/local")
+                matching = [
+                    entry
+                    for entry in listing.get("files", [])
+                    if isinstance(entry, dict) and entry.get("name") == filename
+                ]
+                if len(matching) != 1 or matching[0].get("hash") != expected_sha1:
+                    raise ValueError("Exact OctoPrint file content could not be verified")
+                execution_sha = row["sha256"]
+                if inspection and inspection["enabled"]:
+                    try:
+                        host = await printer.backend.inspection_status()
+                    except (AttributeError, OctoPrintError) as exc:
+                        raise InspectionUnavailable(
+                            "OctoPrint checkpoint adapter unavailable"
+                        ) from exc
+                    if not (
+                        host.get("host_adapter") is True
+                        and host.get("automatic_parking") is True
+                        and host.get("parking_commissioned") is True
+                        and host.get("motherboard_sd") is False
+                    ):
+                        raise InspectionUnavailable(
+                            "Commissioned host parking is unavailable; no print was started"
+                        )
+                    original = await asyncio.to_thread(path.read_bytes)
+                    execution_bytes, layers = await asyncio.to_thread(
+                        host_execution_copy, original, stage_id
+                    )
+                    policy = InspectionPolicy(checkpoints=[inspection["after_layer"]])
+                    policy.validate(
+                        layers["layer_count"],
+                        transport="octoprint_host",
+                        parking_commissioned=True,
+                    )
+                    prepared = await asyncio.to_thread(
+                        fabrication_archive.register_inspection_copy,
+                        stage_id,
+                        row["sha256"],
+                        original,
+                        execution_bytes,
+                        {
+                            "schema_version": 1,
+                            "enabled": True,
+                            "checkpoints": [inspection["after_layer"]],
+                            "park_toolhead": True,
+                            "resume_policy": "operator_only",
+                        },
+                    )
+                    uploaded = await asyncio.to_thread(
+                        upload_local_gcode,
+                        printer.backend.base_url,
+                        printer.backend.api_key,
+                        prepared["filename"],
+                        execution_bytes,
+                    )
+                    if uploaded.get("status") not in {"imported", "already_imported"}:
+                        raise ValueError("Checkpointed host file identity unverified")
+                    filename = uploaded["filename"]
+                    if filename != prepared["filename"]:
+                        raise ValueError("Checkpointed host filename changed")
+                    files = (await printer.backend.get("/api/files/local")).get("files", [])
+                    verified = [
+                        entry
+                        for entry in files
+                        if isinstance(entry, dict) and entry.get("name") == filename
+                    ]
+                    if len(verified) != 1 or verified[0].get("hash") != prepared["sha1"]:
+                        raise ValueError("Checkpointed host file hash unverified")
+                    armed = await printer.backend.inspection_command(
+                        "arm",
+                        stage_id=stage_id,
+                        filename=filename,
+                        layer_count=layers["layer_count"],
+                        checkpoints=[inspection["after_layer"]],
+                    )
+                    if (
+                        armed.get("stage_id") != stage_id
+                        or armed.get("filename") != filename
+                        or armed.get("scheduled_after_layers") != [inspection["after_layer"]]
+                        or armed.get("active") is not False
+                    ):
+                        raise ValueError("OctoPrint did not verify the armed checkpoint")
+                    execution_sha = prepared["sha256"]
+                # Reserve the stage durably before sending the single physical action.
+                with fabrication_archive.db() as db:
+                    updated = db.execute(
+                        "UPDATE artifact_stages SET status='print_start_pending' "
+                        "WHERE id=? AND status='delivered_octoprint_local'",
+                        (stage_id,),
+                    ).rowcount
+                if updated != 1:
+                    raise ValueError("Print start already in progress")
+                try:
+                    dispatched = await printer.backend.start_local_file(filename)
+                    if not isinstance(dispatched, dict) or dispatched.get("accepted") is not True:
+                        raise ValueError("OctoPrint did not confirm acceptance")
+                except Exception:
+                    with fabrication_archive.db() as db:
+                        db.execute(
+                            "UPDATE artifact_stages SET status='print_start_unknown' WHERE id=?",
+                            (stage_id,),
+                        )
+                    raise ValueError(
+                        "Print start outcome is unknown. Inspect printer and OctoPrint; "
+                        "never retry this stage automatically"
+                    ) from None
+                with fabrication_archive.db() as db:
+                    db.execute(
+                        "UPDATE artifact_stages SET status='print_start_requested' WHERE id=?",
+                        (stage_id,),
+                    )
+                return {
+                    "stage_id": stage_id,
+                    "sha256": row["sha256"],
+                    "execution_sha256": execution_sha,
+                    "accepted": True,
+                    "print_start_requested": True,
+                    "verified_complete": False,
+                    "execution_association": "pending_observed_telemetry",
+                }
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                OctoPrintError,
+                LibraryImportError,
+            ) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
     @app.post(
@@ -2387,6 +2651,118 @@ def create_app(
             ),
         }
 
+    @app.get("/api/fabrication/inspection/active", dependencies=[Depends(require_auth)])
+    async def active_layer_inspection() -> dict[str, Any]:
+        if not octoprint_mode or printer.backend is None:
+            return {"available": False}
+        try:
+            host = await printer.backend.inspection_status()
+        except (OctoPrintError, OSError, ValueError):
+            return {"available": False}
+        snapshot = printer.status_payload()
+        identity = ((snapshot.get("telemetry") or {}).get("content_identity") or {}).get(
+            "value"
+        ) or {}
+        stage_id = host.get("stage_id")
+        filename = host.get("filename")
+        record = (
+            await asyncio.to_thread(fabrication_archive.inspection_identity, stage_id)
+            if isinstance(stage_id, str)
+            else None
+        )
+        exact = (
+            host.get("active") is True
+            and isinstance(stage_id, str)
+            and isinstance(filename, str)
+            and record is not None
+            and record["host_filename"] == filename
+            and identity.get("origin") == "local"
+            and identity.get("path") == filename
+            and identity.get("algorithm") == "sha1"
+            and identity.get("digest") == record["host_sha1"]
+            and not snapshot.get("stale")
+            and snapshot.get("data_age_seconds") is not None
+            and snapshot["data_age_seconds"] <= 5
+        )
+        service = host.get("service")
+        service_exact = (
+            isinstance(service, dict)
+            and service.get("filename")
+            and service.get("filename") == identity.get("path")
+            and identity.get("origin") == "local"
+            and identity.get("algorithm") == "sha1"
+            and identity.get("digest")
+            and not snapshot.get("stale")
+            and snapshot.get("data_age_seconds") is not None
+            and snapshot["data_age_seconds"] <= 5
+            and (snapshot.get("telemetry") or {}).get("connection_transport") == "usb"
+        )
+        if not exact:
+            return {"available": False, "service": service if service_exact else None}
+        for layer in host.get("consumed_after_layers", []):
+            await asyncio.to_thread(
+                fabrication_archive.record_inspection_event,
+                stage_id,
+                "checkpoint_consumed",
+                {"after_layer": layer, "generation": host.get("generation")},
+            )
+        if (snapshot.get("telemetry") or {}).get("printer_state", {}).get("value") == "paused":
+            await asyncio.to_thread(
+                fabrication_archive.record_inspection_event,
+                stage_id,
+                "paused",
+                {"reason": host.get("pause_reason"), "generation": host.get("generation")},
+            )
+        return {"available": True, **host}
+
+    @app.post("/api/fabrication/inspection/active", dependencies=[Depends(require_auth)])
+    async def schedule_layer_inspection(request: Request) -> dict[str, Any]:
+        await require_control_token(request)
+        if not octoprint_mode or printer.backend is None:
+            raise HTTPException(404, "OctoPrint backend is not active.")
+        origin = request.headers.get("origin")
+        if origin and not _origin_matches(request.headers.get("host", ""), origin):
+            raise HTTPException(403, "Request origin is not allowed")
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid request JSON") from exc
+        if not isinstance(body, dict) or body.get("command") not in {"schedule", "clear"}:
+            raise HTTPException(422, "Invalid inspection command")
+        async with app.state.octoprint_control_lock, printer.io_lock:
+            active = await active_layer_inspection()
+            if not active.get("available") or body.get("stage_id") != active.get("stage_id"):
+                raise HTTPException(409, "Exact active inspection job is unavailable")
+            if not active.get("automatic_parking") or not active.get("parking_commissioned"):
+                raise HTTPException(409, "Parking has not been commissioned")
+            command = body["command"]
+            fields = {"stage_id": active["stage_id"]}
+            if command == "schedule":
+                layer = body.get("after_layer")
+                if type(layer) is not int or not (
+                    active["current_layer"] < layer < active["layer_count"]
+                ):
+                    raise HTTPException(
+                        422, "Checkpoint must follow the current layer and precede the final layer"
+                    )
+                fields["after_layer"] = layer
+            try:
+                result = await printer.backend.inspection_command(command, **fields)
+            except OctoPrintError as exc:
+                raise HTTPException(502, str(exc)) from exc
+            event_type = "checkpoint_scheduled" if command == "schedule" else "checkpoint_cleared"
+            await asyncio.to_thread(
+                fabrication_archive.record_inspection_event,
+                active["stage_id"],
+                event_type,
+                {
+                    "command_id": uuid.uuid4().hex,
+                    "after_layer": fields.get("after_layer"),
+                    "current_layer": active["current_layer"],
+                },
+            )
+            return {"accepted": True, **result}
+
     @app.post("/api/octoprint/control", dependencies=[Depends(require_auth)])
     async def octoprint_control(request: Request) -> dict[str, Any]:
         """Explicit, attended commands through OctoPrint only; never native MKS."""
@@ -2441,11 +2817,76 @@ def create_app(
                 )
             if operation == "cancel" and state not in {"printing", "paused"}:
                 raise HTTPException(status_code=409, detail="No active print to cancel.")
+            # Optional exact-job binding for the Print Bay inspection action.
+            if "expected_job" in body:
+                expected = body["expected_job"]
+                identity = (snapshot.get("telemetry") or {}).get("content_identity") or {}
+                verified = identity.get("value") or {}
+                expected_identity = {
+                    "path": verified.get("path"),
+                    "digest": verified.get("digest"),
+                }
+                if (
+                    operation not in {"pause", "resume"}
+                    or body.get("confirmation") != "CONFIRM " + operation.upper()
+                    or body.get("attended") is not True
+                    or body.get("power_switch_reachable") is not True
+                    or identity.get("status") != "available"
+                    or verified.get("origin") != "local"
+                    or verified.get("algorithm") != "sha1"
+                    or (snapshot.get("telemetry") or {}).get("connection_transport") != "usb"
+                    or expected != expected_identity
+                    or not verified.get("path")
+                    or not verified.get("digest")
+                ):
+                    raise HTTPException(409, "Exact attended inspection job is not verified.")
+                try:
+                    job = await printer.backend.get("/api/job")
+                except OctoPrintError as exc:
+                    raise HTTPException(502, str(exc)) from exc
+                selected = (job.get("job") or {}).get("file") or {}
+                if (
+                    selected.get("origin") != "local"
+                    or selected.get("path") != verified["path"]
+                    or str(job.get("state", "")).lower() != required
+                ):
+                    raise HTTPException(409, "The active OctoPrint job changed; inspect again.")
             last_sent = app.state.octoprint_command_last_accepted_at.get(operation)
             if last_sent is not None and time.monotonic() - last_sent < 10:
                 raise HTTPException(
                     status_code=409,
                     detail="A matching command was recently accepted. Verify the printer first.",
+                )
+            inspection_before = {"available": False}
+            if operation in {"pause", "resume", "cancel"}:
+                try:
+                    inspection_before = await active_layer_inspection()
+                except (OSError, ValueError, sqlite3.Error):
+                    logger.exception("Inspection state unavailable during control request")
+            mode = body.get("pause_mode")
+            service = inspection_before.get("service")
+            if mode is not None:
+                if (
+                    operation != "pause"
+                    or mode not in {"inspection", "cleaning", "maintenance"}
+                    or "expected_job" not in body
+                    or not isinstance(service, dict)
+                    or mode not in service.get("available_modes", [])
+                ):
+                    raise HTTPException(409, "Exact job and commissioned pause mode required")
+                try:
+                    await printer.backend.inspection_command(
+                        "prepare_pause", filename=service["filename"], mode=mode
+                    )
+                except OctoPrintError as exc:
+                    raise HTTPException(502, str(exc)) from exc
+            if (
+                operation == "resume"
+                and isinstance(service, dict)
+                and service.get("resume_blocked")
+            ):
+                raise HTTPException(
+                    409, "Parking or restoration is unverified; cancel or recover locally."
                 )
             try:
                 result = await printer.backend.execute_control(operation)
@@ -2453,6 +2894,23 @@ def create_app(
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
             if result.get("accepted"):
                 app.state.octoprint_command_last_accepted_at[operation] = time.monotonic()
+                if inspection_before.get("available"):
+                    try:
+                        await asyncio.to_thread(
+                            fabrication_archive.record_inspection_event,
+                            inspection_before["stage_id"],
+                            {
+                                "pause": "pause_requested",
+                                "resume": "resume_requested",
+                                "cancel": "cancel_requested",
+                            }[operation],
+                            {
+                                "command_id": uuid.uuid4().hex,
+                                "current_layer": inspection_before["current_layer"],
+                            },
+                        )
+                    except (OSError, ValueError, sqlite3.Error):
+                        logger.exception("Accepted control could not append inspection event")
             commands.record_event(operation, "octoprint_command_accepted")
             return {**result, "backend": "octoprint", "verified_complete": False}
 

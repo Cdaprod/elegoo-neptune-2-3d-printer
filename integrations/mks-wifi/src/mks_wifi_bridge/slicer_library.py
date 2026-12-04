@@ -422,28 +422,46 @@ class SlicerLibrary:
                 ).fetchone()
                 if not custody or custody[0] != "manufacturing_geometry":
                     raise ValueError("Body must reference archived geometry")
-                identity, revision = uuid.uuid4().hex, uuid.uuid4().hex
-                label = body["name"]
-                label = label[:-4] if label.lower().endswith(".stl") else label
-                db.execute("INSERT INTO models VALUES(?,?,?)", (identity, label, now()))
-                db.execute(
-                    "INSERT INTO model_revisions VALUES(?,?,?,?)",
-                    (revision, identity, "3MF body observation", now()),
-                )
-                db.execute(
-                    "INSERT INTO model_identity_status VALUES(?,?,?)",
-                    (
-                        identity,
-                        "candidate",
-                        "Extracted body observation; model equivalence and authority unapproved",
-                    ),
-                )
+                # Reuse only exact geometry within the same observed source context.
+                # A matching filename or geometry across unrelated projects is insufficient.
+                matches = db.execute(
+                    "SELECT DISTINCT b.model_id,b.revision_id FROM slicer_bodies b "
+                    "JOIN artifact_provenance prior ON prior.sha256=b.source_sha256 "
+                    "JOIN artifact_provenance incoming ON incoming.sha256=? "
+                    "AND incoming.provider=prior.provider "
+                    "AND incoming.source_uri=prior.source_uri "
+                    "WHERE b.source_sha256!=? AND b.resource=? AND b.object_id=? "
+                    "AND b.mesh_sha256=? AND b.mesh_fingerprint=? "
+                    "AND incoming.provider='orca_slicer'",
+                    (sha, *key, body["sha256"], body["mesh_fingerprint"]),
+                ).fetchall()
+                reused = len(matches) == 1
+                if reused:
+                    identity, revision = matches[0]
+                else:
+                    identity, revision = uuid.uuid4().hex, uuid.uuid4().hex
+                    label = body["name"]
+                    label = label[:-4] if label.lower().endswith(".stl") else label
+                    db.execute("INSERT INTO models VALUES(?,?,?)", (identity, label, now()))
+                    db.execute(
+                        "INSERT INTO model_revisions VALUES(?,?,?,?)",
+                        (revision, identity, "3MF body observation", now()),
+                    )
+                    db.execute(
+                        "INSERT INTO model_identity_status VALUES(?,?,?)",
+                        (
+                            identity,
+                            "candidate",
+                            "Extracted body observation; model equivalence "
+                            "and authority unapproved",
+                        ),
+                    )
                 for artifact, role in [
                     (body["sha256"], "manufacturing_geometry"),
                     (sha, "slicer_configuration"),
                 ]:
                     db.execute(
-                        "INSERT INTO model_representations VALUES(?,?,?,1)",
+                        "INSERT OR IGNORE INTO model_representations VALUES(?,?,?,1)",
                         (revision, artifact, role),
                     )
                 db.execute(
@@ -482,7 +500,7 @@ class SlicerLibrary:
                     {
                         "model_id": identity,
                         "source": sha,
-                        "identity": "candidate",
+                        "identity": "exact_source_geometry_match" if reused else "candidate",
                         "resource": body["resource"],
                         "object_id": body["object_id"],
                     },
@@ -505,7 +523,8 @@ class SlicerLibrary:
     def projects(self):
         with self.archive.db() as db:
             rows = db.execute(
-                "SELECT p.sha256,p.registered_at,a.filename,p.manifest FROM slicer_projects p "
+                "SELECT p.sha256,p.registered_at,a.filename,a.metadata,p.manifest "
+                "FROM slicer_projects p "
                 "JOIN fabrication_artifacts a ON a.sha256=p.sha256 "
                 "ORDER BY p.registered_at DESC,p.sha256 DESC LIMIT 200"
             ).fetchall()
@@ -513,6 +532,7 @@ class SlicerLibrary:
         for row in rows:
             data = json.loads(row["manifest"])
             preview = next((p.get("sha256") for p in data["plates"] if p.get("sha256")), None)
+            processing = json.loads(row["metadata"]).get("slicer_intake_processing") or {}
             result.append(
                 {
                     "sha256": row["sha256"],
@@ -520,6 +540,9 @@ class SlicerLibrary:
                     "registered_at": row["registered_at"],
                     "body_count": len(data["bodies"]),
                     "plate_count": len(data["plates"]),
+                    "instance_count": sum(len(p.get("instances", [])) for p in data["plates"]),
+                    "executable_count": len(processing.get("executables", [])),
+                    "processing_state": processing.get("state", "not_confirmed"),
                     "preview_sha256": preview,
                 }
             )
@@ -533,6 +556,192 @@ class SlicerLibrary:
             if row is None:
                 raise ValueError("Project has not been processed")
         return json.loads(row["manifest"])
+
+
+def ingest_sliced_project(archive, sha):
+    """Derive typed bodies and exact embedded G-code after canonical custody.
+
+    No slicer, macro, printer transport, authority approval or staging is invoked.
+    Repeating this consumer is safe after a partial failure or client retry.
+    """
+    import os
+    import re
+    import shutil
+    import tempfile
+
+    from .fabrication_ingestion import ArtifactSubmission, FabricationIngestion
+    from .ingestion_api import submit_stream
+
+    def persist_processing(outcome):
+        with archive.db() as db:
+            row = db.execute(
+                "SELECT metadata FROM fabrication_artifacts WHERE sha256=?", (sha,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Canonical source missing after intake")
+            metadata = json.loads(row[0])
+            metadata["slicer_intake_processing"] = outcome
+            db.execute(
+                "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
+                (json.dumps(metadata), sha),
+            )
+
+    try:
+        library = SlicerLibrary(archive)
+        ingestion = FabricationIngestion(archive)
+        source = archive.verified(sha)
+        reserve = max(0, int(os.getenv("NEPTUNE_ARCHIVE_MIN_FREE_BYTES", str(1024**3))))
+        with ZipFile(source) as package:
+            expanded = sum(item.file_size for item in package.infolist())
+            if shutil.disk_usage(archive.root).free < reserve + 4 * expanded:
+                raise ValueError("Slicer processing would violate archive storage reserve")
+            members = []
+            for item in package.infolist():
+                match = re.fullmatch(r"Metadata/plate_([1-9][0-9]*)\.gcode", item.filename)
+                if match:
+                    if item.file_size > 50 * 1024**2:
+                        raise ValueError("Embedded G-code exceeds archive limit")
+                    members.append((match[1], item))
+            with tempfile.TemporaryDirectory(prefix=".slicer-", dir=archive.root) as work:
+                work = Path(work)
+                try:
+                    manifest = library.detail(sha)
+                except ValueError:
+                    manifest = extract_project(source, work)
+                    with archive.db() as db:
+                        name = db.execute(
+                            "SELECT filename FROM fabrication_artifacts WHERE sha256=?", (sha,)
+                        ).fetchone()[0]
+                    manifest["source_name"] = name
+                    for body in manifest["bodies"]:
+                        filename = Path(body["name"]).name.replace("..", "_")[:130] + ".stl"
+                        body["sha256"] = ingestion.submit_path(
+                            work / body["geometry_file"],
+                            ArtifactSubmission(
+                                filename,
+                                "orca_slicer",
+                                f"derived:{sha}#{body['resource']}:{body['object_id']}",
+                                "manufacturing_geometry",
+                            ),
+                        )
+                    for plate in manifest["plates"]:
+                        if plate.get("geometry_file"):
+                            plate["sha256"] = ingestion.submit_path(
+                                work / plate["geometry_file"],
+                                ArtifactSubmission(
+                                    "Plate-" + str(plate["id"]) + ".stl",
+                                    "orca_slicer",
+                                    f"derived:{sha}#plate:{plate['id']}",
+                                    "manufacturing_geometry",
+                                ),
+                            )
+                    library.register(sha, manifest)
+                executions = []
+                for plate_id, member in members:
+                    # Stream only this validated member; never extract arbitrary ZIP paths.
+                    with package.open(member) as stream:
+                        executable = submit_stream(
+                            archive,
+                            ArtifactSubmission(
+                                Path(manifest["source_name"]).stem.removesuffix(".gcode")[:120]
+                                + "-plate-"
+                                + plate_id
+                                + ".gcode",
+                                "orca_slicer",
+                                f"package:{sha}#{member.filename}",
+                                "execution_gcode",
+                            ),
+                            stream,
+                        )
+                    plate = next((p for p in manifest["plates"] if str(p["id"]) == plate_id), None)
+                    keys = set()
+                    if plate:
+                        ids = {str(i.get("object_id")) for i in plate["instances"]}
+                        for instance in manifest["build"]:
+                            if str(instance["object_id"]) in ids:
+                                keys.update(
+                                    (b["resource"], b["object_id"]) for b in instance["bodies"]
+                                )
+                    with archive.db() as db:
+                        db.execute(
+                            "INSERT OR IGNORE INTO artifact_relationships "
+                            "VALUES(?,?,'derived_from')",
+                            (executable, sha),
+                        )
+                        revisions = []
+                        for resource, object_id in sorted(keys):
+                            body = db.execute(
+                                "SELECT revision_id FROM slicer_bodies WHERE source_sha256=? "
+                                "AND resource=? AND object_id=?",
+                                (sha, resource, object_id),
+                            ).fetchone()
+                            if body:
+                                db.execute(
+                                    "INSERT OR IGNORE INTO model_representations VALUES(?,?,?,1)",
+                                    (body[0], executable, "execution_gcode"),
+                                )
+                                revisions.append(body[0])
+                        row = db.execute(
+                            "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
+                            (executable,),
+                        ).fetchone()
+                        data = json.loads(row[0])
+                        packages = data.setdefault("slicer_package_sources", [])
+                        evidence = {
+                            "source_sha256": sha,
+                            "member": member.filename,
+                            "plate": plate_id,
+                        }
+                        if evidence not in packages:
+                            packages.append(evidence)
+                        db.execute(
+                            "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
+                            (json.dumps(data), executable),
+                        )
+                    executions.append(
+                        {"sha256": executable, "plate": plate_id, "model_revisions": revisions}
+                    )
+        result = {
+            "state": "complete",
+            "processor": VERSION,
+            "source_sha256": sha,
+            "bodies": len(manifest["bodies"]),
+            "executables": executions,
+            "authority": "unapproved",
+            "printer_command_sent": False,
+        }
+        persist_processing(result)
+        return result
+    except Exception as error:
+        # Original bytes are already in canonical custody. Downstream failure
+        # must be visible in receipts without erasing completed registrations.
+        with archive.db() as db:
+            rows = db.execute(
+                "SELECT model_id,revision_id,mesh_sha256 FROM slicer_bodies "
+                "WHERE source_sha256=? ORDER BY resource,object_id",
+                (sha,),
+            ).fetchall()
+            executable_rows = db.execute(
+                "SELECT r.parent_sha256 FROM artifact_relationships r "
+                "JOIN artifact_custody c ON c.sha256=r.parent_sha256 "
+                "WHERE r.child_sha256=? AND r.relationship='derived_from' "
+                "AND c.artifact_kind='execution_gcode' ORDER BY r.parent_sha256",
+                (sha,),
+            ).fetchall()
+        failed = {
+            "state": "failed",
+            "processor": VERSION,
+            "source_sha256": sha,
+            "error_type": type(error).__name__,
+            "reason": str(error)[:240],
+            "registered_bodies": [
+                {"model_id": row[0], "revision_id": row[1], "sha256": row[2]} for row in rows
+            ],
+            "registered_executables": [row[0] for row in executable_rows],
+            "printer_command_sent": False,
+        }
+        persist_processing(failed)
+        return failed
 
 
 def install(app, read_auth, write_auth, archive):

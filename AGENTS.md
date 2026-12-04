@@ -48,9 +48,10 @@
 - Reuse existing source observations, artifact_provenance and relationship tables
   for HMI provenance inspection and chronology. Keep source date evidence with
   its meaning; do not invent a date or silently substitute an ingestion date.
-  3MF extraction remains explicit upstream publication and registration until a
-  separately validated processing workflow exists. No transport may slice,
-  run embedded commands, approve relationships, stage or print.
+  Native API 3MF processing remains explicit upstream publication. The validated
+  Orca sliced-package consumer may extract bodies and embedded toolpaths after
+  canonical custody and register candidate observations. No transport may slice,
+  run embedded commands, approve authority, stage or print.
 - See docs/architecture/ingestion-api.md for the versioned adapter contract.
   Preserve compatibility with published clients and report actual capability
   and processing evidence rather than inferring gallery availability from receipt.

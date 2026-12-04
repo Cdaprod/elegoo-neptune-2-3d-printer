@@ -92,7 +92,7 @@ body[data-idle-phase=waking] #idle-overlay{transition-duration:.7s}
 #view-controls #operations-frame{display:block;width:100%;height:100%;min-height:0}
 
 /* Removable/local G-code import actions in the 1280x400 fabrication gallery. */
-#view-models .models-head{gap:7px;min-width:0;overflow:hidden}
+#view-models .models-head{gap:7px;min-width:0;overflow:visible}
 #view-models .models-head .heading{min-width:120px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #view-models #sd-import-status{font-size:10px;max-width:146px;min-width:85px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #view-models #import-gcode{min-height:39px;border-color:#4d9fbd;background:#174562;font-size:12px;white-space:nowrap}
@@ -103,3 +103,8 @@ body[data-idle-phase=waking] #idle-overlay{transition-duration:.7s}
 /* Storage identity is independent of filenames and of printer control state. */
 #storage-provider{min-height:39px;max-width:158px;padding:6px 9px;border:1px solid var(--border,#36566f);border-radius:8px;background:#0c1e30;color:#e5f6ff;font:inherit;font-size:12px}
 #native-sd-status:empty{display:none}
+
+/* Permit in-app horizontal swipes; never chain them into browser history. */
+#app main{overscroll-behavior:none}
+#app main:has(#view-controls.active),#app main:has(#view-models.active){touch-action:pan-x pan-y}
+#models,nav,#view-controls .tile{overscroll-behavior-x:none}

@@ -23,7 +23,7 @@ TRANSPORT_KINDS = {
 # Native documents only; backup formats are not part of the remote intake contract.
 TRANSPORT_EXCLUSIONS = {".fcstd1", ".fcstd2", ".fcbak"}
 MAX_BYTES = 50 * 1024 * 1024
-NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_. -]{0,160}\.[A-Za-z0-9]{1,8}")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_. ()-]{0,160}\.[A-Za-z0-9]{1,8}")
 
 
 def transport_kind(filename):

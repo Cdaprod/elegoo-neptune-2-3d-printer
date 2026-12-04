@@ -139,6 +139,7 @@ def test_ios_receiver_forwards_to_real_canonical_http_api(tmp_path, monkeypatch)
     bridge = load("ios_share")
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
+        listener.listen(16)
         port = listener.getsockname()[1]
         api = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error"))
         api_thread = threading.Thread(target=api.run, kwargs={"sockets": [listener]}, daemon=True)

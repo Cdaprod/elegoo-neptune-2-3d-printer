@@ -202,6 +202,7 @@ class OctoPrintBackend:
             "/api/printer",
             "/api/job",
             "/api/files",
+            "/api/files/local",
             "/api/plugin/neptune_sd_read",
         }:
             raise ValueError("Unrecognized read-only OctoPrint endpoint")
@@ -346,6 +347,39 @@ class OctoPrintBackend:
             "/api/files/" + storage + "/" + quote(filename, safe=""),
             {"command": "select", "print": start},
         )
+
+    async def start_local_file(self, filename: str) -> dict[str, Any]:
+        """Explicit operator start; a caller must verify the delivered file and idle printer."""
+        from urllib.parse import quote
+
+        if not re.fullmatch(r"[a-f0-9]{32}(?:-[a-f0-9]{16})?\.gcode", filename):
+            raise ValueError("Only a verified, stage-addressed local G-code may be started")
+        return await asyncio.to_thread(
+            self._post_json_sync,
+            "/api/files/local/" + quote(filename, safe=""),
+            {"command": "select", "print": True},
+        )
+
+    async def inspection_status(self) -> dict[str, Any]:
+        """Read the bundled host adapter; absence is an unavailable capability."""
+        return await self.get("/api/plugin/neptune_layer_inspection")
+
+    async def inspection_command(self, command: str, **fields) -> dict[str, Any]:
+        if command not in {
+            "arm",
+            "schedule",
+            "clear",
+            "disarm",
+            "prepare_pause",
+            "invalidate_resume",
+        }:
+            raise ValueError("Unknown inspection command")
+        await asyncio.to_thread(
+            self._post_json_sync,
+            "/api/plugin/neptune_layer_inspection",
+            {"command": command, **fields},
+        )
+        return await self.inspection_status()
 
     async def execute_control(self, operation: str) -> dict[str, Any]:
         endpoint = "/api/printer/printhead" if operation.startswith("home_") else "/api/job"

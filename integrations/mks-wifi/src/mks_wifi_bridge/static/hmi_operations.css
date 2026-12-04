@@ -1,23 +1,200 @@
-/* Existing controls rendered in a bounded touch panel; no duplicate command handlers. */
+/* Embedded 1280 x 400 Operations. Desktop presentation stays independent. */
 body.hmi-operations{height:100dvh;min-height:0;overflow:hidden;background:transparent}
-body.hmi-operations .shell{height:100%;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:50px minmax(0,1fr)}
+body.hmi-operations .shell{height:100%;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:36px minmax(0,1fr)}
 body.hmi-operations .sidebar{padding:0;border:0;background:#0a1422d9;display:block;min-height:0}
 body.hmi-operations .sidebar .brand,body.hmi-operations .sidebar-foot,body.hmi-operations .mobile-brand,body.hmi-operations .topbar,body.hmi-operations .nav>a{display:none}
-body.hmi-operations .nav{display:flex;gap:6px;overflow-x:auto;padding:2px 4px}
-body.hmi-operations .nav button{display:none;min-height:44px;white-space:nowrap;flex:1;width:auto}
+body.hmi-operations .nav{display:flex;gap:4px;overflow-x:auto;padding:1px 4px;margin:0;height:100%}
+body.hmi-operations .nav button{display:none;min-height:32px;padding:4px 12px;font-size:12px;white-space:nowrap;flex:1;width:auto}
 body.hmi-operations .nav button:is([data-view=machine],[data-view=motion],[data-view=sdcard],[data-view=history],[data-view=console]){display:flex;justify-content:center}
-body.hmi-operations main{padding:8px 4px 4px;height:100%;overflow:auto;overscroll-behavior:contain;max-width:none}
+body.hmi-operations main{padding:4px;height:100%;min-height:0;overflow:auto;overscroll-behavior:contain;max-width:none}
 body.hmi-operations .view{min-height:0}
-body.hmi-operations .btn,body.hmi-operations button,body.hmi-operations input,body.hmi-operations select{min-height:44px}
+body.hmi-operations .btn,body.hmi-operations input,body.hmi-operations select{min-height:38px;padding:6px 9px;font-size:12px}
 body.hmi-operations dialog{max-height:calc(100dvh - 12px);overflow-y:auto;max-width:calc(100vw - 20px)}
-body.hmi-operations .view-heading{margin:0 0 8px;align-items:center}
-body.hmi-operations .view-heading h1{font-size:19px;margin:0}
+body.hmi-operations .view-heading{margin:0 0 6px;align-items:center}
+body.hmi-operations .view-heading h1{font-size:16px;margin:0}
 body.hmi-operations .view-heading p{display:none}
-body.hmi-operations #view-machine.active{display:grid;grid-template-columns:300px minmax(0,1fr);gap:8px}
-body.hmi-operations #view-machine>.view-heading{grid-column:1/-1;margin:0}
-body.hmi-operations .machine-state-strip{grid-column:1/-1;margin:0;gap:8px}
-body.hmi-operations .machine-state-cell{padding:6px 10px}
-body.hmi-operations #view-machine>.commissioning-card{grid-column:1;grid-row:3/6;padding:10px;margin:0;align-self:start}
-body.hmi-operations #view-machine>.machine-tabs,body.hmi-operations #view-machine>.machine-notice,body.hmi-operations #view-machine>.machine-panel{grid-column:2;margin:0}
-body.hmi-operations #view-machine>.commissioning-card h2{font-size:14px;margin:0 0 5px}
-body.hmi-operations #view-machine>.commissioning-card p{font-size:12px;line-height:1.4;margin:4px 0 8px}
+body.hmi-operations #view-machine.active{position:relative;display:grid;height:100%;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:34px minmax(0,1fr);gap:6px;overflow:hidden}
+/* Parent HMI already carries connection and temperatures; no repeated dashboard. */
+body.hmi-operations #view-machine>.view-heading,body.hmi-operations #view-machine>.machine-state-strip{display:none}
+body.hmi-operations #view-machine>.commissioning-card{position:absolute;right:0;top:0;z-index:2;padding:0;margin:0;border:0;background:transparent;box-shadow:none}
+body.hmi-operations .commissioning-card h2,body.hmi-operations .commissioning-card p{display:none}
+body.hmi-operations .commissioning-card .preview-actions{margin:0;gap:4px}
+body.hmi-operations .commissioning-card .btn{min-height:32px;padding:3px 12px}
+body.hmi-operations #view-machine>.machine-tabs{grid-row:1;margin:0;padding:1px;width:fit-content;max-width:calc(100% - 130px);gap:3px;border-radius:8px}
+body.hmi-operations .machine-tabs button{min-height:30px;padding:3px 16px;font-size:12px}
+body.hmi-operations #view-machine>.machine-notice{position:absolute;top:40px;left:4px;right:4px;z-index:3;margin:0;padding:7px 10px;font-size:11px}
+body.hmi-operations #view-machine>.machine-panel{grid-row:2;min-height:0;height:100%;margin:0;overflow:hidden}
+body.hmi-operations #machine-panel-control.active{display:flex;gap:6px}
+body.hmi-operations #octoprint-control-panel{flex:0 0 152px;padding:7px;overflow-y:auto;margin:0}
+body.hmi-operations #octoprint-control-panel h3{font-size:12px;margin:0 0 4px}
+body.hmi-operations #octoprint-control-panel p{font-size:10px;margin:3px 0}
+body.hmi-operations #octoprint-control-panel p.muted{display:none}
+body.hmi-operations #octoprint-control-panel .preview-actions{display:flex;flex-direction:column;gap:4px}
+body.hmi-operations #octoprint-control-panel .btn[hidden]{display:none}
+body.hmi-operations .catalog-grid{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(222px,22vw,270px);grid-template-columns:none;grid-template-rows:minmax(0,1fr);flex:1;min-width:0;height:100%;min-height:0;gap:7px;padding:0 0 5px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity;touch-action:pan-x;overscroll-behavior-x:contain}
+body.hmi-operations .operation-card{position:relative;min-height:0;height:100%;padding:8px;gap:4px;border-radius:10px;scroll-snap-align:start;display:grid;grid-template-columns:minmax(0,1fr) 64px;grid-template-rows:18px 32px minmax(0,1fr) 30px 38px;grid-template-areas:'head head' 'title title' 'detail detail' 'status status' 'run preview';overflow:hidden}
+body.hmi-operations .operation-head{grid-area:head;min-width:0;align-items:center}
+body.hmi-operations .operation-icon{display:none}
+body.hmi-operations .operation-head .tag{max-width:calc(100% - 56px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.hmi-operations .operation-meta{grid-area:head;justify-self:end;align-self:center}
+body.hmi-operations .tag{font-size:8px;padding:2px 5px;line-height:1.2}
+body.hmi-operations .operation-card h3{grid-area:title;font-size:13px;line-height:16px;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.hmi-operations .operation-card>p{grid-area:detail;font-size:11px;line-height:15px;min-height:0;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.hmi-operations .operation-card>p.disabled-note{grid-area:status;font-size:10px;line-height:14px}
+body.hmi-operations .operation-card>.preview-btn{grid-area:run}
+body.hmi-operations .operation-card>.operation-preview{grid-area:preview}
+body.hmi-operations .operation-card>.btn{width:100%;min-width:0;min-height:38px;height:38px;margin:0;padding:4px 7px;font-size:11px;white-space:normal;line-height:13px;overflow:hidden}
+body.hmi-operations #machine-panel-calibration>.machine-notice{display:none}
+body.hmi-operations .calibration-card .operation-meta{display:none}
+body.hmi-operations .calibration-card>.operation-steps{grid-area:status;padding:4px 6px;font-size:11px;overflow:auto}
+body.hmi-operations .calibration-card>.disabled-note{display:none}
+body.hmi-operations .calibration-card>.btn{grid-column:1/-1;grid-row:5}
+body.hmi-operations .dialog-actions{position:sticky;bottom:0;background:var(--panel);padding-top:6px}
+body.hmi-operations #operation-history{display:grid;gap:8px}
+body.hmi-operations #operation-history>.operation-inline-status{max-height:none}
+@media(max-height:240px){body.hmi-operations .operation-card{padding:6px;gap:3px;grid-template-rows:16px 28px minmax(0,1fr) 24px 34px}body.hmi-operations .operation-card>.btn{height:34px;min-height:34px}body.hmi-operations .operation-card>p{font-size:10px;line-height:12px}}
+
+/* In the appliance, the parent bottom bar is the only navigation surface. */
+body.embedded-operations .shell{grid-template-rows:minmax(0,1fr)}
+body.embedded-operations .sidebar{display:none}
+body.embedded-operations main{overflow:hidden}
+body.hmi-operations #view-motion.active{display:flex;height:100%;gap:7px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x}
+body.hmi-operations #view-motion>.view-heading{display:none}
+body.hmi-operations #view-motion>.motion-layout{display:contents}
+body.hmi-operations #view-motion .card{flex:0 0 400px;min-height:0;height:100%;padding:8px;display:flex;flex-direction:column;overflow:hidden}
+body.hmi-operations #view-motion #motion-status{flex-basis:230px;font-size:11px;gap:7px}
+body.hmi-operations #view-motion #motion-status .preview-actions{margin:0!important;flex-direction:column}
+body.hmi-operations #view-motion .motion-axis-grid{flex:0 0 150px;margin:0!important;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:5px}
+body.hmi-operations #view-motion .motion-axis{height:100%;padding:8px}
+body.hmi-operations #view-motion .motion-axis strong{font-size:22px}
+body.hmi-operations #view-motion .feedrate-card{flex-basis:620px}
+body.hmi-operations #view-motion .motion-chart-wrap,body.hmi-operations #view-motion .feedrate-chart-wrap{height:auto;flex:1;min-height:40px}
+body.hmi-operations #view-motion .motion-activity{flex:1;overflow:auto;min-height:0}
+body.hmi-operations #view-motion .note{font-size:9px;line-height:12px;max-height:24px;overflow:hidden}
+body.hmi-operations #view-motion .feedrate-controls{margin:2px 0;gap:4px}
+body.hmi-operations #view-motion .feedrate-controls .btn,body.hmi-operations #view-motion .feedrate-controls select{min-height:28px;font-size:10px;padding:3px 6px}
+body.hmi-operations #view-motion .feedrate-demo-row{display:none}
+body.hmi-operations #view-history.active{height:100%;display:flex;overflow:hidden}
+body.hmi-operations #view-history>.view-heading{display:none}
+body.hmi-operations #view-history>.card{flex:1;min-width:0;padding:8px;display:flex;flex-direction:column;gap:5px;min-height:0}
+body.hmi-operations #view-history .history-toolbar{margin:0}
+body.hmi-operations #view-history #history-results{display:flex;flex:1;gap:8px;max-height:none;min-height:0;overflow-x:auto;overflow-y:hidden;touch-action:pan-x}
+body.hmi-operations #history-results>.print-job-history-row{flex:0 0 280px;max-height:100%;min-width:0;overflow:auto;white-space:normal;padding:10px;font-size:11px}
+body.hmi-operations #history-results>.print-job-history-row>div{line-height:1.5;overflow-wrap:anywhere}
+body.hmi-operations #view-history>.card>p.muted{display:none}
+body.hmi-operations #view-console.active{height:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;overflow:hidden}
+body.hmi-operations #view-console>.view-heading{display:none}
+body.hmi-operations #view-console>.card{padding:8px;height:100%;min-height:0;overflow:auto;margin:0}
+body.hmi-operations #view-console>.home-panel{overflow:hidden;display:flex;flex-direction:column}
+body.hmi-operations #view-console .console-panel{height:100%;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) 18px 40px 34px;gap:3px}
+body.hmi-operations #view-console .printer-log{display:flex;flex-direction:column;min-height:0}
+body.hmi-operations #view-console .printer-log-output{height:auto;flex:1;min-height:0;font-size:10px}
+body.hmi-operations #view-console .printer-log-toolbar{padding:3px;gap:4px}
+body.hmi-operations #view-console .printer-log-toolbar .btn,body.hmi-operations #view-console select,body.hmi-operations #view-console input{min-height:28px;padding:3px 5px;font-size:11px}
+body.hmi-operations #view-console .console-output{max-height:40px;min-height:0;overflow:auto;font-size:10px}
+body.hmi-operations #view-console .console-head{font-size:9px;padding:3px}
+body.hmi-operations #view-sdcard.active{height:100%;display:grid;grid-template-rows:34px minmax(0,1fr);gap:5px}
+body.hmi-operations #view-sdcard>.view-heading h1{font-size:14px}
+body.hmi-operations #view-sdcard>.sd-card{display:flex;gap:8px;height:100%;min-height:0;overflow-x:auto;overflow-y:hidden;padding:7px}
+body.hmi-operations .sd-file-browser{display:flex;flex-direction:column;flex:0 0 74%;min-width:0;min-height:0;gap:4px}
+body.hmi-operations .sd-file-browser .table-scroll{flex:1;min-height:0;overflow:auto}
+body.hmi-operations .sd-file-browser .table-scroll td,body.hmi-operations .sd-file-browser .table-scroll th{padding:3px 7px;font-size:11px}
+body.hmi-operations .sd-file-browser .sd-control-actions{flex-wrap:wrap;margin:0;gap:4px}
+body.hmi-operations .sd-file-browser .sd-control-actions label{font-size:10px}
+body.hmi-operations .sd-file-browser .sd-control-actions .btn{min-height:32px;font-size:10px;padding:3px 7px}
+body.hmi-operations .sd-control-actions [data-sd-macro=pause_print],body.hmi-operations .sd-control-actions [data-sd-macro=resume_print],body.hmi-operations .sd-control-actions [data-sd-macro=cancel_print]{display:none}
+body.hmi-operations #sd-note{font-size:9px;max-height:22px;overflow:hidden;margin:0}
+body.hmi-operations .sd-extra-panels{display:flex;gap:8px;min-height:0}
+body.hmi-operations .sd-extra-panels>*{flex:0 0 310px;margin:0!important;max-height:100%;overflow:auto;font-size:11px}
+
+body.embedded-operations #view-machine.active{grid-template-rows:minmax(0,1fr)}
+body.embedded-operations #view-machine>.machine-tabs{display:none}
+body.embedded-operations #view-machine>.machine-panel{grid-row:1}
+body.embedded-operations #view-machine>.machine-notice{top:4px}
+body.embedded-operations #controls-lock-panel{position:static!important;padding:3px 0;margin:0;border:0;background:transparent;box-shadow:none;flex:0 0 auto}
+body.embedded-operations #controls-lock-panel h2,body.embedded-operations #controls-lock-panel p{display:none}
+/* Shared action tiles: the interactive surface is the visual focus. */
+body.hmi-operations :is(#control-cards,#macro-cards){grid-template-rows:minmax(0,1fr)}
+body.hmi-operations .operation-card.action-tile{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:20px minmax(0,1fr) 44px;grid-template-areas:'head' 'run' 'preview';padding:8px;gap:6px}
+body.hmi-operations .action-tile>:is(h3,p,.operation-meta,.disabled-note,.operation-steps){display:none}
+body.hmi-operations .action-tile .operation-head{display:flex;justify-content:space-between;gap:6px;overflow:hidden}
+body.hmi-operations .operation-category{font-size:11px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.hmi-operations .action-tile .operation-head .tag{max-width:55%;font-size:8px;flex-shrink:0}
+body.hmi-operations .action-tile>.operation-primary{grid-area:run;grid-column:1;grid-row:2;height:100%;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px;font-size:20px;line-height:1.2;border-radius:9px;background:#18374d;border:1px solid #355a73;color:#e3f4ff}
+body.hmi-operations .operation-primary-icon{font-size:36px;line-height:1;color:#70d1ff}
+body.hmi-operations .action-tile>.operation-primary:disabled{opacity:1;background:#182737;color:#b8c6d6;border-color:#344659}
+body.hmi-operations .action-tile>.operation-secondary{grid-area:preview;grid-column:1;grid-row:3;height:44px;min-height:44px;font-size:14px;line-height:18px;margin:0}
+body.hmi-operations #view-motion #motion-query-button{min-height:66px;font-size:18px}
+
+body.embedded-operations #view-machine.execution-unavailable.active{grid-template-rows:34px minmax(0,1fr);gap:4px}
+body.embedded-operations #view-machine.execution-unavailable>.machine-notice{position:static;grid-row:1;padding:3px 8px;margin:0;align-items:center;overflow:hidden}
+body.embedded-operations #view-machine.execution-unavailable>.machine-notice strong{display:inline;margin-right:8px}
+body.embedded-operations #view-machine.execution-unavailable>.machine-panel{grid-row:2}
+
+/* Integrated masked-icon treatment; the footer remains a separate touch target. */
+body.hmi-operations .operation-card.action-tile{padding:0;gap:0;grid-template-rows:28px minmax(0,1fr) 44px;background:#143044;border-color:#35546a}
+body.hmi-operations .action-tile .operation-head{padding:5px 10px 0;z-index:1}
+body.hmi-operations .action-tile .operation-category{letter-spacing:.12em;font-size:10px;text-transform:uppercase;color:#adc9da}
+body.hmi-operations .action-tile>.operation-primary{position:relative;overflow:hidden;border:0;border-radius:0;background:linear-gradient(135deg,#143044,#1a3b4d);align-items:flex-start;justify-content:flex-end;padding:12px;gap:4px;text-align:left;isolation:isolate}
+body.hmi-operations .action-tile .operation-primary-icon{position:absolute;right:-18px;top:-26px;font-size:172px;line-height:1;color:#68c9f3;opacity:.25;pointer-events:none;z-index:-1}
+body.hmi-operations .operation-primary-label{font-size:24px;font-weight:700;line-height:1.15;text-wrap:balance;text-shadow:0 1px 5px #102737}
+body.hmi-operations .operation-primary-subtitle{font-size:13px;font-weight:400;color:#aac6d7}
+body.hmi-operations .action-tile>.operation-secondary{border:0;border-top:1px solid #35546a;border-radius:0;background:#0d2030;text-align:left;justify-content:space-between;padding:0 12px;font-weight:400}
+body.hmi-operations .operation-secondary::after{content:'›';font-size:28px;color:#82d4fa}
+body.hmi-operations .action-tile>.operation-primary:disabled{background:#182c3b;color:#c4d4df}
+body.hmi-operations .action-tile>.operation-primary:focus-visible,body.hmi-operations .action-tile>.operation-secondary:focus-visible{outline:2px solid #88d8ff;outline-offset:-3px}
+
+/* SVG composition uses independent directional alpha, not font glyph opacity. */
+body.hmi-operations .action-tile>.operation-primary{background:linear-gradient(120deg,#0c1e2e 0%,#153e52 100%)}
+body.hmi-operations .action-tile>.operation-primary::after{content:'';position:absolute;inset:0;background:linear-gradient(0deg,#0b2034e6 0%,#0b203433 48%,transparent 75%);z-index:-1;pointer-events:none}
+body.hmi-operations .action-tile .operation-primary-icon{width:300px;height:300px;right:-64px;top:-75px;font-size:initial;opacity:1;z-index:-2}
+body.hmi-operations .operation-primary-icon svg,body.hmi-operations .axis-art svg{width:100%;height:100%;display:block}
+body.hmi-operations .operation-primary-label{font-size:32px;font-weight:750;letter-spacing:-.035em;line-height:1.05}
+body.hmi-operations .action-tile .operation-head .operation-state-dot{display:block;flex:0 0 8px;width:8px;height:8px;min-width:8px;padding:0;border:0;border-radius:50%;background:#e8ba66;font-size:0;overflow:hidden}
+body.hmi-operations .catalog-grid{scrollbar-width:none;padding-bottom:7px;background:linear-gradient(to right,#6ec7e9 var(--scroll-progress,12%),#294355 0) left bottom/100% 2px no-repeat}
+body.hmi-operations .catalog-grid::-webkit-scrollbar{display:none}
+body.hmi-operations .jog-settings{height:100%;padding:12px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+body.hmi-operations .jog-settings h3{font-size:22px;margin:0}
+body.hmi-operations .jog-settings label{display:grid;gap:4px;font-size:12px}
+body.hmi-operations .jog-settings :is(input,select){min-height:44px;width:100%}
+body.hmi-operations .jog-settings p{font-size:11px;color:var(--muted);margin:0}
+body.hmi-operations .operation-card:is(.axis-controller,.paired-controller){position:relative;isolation:isolate;display:flex;flex-direction:column;padding:10px;gap:8px;background:linear-gradient(120deg,#0c1e2e,#153e52)}
+body.hmi-operations .axis-art{position:absolute;width:280px;height:280px;right:-50px;top:-35px;z-index:-1;pointer-events:none}
+body.hmi-operations .axis-controller .operation-head,body.hmi-operations .paired-controller .operation-head{display:flex;justify-content:space-between;font-size:11px}
+body.hmi-operations .axis-controller h3{display:block;margin:auto 0 0;font-size:32px;line-height:1}
+body.hmi-operations .axis-directions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+body.hmi-operations .operation-card .axis-direction{height:76px;min-height:76px;margin:0;font-size:30px;background:#17374dd9}
+body.hmi-operations .operation-card .axis-preview{min-height:44px;height:44px;margin:0;font-size:14px}
+body.hmi-operations .paired-actions{display:grid;grid-template-columns:1fr;gap:5px;margin-top:auto;min-height:0}
+body.hmi-operations .paired-actions>.btn{margin:0;min-height:48px;font-size:18px;padding:4px}
+body.hmi-operations .paired-actions>.paired-preview{min-height:32px;font-size:12px}
+
+body.hmi-operations .jog-settings{scroll-snap-align:start}
+body.hmi-operations .paired-actions>.paired-preview{min-height:44px}
+body.hmi-operations .setpoint-controller .paired-actions{gap:8px}
+body.hmi-operations .setpoint-row label{display:flex;align-items:center;justify-content:space-between;font-size:12px;gap:5px}
+body.hmi-operations .setpoint-row input{width:78px;min-height:44px;font-size:18px}
+body.hmi-operations .setpoint-actions{display:grid;grid-template-columns:44px 44px 1fr 1fr;gap:4px;margin-top:3px}
+body.hmi-operations .setpoint-actions .btn{height:44px;min-height:44px;padding:3px;font-size:12px}
+body.hmi-operations .setpoint-actions .btn:nth-child(-n+2){font-size:24px}
+body.hmi-operations .operation-state-dot[data-state=failed],body.hmi-operations .operation-state-dot[data-state=unsupported]{background:#ff8181!important}
+body.hmi-operations .operation-state-dot[data-state=ready_to_confirm],body.hmi-operations .operation-state-dot[data-state=verified]{background:#62ddb2!important}
+body.hmi-operations .operation-state-dot[data-state=transport_acknowledged]{background:#7cc8eb!important}
+
+body.hmi-operations #motion-jog-controls{flex:0 0 1101px;grid-auto-columns:270px}
+body.hmi-operations #view-motion #motion-jog-controls .card{width:auto;min-width:0;flex:none}
+
+body.hmi-operations .axis-previews{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+/* Motion has an outer horizontal workspace in addition to the controller lane. */
+body.hmi-operations #view-motion{scrollbar-width:none}
+body.hmi-operations #view-motion::-webkit-scrollbar{display:none}
+
+/* Appliance inputs use the same navy surfaces as the operation tiles. */
+body.hmi-operations :is(.jog-settings,.setpoint-controller) :is(input,select){color-scheme:dark;background:#112a3d;color:#e3f4ff;border:1px solid #355a73;border-radius:8px;box-shadow:none}
+body.hmi-operations .jog-settings select{appearance:none;padding-right:32px;background:#112a3d url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='%2382d4fa' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 10px center}
+body.hmi-operations .jog-settings select option{background:#112a3d;color:#e3f4ff}
+body.hmi-operations :is(.jog-settings,.setpoint-controller) :is(input,select):focus-visible{outline:2px solid #82d4fa;outline-offset:1px}
+
+/* Contain swipe gestures at the iframe viewport as well as its scroll lanes. */
+html:has(>body.hmi-operations),body.hmi-operations,body.hmi-operations main{overscroll-behavior:none}
+body.hmi-operations :is(.catalog-grid,#view-motion,#view-history,#view-sdcard){overscroll-behavior-x:none}

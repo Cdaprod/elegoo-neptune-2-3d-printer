@@ -27,6 +27,7 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    return route.fulfill({json:{schema_version:1,items,next:kind==='history'&&!later?'fixture-cursor':null}});
   });
   await page.goto(base+'/hmi');await page.locator('nav [data-go="models"]').tap();
+  await page.locator('#gallery-quick').selectOption('advanced');
   await page.locator('#storage-provider').selectOption('archive');
   await page.locator('.archive-lane').filter({has:page.locator('[aria-label="Print history Next page"]')}).waitFor();
   assert.equal(await page.locator('.archive-lane').count(),3);

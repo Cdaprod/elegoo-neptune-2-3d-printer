@@ -56,6 +56,24 @@ SD start uses the exact file's atomic select-and-print request, never an unbound
 "start current job" call. File API origins are negotiated from OctoPrint version:
 `sdcard` for 1.x and `printer` for the installed 2.0.2.
 
+## Landscape Operations workspace
+
+Controls replaces the primary bottom menu in place with Main menu, Machine,
+Macros, Calibration, Motion, Print history, SD card and Console. Main menu restores
+the normal navigation. There is no stacked desktop sidebar/navigation in the iframe.
+Navigation messages are restricted to the same-origin parent and known view names.
+
+Machine and Macros use two rows of compact action tiles with a separate optional
+Preview button and a small state badge. Calibration instructions open separately.
+Motion uses horizontal signal/chart panels; history uses horizontal records. SD
+files and Console have bounded data panes, with controls remaining on screen.
+Long log text and file lists scroll inside their panes, not through the entire HMI.
+
+Command sequences, responses, estimates and errors belong in Console action
+history, not action tiles. New results update the tile's small badge without
+resizing it. Existing server history is loaded when Console opens. Normal desktop
+presentation and the direct, checklist-free action handlers remain unchanged.
+
 ## Touchscreen recovery
 
 The dedicated kiosk launcher disables browser pinch zoom and restores page scale
