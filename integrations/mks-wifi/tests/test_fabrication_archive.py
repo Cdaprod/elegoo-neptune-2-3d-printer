@@ -71,6 +71,25 @@ def test_same_filename_is_not_identity_and_metadata_does_not_invent_geometry(tmp
         store.stage_again("unknown")
 
 
+def test_blob_gcode_gets_verified_renderer_alias_without_copying_original(tmp_path):
+    store = archive(tmp_path)
+    source = tmp_path / "part.gcode"
+    source.write_text("G90\nM82\nG1 X0 Y0 Z0.2\nG1 X10 E1\n")
+    sha = store.ingest(source)
+    canonical = store.verified(sha)
+    canonical_blob = canonical.with_suffix(".blob")
+    canonical.rename(canonical_blob)
+    inode = canonical_blob.stat().st_ino
+
+    renderer_source = store.preview_source(sha)
+
+    assert renderer_source.suffix == ".gcode"
+    assert renderer_source.stat().st_ino == inode
+    assert hashlib.sha256(canonical_blob.read_bytes()).hexdigest() == sha
+    geometry = store.previews.geometry(renderer_source.relative_to(store.root).as_posix())
+    assert geometry["stats"]["extrusion_segments"] == 1
+
+
 def test_execution_link_survives_geometry_cache_eviction(tmp_path):
     store = archive(tmp_path)
     source = tmp_path / "part.gcode"

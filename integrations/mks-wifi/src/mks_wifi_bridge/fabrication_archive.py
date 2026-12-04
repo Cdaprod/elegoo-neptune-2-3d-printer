@@ -271,6 +271,27 @@ class FabricationArchive:
                 raise ValueError("Archived artifact failed integrity verification")
         return path
 
+    def preview_source(self, sha):
+        """Return a renderer-compatible hard link to verified archived G-code.
+
+        Older canonical objects may have the generic .blob suffix. A same-volume
+        hard link gives the bounded renderer its required .gcode name without
+        copying or modifying the immutable source bytes.
+        """
+        source = self.verified(sha)
+        if source.suffix == ".gcode":
+            return source
+        alias_dir = self.previews.cache_dir / "sources"
+        alias_dir.mkdir(parents=True, exist_ok=True)
+        alias = alias_dir / (sha + ".gcode")
+        try:
+            os.link(source, alias, follow_symlinks=False)
+        except FileExistsError:
+            pass
+        if not alias.is_file() or not os.path.samefile(source, alias):
+            raise ValueError("Preview source alias failed canonical identity check")
+        return alias
+
     def link_execution(self, execution_id, sha, evidence, transport):
         """Trusted reconciler entry point; never called from name/size matching."""
         if evidence not in {
