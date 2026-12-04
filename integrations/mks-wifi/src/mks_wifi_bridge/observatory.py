@@ -1397,9 +1397,7 @@ def create_app(
                     headers={"X-Content-Type-Options": "nosniff"},
                 )
             if derivative == "geometry":
-                preview_source = await asyncio.to_thread(
-                    fabrication_archive.preview_source, sha
-                )
+                preview_source = await asyncio.to_thread(fabrication_archive.preview_source, sha)
                 async with model_preview_slots:
                     geometry = await asyncio.to_thread(
                         fabrication_archive.previews.geometry,
@@ -1415,9 +1413,7 @@ def create_app(
                     if format == "png"
                     else fabrication_archive.previews.preview
                 )
-                preview_source = await asyncio.to_thread(
-                    fabrication_archive.preview_source, sha
-                )
+                preview_source = await asyncio.to_thread(fabrication_archive.preview_source, sha)
                 async with model_preview_slots:
                     svg = await asyncio.to_thread(
                         method,
