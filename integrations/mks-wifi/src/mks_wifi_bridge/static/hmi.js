@@ -600,13 +600,14 @@
  };
  $('save-quality').addEventListener('click',async()=>{if(!(inspected?.file?.started_at||inspected?.file?.archive_collection==='history'))return;try{const result=await api('/api/fabrication/executions/'+encodeURIComponent(inspected.file.id)+'/quality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:$('quality-result').value,notes:$('quality-notes').value})});text('execution-record','Physical quality '+result.result+' · operator supplied; machine outcome unchanged');}catch(error){text('execution-record',error.message);}});
  $('archive-files').addEventListener('click',async()=>{try{const result=await api('/api/fabrication/reconcile',{method:'POST'});text('model-count',result.archived+' immutable artifacts preserved');}catch(error){text('model-count',error.message);}});
- $('prepare-package').addEventListener('click',()=>{
+ $('prepare-package').addEventListener('click',async()=>{
   const sha=$('prepare-package').dataset.packageSha;
   const plate=$('prepare-package').dataset.plate;
-  if(!sha||!/^[a-f0-9]{64}$/.test(sha))return;
+  const {plateSelection,focusMessage}=await import('/static/fabrication_plate_state.js');
+  const selection=plateSelection(sha,plate);if(!selection)return;
   closeInspector();route('print-bay');
   const frame=$('print-bay-frame');
-  const focus=()=>frame.contentWindow?.postMessage({type:'neptune:focus-package',sha256:sha,plate},location.origin);
+  const focus=()=>frame.contentWindow?.postMessage(focusMessage(selection),location.origin);
   if(frame.contentDocument?.readyState==='complete')focus();
   else frame.addEventListener('load',focus,{once:true});
  });

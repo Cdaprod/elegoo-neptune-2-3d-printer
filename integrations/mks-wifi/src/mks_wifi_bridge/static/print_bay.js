@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {plateSelection,matchingSources,fetchPlateInventory} from '/static/fabrication_plate_state.js';
 import {preparationState} from '/static/print_bay_state.js';
 import {OrbitControls} from '/static/vendor/OrbitControls.js';
 const $ = id => document.getElementById(id);
@@ -56,7 +57,8 @@ window.addEventListener('message',event=>{
  if(event.data?.type==='neptune:focus-package'){
   const sha=event.data.sha256;
   if(typeof sha==='string'&&/^[0-9a-f]{64}$/.test(sha)){
-   packageFilter=sha;plateFilter=/^[1-9][0-9]*$/.test(String(event.data.plate||''))?String(event.data.plate):'';pages.archive=0;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
+   const selection=plateSelection(sha,event.data.plate);if(!selection)return;
+   packageFilter=selection.packageSha;plateFilter=selection.plateId;candidateRows=null;candidateProject=null;pages.archive=0;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
   }
   return;
  }
@@ -455,7 +457,7 @@ async function refreshExecutableCandidates(){
   if(!archiveActive()||(hmiMode&&document.body.dataset.workspace!=='archive'))return;
   if(scope!==packageFilter)return;
   if(scope&&candidateProject?.sha!==scope){
-   const project=await fetch('/api/fabrication/slicer-projects/'+scope+'/plates',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
+   const project=await fetchPlateInventory(plateSelection(scope)).catch(()=>null);
    if(scope!==packageFilter)return;
    candidateProject=project?{sha:scope,plates:project.plates||[]}:null;
   }
@@ -468,7 +470,8 @@ function paintCandidates(rows){
   const nextKey=JSON.stringify([rows,packageFilter,plateFilter,query,pages.archive,pendingStages.map(stage=>[stage.sha256,stage.status])]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
-  const scoped=rows.filter(item=>!packageFilter||(item.source_packages||[]).some(source=>source.source_sha256===packageFilter&&(!plateFilter||String(source.plate)===plateFilter)));
+  const selection=plateSelection(packageFilter,plateFilter);
+  const scoped=rows.filter(item=>!selection||matchingSources(item,selection).length);
   const pendingSha=new Set(pendingStages.filter(stage=>stage.status==='staged_requires_compatibility_confirmation').map(stage=>stage.sha256));
   const matched=scoped.filter(item=>!query||String(item.filename).toLowerCase().includes(query)||item.sha256.includes(query));
   matched.sort((a,b)=>Number(pendingSha.has(b.sha256))-Number(pendingSha.has(a.sha256))||String(b.ingested_at||'').localeCompare(String(a.ingested_at||'')));
@@ -499,7 +502,8 @@ function paintCandidates(rows){
   for(const item of visible){
    const card=document.createElement('button');card.type='button';card.className='candidate-item';
    const label=text('span','');label.className='candidate-identity';
-   const source=(item.source_packages||[]).find(s=>!packageFilter||(s.source_sha256===packageFilter&&(!plateFilter||String(s.plate)===plateFilter)));
+   const sources=matchingSources(item,selection);
+   const source=sources.length===1?sources[0]:null;
    const image=document.createElement('img');image.loading='lazy';image.alt='Archived G-code extrusion preview';image.style.cssText='width:100%;max-height:100px;object-fit:contain';image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail?format=png';image.onerror=()=>image.remove();card.append(image);
    label.append(
     text('strong',item.filename),
@@ -514,7 +518,7 @@ function paintCandidates(rows){
     if(!confirm('Stage this exact archived G-code? Verify printer compatibility, filament, orientation and supports before copying to OctoPrint. No heating, selection or printing will occur.'))return;
     card.disabled=true;
     try{
-     const params=new URLSearchParams();if(packageFilter&&source){params.set('package_sha',source.source_sha256);params.set('plate_id',source.plate);}
+     const params=new URLSearchParams();if(selection&&!source)throw Error('Select an unambiguous source plate before staging');if(selection&&source){params.set('package_sha',source.source_sha256);params.set('plate_id',source.plate);}
      const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage?'+params,{method:'POST',credentials:'same-origin'});
      const body=await result.json().catch(()=>({}));
      if(!result.ok)throw Error(body.detail||'Staging rejected ('+result.status+')');
