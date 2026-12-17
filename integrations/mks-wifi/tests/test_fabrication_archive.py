@@ -515,7 +515,8 @@ def test_preparation_atomic_resolution(tmp_path, monkeypatch):
     package = tmp_path / "part.3mf"
     package.write_bytes(b"package fixture")
     sha = FabricationIngestion(store).submit_path(
-        package, ArtifactSubmission(package.name, "local", str(package), artifact_kind="slicer_project")
+        package,
+        ArtifactSubmission(package.name, "local", str(package), artifact_kind="slicer_project"),
     )
     for plate in ("1", "2"):
         source = tmp_path / ("plate_" + plate + ".gcode")
@@ -524,9 +525,20 @@ def test_preparation_atomic_resolution(tmp_path, monkeypatch):
         with store.db() as db:
             db.execute(
                 "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
-                (json.dumps({"slicer_package_sources": [
-                    {"source_sha256": sha, "plate": plate, "member": "Metadata/plate_" + plate + ".gcode"}
-                ]}), executable),
+                (
+                    json.dumps(
+                        {
+                            "slicer_package_sources": [
+                                {
+                                    "source_sha256": sha,
+                                    "plate": plate,
+                                    "member": "Metadata/plate_" + plate + ".gcode",
+                                }
+                            ]
+                        }
+                    ),
+                    executable,
+                ),
             )
             db.execute(
                 "INSERT INTO artifact_relationships VALUES(?,?,?)",

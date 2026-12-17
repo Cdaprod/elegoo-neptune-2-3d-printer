@@ -973,7 +973,9 @@ class FabricationArchive:
             raise ValueError("Invalid build plate")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("SELECT 1 FROM package_preparations WHERE package_sha=?", (sha,)).fetchone():
+            if not db.execute(
+                "SELECT 1 FROM package_preparations WHERE package_sha=?", (sha,)
+            ).fetchone():
                 raise ValueError("Package preparation no longer exists")
             rows = db.execute(
                 "SELECT a.sha256,a.metadata FROM fabrication_artifacts a "
@@ -986,14 +988,19 @@ class FabricationArchive:
                 (row["sha256"], source["member"])
                 for row in rows
                 for source in json.loads(row["metadata"]).get("slicer_package_sources", [])
-                if isinstance(source, dict) and source.get("source_sha256") == sha
-                and str(source.get("plate")) == str(plate_id) and source.get("member")
+                if isinstance(source, dict)
+                and source.get("source_sha256") == sha
+                and str(source.get("plate")) == str(plate_id)
+                and source.get("member")
             }
             if len(matches) != 1:
                 raise ValueError("Selected plate has no unique archived executable")
             executable, _ = next(iter(matches))
             result = self._stage_slicer_submission(db, executable, sha, str(plate_id))
-            if result["status"] not in ("staged_requires_compatibility_confirmation", "delivered_octoprint_local"):
+            if result["status"] not in (
+                "staged_requires_compatibility_confirmation",
+                "delivered_octoprint_local",
+            ):
                 raise ValueError("Existing submission is not eligible for review")
             db.execute("DELETE FROM package_preparations WHERE package_sha=?", (sha,))
             return result
