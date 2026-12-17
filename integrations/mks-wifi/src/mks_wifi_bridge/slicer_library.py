@@ -571,9 +571,9 @@ class SlicerLibrary:
                     )
             # Refresh only older manifests after canonical body checks succeed.
             db.execute(
-                "UPDATE slicer_projects SET processor=?,manifest=? WHERE "
-                "sha256=? AND processor!=?",
-                       (VERSION, json.dumps(manifest), sha, VERSION))
+                "UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=? AND processor!=?",
+                (VERSION, json.dumps(manifest), sha, VERSION),
+            )
         return {
             "source_sha256": sha,
             "bodies": result,
@@ -619,7 +619,6 @@ class SlicerLibrary:
                 raise ValueError("Project has not been processed")
         return json.loads(row["manifest"])
 
-
     def plate_inventory(self, sha):
         manifest = self.detail(sha)
         with self.archive.db() as db:
@@ -628,7 +627,8 @@ class SlicerLibrary:
                 "JOIN fabrication_artifacts a ON a.sha256=r.parent_sha256 "
                 "JOIN artifact_custody c ON c.sha256=a.sha256 "
                 "WHERE r.child_sha256=? AND r.relationship='derived_from' "
-                "AND c.archived=1 AND c.artifact_kind='execution_gcode'", (sha,)
+                "AND c.archived=1 AND c.artifact_kind='execution_gcode'",
+                (sha,),
             ).fetchall()
         plates = []
         for plate in manifest["plates"]:
@@ -649,10 +649,16 @@ class SlicerLibrary:
                         executables.append(
                             {"sha256": row["sha256"], "filename": row["filename"], "member": key[1]}
                         )
-            plates.append({**plate, "id": identity, "package_sha": sha,
-                           "geometry_sha": plate.get("sha256"), "executables": executables,
-                           "readiness": "executable_registered"
-                           if executables else "requires_slice"})
+            plates.append(
+                {
+                    **plate,
+                    "id": identity,
+                    "package_sha": sha,
+                    "geometry_sha": plate.get("sha256"),
+                    "executables": executables,
+                    "readiness": "executable_registered" if executables else "requires_slice",
+                }
+            )
         return {
             "schema_version": 1,
             "package_sha": sha,

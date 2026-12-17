@@ -495,8 +495,10 @@ def test_native_sd_snapshot_does_not_invent_plate_from_filename(tmp_path):
     source.write_text("G90\\nG1 X10")
     sha = store.ingest(source)
     with store.db() as db:
-        db.execute("INSERT INTO print_sessions VALUES(?,?,?,?,?,?,?,?)",
-                   ("sd", source.name, "2026-01-01", None, "unknown", None, None, "observed"))
+        db.execute(
+            "INSERT INTO print_sessions VALUES(?,?,?,?,?,?,?,?)",
+            ("sd", source.name, "2026-01-01", None, "unknown", None, None, "observed"),
+        )
     store.link_execution("sd", sha, "native_sd_verified_snapshot", "native_sd")
     assert store.execution_detail("sd")["plate_sources"] == []
     assert store.stage_again("sd")["physical_execution"] is False
