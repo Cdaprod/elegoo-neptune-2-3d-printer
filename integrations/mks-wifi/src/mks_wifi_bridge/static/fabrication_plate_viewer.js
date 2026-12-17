@@ -3,7 +3,7 @@ let active=null;
 export function closePlateViewer(){
   if(!active)return;
   const current=active;active=null;
-  current.abort.abort();try{current.viewer?.dispose();}finally{current.dialog.remove();current.trigger?.focus?.();}
+  current.abort.abort();try{current.viewer?.dispose();}finally{current.dialog.remove();current.trigger?.focus?.();window.dispatchEvent(new CustomEvent("neptune:plate-viewer",{detail:{open:false}}));}
 }
 export async function openPlateViewer(sha,label){
   if(!/^[0-9a-f]{64}$/.test(sha))throw Error('Invalid geometry identity');
@@ -19,6 +19,7 @@ export async function openPlateViewer(sha,label){
   dialog.addEventListener('close',()=>{if(active===current)closePlateViewer();});
   try{
     dialog.showModal();
+    window.dispatchEvent(new CustomEvent("neptune:plate-viewer",{detail:{open:true}}));
     const response=await fetch('/api/fabrication/artifacts/'+sha+'/geometry',{credentials:'same-origin',signal:current.abort.signal});
     if(!response.ok)throw Error('Geometry unavailable ('+response.status+')');
     const model=await response.json();
