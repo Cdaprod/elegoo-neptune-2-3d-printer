@@ -87,7 +87,11 @@ def test_original_and_body_registration_is_atomic_idempotent_candidate_only(tmp_
     second = library.register(sha, result)
     assert first == second and len(registry.library()) == 1
     with archive.db() as db:
-        db.execute("UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=?", ("3mf-bodies-v1", json.dumps({**result, "processor": "3mf-bodies-v1"}), sha))
+        db.execute(
+            "UPDATE slicer_projects SET processor=?,manifest=? WHERE "
+            "sha256=?",
+            ("3mf-bodies-v1", json.dumps({**result, "processor": "3mf-bodies-v1"}), sha)
+        )
     assert library.register(sha, result) == first
     assert library.detail(sha)["processor"] == result["processor"]
     assert registry.library()[0]["identity_state"] == "candidate"
@@ -216,8 +220,20 @@ def test_repeated_object_transforms_are_isolated_in_extracted_plate_meshes(tmp_p
     entries["3D/3dmodel.model"] = entries["3D/3dmodel.model"].replace(
         b'<item objectid="1"/>', b'<item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 0 0"/>')
     entries["Metadata/model_settings.config"] = b"""<config>
-      <plate><metadata key="plater_id" value="1"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate>
-      <plate><metadata key="plater_id" value="2"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="1"/></model_instance></plate>
+      <plate>
+      <metadata key="plater_id" value="1"/>
+      <model_instance>
+      <metadata key="object_id" value="2"/>
+      <metadata key="instance_id" value="0"/>
+      </model_instance>
+      </plate>
+      <plate>
+      <metadata key="plater_id" value="2"/>
+      <model_instance>
+      <metadata key="object_id" value="2"/>
+      <metadata key="instance_id" value="1"/>
+      </model_instance>
+      </plate>
     </config>"""
     with ZipFile(source, "w") as package:
         for name, content in entries.items():

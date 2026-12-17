@@ -334,12 +334,18 @@ class FabricationArchive:
                     "SELECT c.stage_id FROM stage_execution_claims c "
                     "JOIN artifact_stages s ON s.id=c.stage_id "
                     "WHERE c.execution_sha256=? AND c.execution_id IS NULL "
-                    "AND s.status IN ('print_start_pending','print_start_requested','print_start_unknown')",
+                    "AND s.status IN "
+                    "('print_start_pending','print_start_requested','print_start_unknown')",
                     (sha,),
                 ).fetchall()
-                existing = db.execute("SELECT 1 FROM stage_execution_claims WHERE execution_id=?", (execution_id,)).fetchone()
+                existing = db.execute(
+                    "SELECT 1 FROM stage_execution_claims WHERE execution_id=?",
+                    (execution_id,),
+                ).fetchone()
                 if len(claims) == 1 and not existing:
-                    db.execute("UPDATE stage_execution_claims SET execution_id=? WHERE stage_id=? AND execution_id IS NULL",
+                    db.execute(
+                        "UPDATE stage_execution_claims SET execution_id=? WHERE "
+                        "stage_id=? AND execution_id IS NULL",
                                (execution_id, claims[0][0]))
             inspection = db.execute(
                 "SELECT stage_id,source_sha256,execution_sha256,policy "
@@ -887,22 +893,38 @@ class FabricationArchive:
             )]
             # Native SD snapshots prove content, not which of several identical
             # package members the operator intended. Expose only unique lineage.
-            if not plate_sources and row["sha256"] and row["transport"] == "native_sd" and row["evidence"] == "native_sd_verified_snapshot":
-                artifact = db.execute("SELECT metadata FROM fabrication_artifacts WHERE sha256=?", (row["sha256"],)).fetchone()
+            if (
+                not plate_sources
+                and row["sha256"]
+                and row["transport"] == "native_sd"
+                and row["evidence"] == "native_sd_verified_snapshot"
+            ):
+                artifact = db.execute(
+                    "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
+                    (row["sha256"],),
+                ).fetchone()
                 candidates = set()
-                for source in json.loads(artifact[0]).get("slicer_package_sources", []) if artifact else []:
+                sources = json.loads(artifact[0]).get("slicer_package_sources", []) if artifact else []
+                for source in sources:
                     if not isinstance(source, dict):
                         continue
-                    package, plate, member = source.get("source_sha256"), str(source.get("plate", "")), source.get("member")
+                    package = source.get("source_sha256")
+                    plate = str(source.get("plate", ""))
+                    member = source.get("member")
                     if not package or not plate.isascii() or not plate.isdigit() or not member:
                         continue
-                    relation = db.execute("SELECT 1 FROM artifact_relationships WHERE parent_sha256=? AND child_sha256=? AND relationship='derived_from'", (row["sha256"], package)).fetchone()
+                    relation = db.execute(
+                        "SELECT 1 FROM artifact_relationships WHERE parent_sha256=? AND "
+                        "child_sha256=? AND relationship='derived_from'",
+                        (row["sha256"], package),
+                    ).fetchone()
                     if relation:
                         candidates.add((package, plate, member))
                 if len(candidates) == 1:
                     package, plate, member = next(iter(candidates))
                     plate_sources = [{"package_sha": package, "plate_id": plate, "member": member,
-                                      "source_sha256": row["sha256"], "evidence": "unique_verified_snapshot_lineage"}]
+                                      "source_sha256": row["sha256"],
+                                      "evidence": "unique_verified_snapshot_lineage"}]
         for event in events:
             event["payload"] = json.loads(event["payload"])
         return {
@@ -928,7 +950,9 @@ class FabricationArchive:
                 )
             ]
 
-    def stage_artifact(self, sha, source_execution_id=None, baseline_id=None, package_sha=None, plate_id=None):
+    def stage_artifact(
+        self, sha, source_execution_id=None, baseline_id=None, package_sha=None, plate_id=None
+    ):
         self.verified(sha)
         with self.db() as db:
             kind = db.execute(
@@ -942,10 +966,24 @@ class FabricationArchive:
                 raise ValueError('Exact package and plate are required together')
             self.verified(package_sha)
             with self.db() as db:
-                row = db.execute('SELECT metadata FROM fabrication_artifacts WHERE sha256=?', (sha,)).fetchone()
-                relation = db.execute("SELECT 1 FROM artifact_relationships WHERE parent_sha256=? AND child_sha256=? AND relationship='derived_from'", (sha, package_sha)).fetchone()
+                row = db.execute(
+                    'SELECT metadata FROM fabrication_artifacts WHERE sha256=?',
+                    (sha,),
+                ).fetchone()
+                relation = db.execute(
+                    "SELECT 1 FROM artifact_relationships WHERE parent_sha256=? AND "
+                    "child_sha256=? AND relationship='derived_from'",
+                    (sha, package_sha),
+                ).fetchone()
                 sources = json.loads(row[0]).get('slicer_package_sources', []) if row else []
-                matches = [s for s in sources if isinstance(s, dict) and s.get('source_sha256') == package_sha and str(s.get('plate')) == str(plate_id) and s.get('member')]
+                matches = [
+                    s
+                    for s in sources
+                    if isinstance(s, dict)
+                    and s.get('source_sha256') == package_sha
+                    and str(s.get('plate')) == str(plate_id)
+                    and s.get('member')
+                ]
                 if not relation or not matches or len({s['member'] for s in matches}) != 1:
                     raise ValueError('Executable does not belong to the selected package plate')
                 plate_source = (package_sha, str(plate_id), matches[0]['member'])
@@ -973,7 +1011,10 @@ class FabricationArchive:
                 ),
             )
             if plate_source:
-                db.execute("INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source))
+                db.execute(
+                    "INSERT INTO stage_plate_sources VALUES(?,?,?,?)",
+                    (identity, *plate_source)
+                )
             if baseline_id:
                 db.execute("INSERT INTO stage_baselines VALUES(?,?)", (identity, baseline_id))
         return {
@@ -1043,7 +1084,11 @@ class FabricationArchive:
             ).fetchone()
             if prior is None and plate_source:
                 legacy_key = "orca:" + package_sha + ":" + executable_sha
-                legacy = db.execute("SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?", (legacy_key,)).fetchone()
+                legacy = db.execute(
+                    "SELECT id,sha256,status FROM artifact_stages WHERE "
+                    "slicer_submission_key=?",
+                    (legacy_key,),
+                ).fetchone()
                 if legacy:
                     candidates = {
                         (str(source.get("plate")), source["member"])
@@ -1051,9 +1096,18 @@ class FabricationArchive:
                         if source.get("member")
                     }
                     if candidates != {(plate_source[1], plate_source[2])}:
-                        raise ValueError("Legacy submission has ambiguous plate lineage; review existing stage")
-                    db.execute("INSERT OR IGNORE INTO stage_plate_sources VALUES(?,?,?,?)", (legacy["id"], *plate_source))
-                    db.execute("UPDATE artifact_stages SET slicer_submission_key=? WHERE id=?", (submission_key, legacy["id"]))
+                        raise ValueError(
+                            "Legacy submission has ambiguous plate lineage; review existing "
+                            "stage"
+                        )
+                    db.execute(
+                        "INSERT OR IGNORE INTO stage_plate_sources VALUES(?,?,?,?)",
+                        (legacy["id"], *plate_source)
+                    )
+                    db.execute(
+                        "UPDATE artifact_stages SET slicer_submission_key=? WHERE id=?",
+                        (submission_key, legacy["id"])
+                    )
                     prior = legacy
             if prior is not None:
                 return {
@@ -1071,7 +1125,10 @@ class FabricationArchive:
                 (identity, executable_sha, now(), submission_key, status),
             )
             if plate_source:
-                db.execute("INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source))
+                db.execute(
+                    "INSERT INTO stage_plate_sources VALUES(?,?,?,?)",
+                    (identity, *plate_source)
+                )
         return {
             "id": identity,
             "sha256": executable_sha,
@@ -1099,6 +1156,9 @@ class FabricationArchive:
         if sources:
             source = sources[0]
             original = source["source_sha256"]
-            return self.stage_artifact(original, execution_id, baseline[0] if baseline and original == sha else None,
+            return self.stage_artifact(
+                original,
+                execution_id,
+                baseline[0] if baseline and original == sha else None,
                                        source["package_sha"], source["plate_id"])
         return self.stage_artifact(sha, execution_id, baseline[0] if baseline else None)

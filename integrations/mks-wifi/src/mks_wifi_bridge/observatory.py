@@ -1530,7 +1530,11 @@ def create_app(
 
     @app.get("/api/fabrication/library/executables", dependencies=[Depends(require_auth)])
     def archived_executables(package_sha: str | None = None):
-        if package_sha is not None and (len(package_sha) != 64 or any(c not in "0123456789abcdef" for c in package_sha)):
+        if (
+            package_sha is not None
+            and (len(package_sha) != 64
+            or any(c not in "0123456789abcdef" for c in package_sha))
+        ):
             raise HTTPException(422, "Invalid package SHA-256")
         # Exact executable hashes, not inferred project identities or filename matches.
         # Older archived G-code without typed custody remains discoverable by extension;
@@ -1901,7 +1905,9 @@ def create_app(
                         (stage_id,),
                     ).rowcount
                     if updated == 1:
-                        db.execute("INSERT INTO stage_execution_claims(stage_id,execution_sha256) VALUES(?,?)",
+                        db.execute(
+                            "INSERT INTO stage_execution_claims(stage_id,execution_sha256) "
+                            "VALUES(?,?)",
                                    (stage_id, execution_sha))
                 if updated != 1:
                     raise ValueError("Print start already in progress")

@@ -46,7 +46,12 @@ def resolve_plate_instances(build, plates):
     plate_ids = set()
     for plate in plates:
         plate_id = str(plate.get("id", ""))
-        if not plate_id.isascii() or not plate_id.isdigit() or not 1 <= int(plate_id) <= 100 or str(int(plate_id)) != plate_id:
+        if (
+            not plate_id.isascii()
+            or not plate_id.isdigit()
+            or not 1 <= int(plate_id) <= 100
+            or str(int(plate_id)) != plate_id
+        ):
             raise ValueError("Invalid plate identity")
         if plate_id in plate_ids:
             raise ValueError("Duplicate plate identity")
@@ -60,7 +65,12 @@ def resolve_plate_instances(build, plates):
                     raise ValueError("Ambiguous plate instance membership")
                 row = candidates[0]
             else:
-                if not str(ordinal).isascii() or not str(ordinal).isdigit() or len(str(ordinal)) > 10 or int(ordinal) >= len(candidates):
+                if (
+                    not str(ordinal).isascii()
+                    or not str(ordinal).isdigit()
+                    or len(str(ordinal)) > 10
+                    or int(ordinal) >= len(candidates)
+                ):
                     raise ValueError("Invalid plate instance ordinal")
                 row = candidates[int(ordinal)]
             index = row["instance"]
@@ -549,7 +559,10 @@ class SlicerLibrary:
                 result.append({"model_id": identity, "revision_id": revision})
             for plate in plates:
                 if plate.get("sha256"):
-                    custody = db.execute("SELECT artifact_kind FROM artifact_custody WHERE sha256=?", (plate["sha256"],)).fetchone()
+                    custody = db.execute(
+                        "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+                        (plate["sha256"],),
+                    ).fetchone()
                     if not custody or custody[0] != "manufacturing_geometry":
                         raise ValueError("Plate must reference archived geometry")
                     db.execute(
@@ -557,7 +570,9 @@ class SlicerLibrary:
                         (plate["sha256"], sha),
                     )
             # Refresh only older manifests after canonical body checks succeed.
-            db.execute("UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=? AND processor!=?",
+            db.execute(
+                "UPDATE slicer_projects SET processor=?,manifest=? WHERE "
+                "sha256=? AND processor!=?",
                        (VERSION, json.dumps(manifest), sha, VERSION))
         return {
             "source_sha256": sha,
@@ -622,16 +637,28 @@ class SlicerLibrary:
             seen = set()
             for row in rows:
                 for source in json.loads(row["metadata"]).get("slicer_package_sources", []):
-                    if isinstance(source, dict) and source.get("source_sha256") == sha and str(source.get("plate")) == identity:
+                    if (
+                        isinstance(source, dict)
+                        and source.get("source_sha256") == sha
+                        and str(source.get("plate")) == identity
+                    ):
                         key = (row["sha256"], source.get("member"))
                         if not key[1] or key in seen:
                             continue
                         seen.add(key)
-                        executables.append({"sha256": row["sha256"], "filename": row["filename"], "member": key[1]})
+                        executables.append(
+                            {"sha256": row["sha256"], "filename": row["filename"], "member": key[1]}
+                        )
             plates.append({**plate, "id": identity, "package_sha": sha,
                            "geometry_sha": plate.get("sha256"), "executables": executables,
-                           "readiness": "executable_registered" if executables else "requires_slice"})
-        return {"schema_version": 1, "package_sha": sha, "processor": manifest.get("processor"), "plates": plates}
+                           "readiness": "executable_registered"
+                           if executables else "requires_slice"})
+        return {
+            "schema_version": 1,
+            "package_sha": sha,
+            "processor": manifest.get("processor"),
+            "plates": plates,
+        }
 
 
 def ingest_sliced_project(archive, sha):
