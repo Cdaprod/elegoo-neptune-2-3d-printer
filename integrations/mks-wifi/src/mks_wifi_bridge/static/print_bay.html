@@ -331,6 +331,14 @@ body.hmi #review-checks .review-check span{grid-column:2;grid-row:2}
 body.hmi #review-checks .review-check:focus-within{outline:2px solid #8cdef0;outline-offset:-2px}
 
 /* Dedicated review occupies the entire embedded Print Bay workspace. */
+body.hmi #archive-stage-panel:has(#incoming-selection[data-step="review"]){grid-template-columns:minmax(0,1fr)!important}
+body.hmi #archive-stage-panel #incoming-selection[data-step="review"]{grid-column:1;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)}
+body.hmi #incoming-selection[data-step="review"]>.incoming-preview,body.hmi #incoming-selection[data-step="review"]>.incoming-review{display:none!important}
+body.hmi #incoming-selection[data-step="review"]>.incoming-review-flow{grid-column:1;grid-template-rows:minmax(0,1fr) 44px;padding:6px 8px;gap:6px}
+body.hmi .review-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+body.hmi .review-inspection{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px}
+body.hmi .review-inspection #review-inspection-status,body.hmi #review-diagnostic-retry{grid-column:1/-1;max-width:none}
+@media(max-width:650px){body.hmi .review-heading{grid-template-columns:minmax(0,1fr)}body.hmi #review-checks:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}}
 body.hmi[data-workspace="incoming"] main:has(#incoming-selection[data-step="review"]){grid-template-rows:minmax(0,1fr);gap:0}
 body.hmi[data-workspace="incoming"] main:has(#incoming-selection[data-step="review"])>#bay-mode-switch{display:none!important}
 body.hmi[data-workspace="incoming"] #archive-stage-panel:not([hidden]):has(#incoming-selection[data-step="review"]){grid-row:1;padding:3px;border:1px solid var(--bay-line);border-radius:9px}
