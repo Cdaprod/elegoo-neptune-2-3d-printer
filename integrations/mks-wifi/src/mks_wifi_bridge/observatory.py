@@ -1593,13 +1593,14 @@ def create_app(
         "/api/fabrication/artifacts/{sha}/stage", dependencies=[Depends(require_control_token)]
     )
     async def archive_stage_artifact(
-        sha: str, transport: str = "octoprint_usb", baseline_id: str | None = None
+        sha: str, transport: str = "octoprint_usb", baseline_id: str | None = None,
+        package_sha: str | None = None, plate_id: str | None = None
     ):
         if transport != "octoprint_usb":
             raise HTTPException(423, "Native SD writing/delivery is not verified; no file sent")
         try:
             return await asyncio.to_thread(
-                fabrication_archive.stage_artifact, sha, None, baseline_id
+                fabrication_archive.stage_artifact, sha, None, baseline_id, package_sha, plate_id
             )
         except (OSError, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc

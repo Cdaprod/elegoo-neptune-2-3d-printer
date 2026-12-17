@@ -497,7 +497,8 @@ function paintCandidates(rows){
     if(!confirm('Stage this exact archived G-code? Verify printer compatibility, filament, orientation and supports before copying to OctoPrint. No heating, selection or printing will occur.'))return;
     card.disabled=true;
     try{
-     const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage',{method:'POST',credentials:'same-origin'});
+     const params=new URLSearchParams();if(packageFilter&&source){params.set('package_sha',source.source_sha256);params.set('plate_id',source.plate);}
+     const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage?'+params,{method:'POST',credentials:'same-origin'});
      const body=await result.json().catch(()=>({}));
      if(!result.ok)throw Error(body.detail||'Staging rejected ('+result.status+')');
      message('Exact artifact staged. Review compatibility before delivery; no print started.');
@@ -557,8 +558,8 @@ function renderArchiveStages(data,capabilities){
   if(selected&&/^[0-9a-f]{64}$/.test(selected.sha256)){
    // The server constructs the submission key after validating the exact package/executable relationship.
    const match=/^orca:([0-9a-f]{64}):([0-9a-f]{64})$/.exec(selected.slicer_submission_key||'');
-   const packageSha=match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null;
-   selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16):'Source 3MF relationship unverified';
+   const packageSha=selected.package_sha||(match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null);
+   selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16)+(selected.plate_id?' · Plate '+selected.plate_id:''):'Source 3MF relationship unverified';
    selectedProvenance.title=packageSha||'No verified source package for this submission';
    caption.textContent='Loading exact G-code deposition preview…';
    selectedImage.onload=()=>{selectedImage.hidden=false;caption.textContent='G-code deposition approximation · not CAD geometry';};

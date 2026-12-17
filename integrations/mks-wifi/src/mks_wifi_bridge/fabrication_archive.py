@@ -75,6 +75,9 @@ class FabricationArchive:
                 CREATE INDEX IF NOT EXISTS artifact_sha1 ON artifact_content_hashes(sha1);
                 CREATE TABLE IF NOT EXISTS execution_baselines(
                     execution_id TEXT PRIMARY KEY,baseline_id TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS stage_plate_sources(
+                    stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
+                    package_sha TEXT NOT NULL, plate_id TEXT NOT NULL, member TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS stage_baselines(
                     stage_id TEXT PRIMARY KEY,baseline_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS execution_attachments(
@@ -875,14 +878,15 @@ class FabricationArchive:
             return [
                 dict(row)
                 for row in db.execute(
-                    "SELECT s.*,a.filename,b.baseline_id FROM artifact_stages s "
+                    "SELECT s.*,a.filename,b.baseline_id,p.package_sha,p.plate_id,p.member FROM artifact_stages s "
                     "JOIN fabrication_artifacts a "
                     "ON s.sha256=a.sha256 LEFT JOIN stage_baselines b ON b.stage_id=s.id "
+                    "LEFT JOIN stage_plate_sources p ON p.stage_id=s.id "
                     "ORDER BY s.created_at DESC,s.id DESC LIMIT 100"
                 )
             ]
 
-    def stage_artifact(self, sha, source_execution_id=None, baseline_id=None):
+    def stage_artifact(self, sha, source_execution_id=None, baseline_id=None, package_sha=None, plate_id=None):
         self.verified(sha)
         with self.db() as db:
             kind = db.execute(
@@ -890,6 +894,19 @@ class FabricationArchive:
             ).fetchone()
             if kind and kind[0] != "execution_gcode":
                 raise ValueError("Only executable G-code may enter print staging")
+        plate_source = None
+        if package_sha is not None or plate_id is not None:
+            if not package_sha or not plate_id or not str(plate_id).isdigit():
+                raise ValueError('Exact package and plate are required together')
+            self.verified(package_sha)
+            with self.db() as db:
+                row = db.execute('SELECT metadata FROM fabrication_artifacts WHERE sha256=?', (sha,)).fetchone()
+                relation = db.execute("SELECT 1 FROM artifact_relationships WHERE parent_sha256=? AND child_sha256=? AND relationship='derived_from'", (sha, package_sha)).fetchone()
+                sources = json.loads(row[0]).get('slicer_package_sources', []) if row else []
+                matches = [s for s in sources if isinstance(s, dict) and s.get('source_sha256') == package_sha and str(s.get('plate')) == str(plate_id) and s.get('member')]
+                if not relation or not matches or len({s['member'] for s in matches}) != 1:
+                    raise ValueError('Executable does not belong to the selected package plate')
+                plate_source = (package_sha, str(plate_id), matches[0]['member'])
         if baseline_id:
             with self.db() as db:
                 baseline = db.execute(
@@ -913,6 +930,8 @@ class FabricationArchive:
                     "staged_requires_compatibility_confirmation",
                 ),
             )
+            if plate_source:
+                db.execute("INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source))
             if baseline_id:
                 db.execute("INSERT INTO stage_baselines VALUES(?,?)", (identity, baseline_id))
         return {
