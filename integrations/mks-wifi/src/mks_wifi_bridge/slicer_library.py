@@ -549,10 +549,16 @@ class SlicerLibrary:
                 result.append({"model_id": identity, "revision_id": revision})
             for plate in plates:
                 if plate.get("sha256"):
+                    custody = db.execute("SELECT artifact_kind FROM artifact_custody WHERE sha256=?", (plate["sha256"],)).fetchone()
+                    if not custody or custody[0] != "manufacturing_geometry":
+                        raise ValueError("Plate must reference archived geometry")
                     db.execute(
                         "INSERT OR IGNORE INTO artifact_relationships VALUES(?,?,'derived_from')",
                         (plate["sha256"], sha),
                     )
+            # Refresh only older manifests after canonical body checks succeed.
+            db.execute("UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=? AND processor!=?",
+                       (VERSION, json.dumps(manifest), sha, VERSION))
         return {
             "source_sha256": sha,
             "bodies": result,

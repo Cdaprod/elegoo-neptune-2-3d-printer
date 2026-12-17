@@ -205,7 +205,12 @@ function animate(now){
   v.renderer.render(v.scene,v.camera);v.drawn=true;
  }
 }schedulePreviewFrame();
-document.addEventListener('visibilitychange',schedulePreviewFrame);
+window.addEventListener('neptune:plate-viewer',event=>{
+ if(event.detail.open){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();renderKey=null;}
+ else if(previewCanRender()||presentationActive&&document.body.dataset.workspace==='cad'){renderKey=null;renderPlates();}
+});
+window.addEventListener('pagehide',()=>{closePlateViewer();if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();renderKey=null;}else if(presentationActive&&document.body.dataset.workspace==='cad')renderPlates();schedulePreviewFrame();});
 
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';

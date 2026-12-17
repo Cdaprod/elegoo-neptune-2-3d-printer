@@ -86,6 +86,10 @@ def test_original_and_body_registration_is_atomic_idempotent_candidate_only(tmp_
     first = library.register(sha, result)
     second = library.register(sha, result)
     assert first == second and len(registry.library()) == 1
+    with archive.db() as db:
+        db.execute("UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=?", ("3mf-bodies-v1", json.dumps({**result, "processor": "3mf-bodies-v1"}), sha))
+    assert library.register(sha, result) == first
+    assert library.detail(sha)["processor"] == result["processor"]
     assert registry.library()[0]["identity_state"] == "candidate"
     manifest = registry.manifest(first["bodies"][0]["revision_id"])
     assert manifest["authorities"] == [] and len(manifest["representations"]) == 2
@@ -225,5 +229,5 @@ def test_repeated_object_transforms_are_isolated_in_extracted_plate_meshes(tmp_p
     a, faces_a = stl_mesh(output / first["geometry_file"])
     b, faces_b = stl_mesh(output / second["geometry_file"])
     assert len(faces_a) == len(faces_b) == 1
-    assert set(a) == {(20.,30.,0.),(30.,30.,0.),(20.,40.,0.)}
-    assert set(b) == {(120.,0.,0.),(130.,0.,0.),(120.,10.,0.)}
+    assert set(map(tuple,a)) == {(20.,30.,0.),(30.,30.,0.),(20.,40.,0.)}
+    assert set(map(tuple,b)) == {(120.,0.,0.),(130.,0.,0.),(120.,10.,0.)}
