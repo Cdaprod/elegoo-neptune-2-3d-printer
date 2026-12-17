@@ -904,7 +904,9 @@ class FabricationArchive:
                     (row["sha256"],),
                 ).fetchone()
                 candidates = set()
-                sources = json.loads(artifact[0]).get("slicer_package_sources", []) if artifact else []
+                sources = (
+                    json.loads(artifact[0]).get("slicer_package_sources", []) if artifact else []
+                )
                 for source in sources:
                     if not isinstance(source, dict):
                         continue
@@ -942,7 +944,8 @@ class FabricationArchive:
             return [
                 dict(row)
                 for row in db.execute(
-                    "SELECT s.*,a.filename,b.baseline_id,p.package_sha,p.plate_id,p.member FROM artifact_stages s "
+                    "SELECT s.*,a.filename,b.baseline_id,p.package_sha,p.plate_id,p.member "
+                    "FROM artifact_stages s "
                     "JOIN fabrication_artifacts a "
                     "ON s.sha256=a.sha256 LEFT JOIN stage_baselines b ON b.stage_id=s.id "
                     "LEFT JOIN stage_plate_sources p ON p.stage_id=s.id "
