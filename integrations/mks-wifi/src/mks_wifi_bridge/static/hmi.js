@@ -234,12 +234,7 @@
    if(sourceProject)api('/api/fabrication/slicer-projects/'+sourceProject,{signal:inspectorRequest.signal}).then(project=>{
     if(epoch!==inspectorEpoch)return;
     const root=$('slicer-metadata');const description=document.createElement('p');description.textContent=project.bodies.length+' extracted bodies · '+project.plates.length+' plates · '+project.units+' · Original 3MF archived; model identity/authority unresolved';root.append(description);
-    for(const plate of project.plates){
-     const row=document.createElement('button');row.type='button';row.textContent=plate.name+' · '+plate.instances.length+' placed instances';
-     row.disabled=!plate.sha256;row.setAttribute('aria-pressed',String(String(file.selected_plate||'')===String(plate.id)));
-     row.onclick=()=>openInspector({...file,sha256:plate.sha256,selected_plate:String(plate.id),source_project_sha:sourceProject,engineering:false,archive:true,source_present:true,display_name:(project.source_name||file.filename)+' · '+plate.name},'archive');
-     root.append(row);
-    }
+    const browse=document.createElement('button');browse.type='button';browse.textContent='Browse build plates';browse.onclick=()=>$('prepare-package').click();root.append(browse);
     const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+sourceProject+'/original';link.textContent='Download original 3MF';root.append(link);
     const settings=document.createElement('pre');settings.style.cssText='font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere';settings.textContent=JSON.stringify(project.settings,null,2);root.append(settings);
    }).catch(error=>{if(error.name!=='AbortError')text('slicer-metadata',error.message);});
@@ -605,13 +600,36 @@
  $('prepare-package').addEventListener('click',async()=>{
   const sha=$('prepare-package').dataset.packageSha;
   const plate=$('prepare-package').dataset.plate;
-  const {plateSelection,focusMessage}=await import('/static/fabrication_plate_state.js');
-  const selection=plateSelection(sha,plate);if(!selection)return;
-  closeInspector();route('print-bay');
-  const frame=$('print-bay-frame');
-  const focus=()=>frame.contentWindow?.postMessage(focusMessage(selection),location.origin);
-  if(frame.contentDocument?.readyState==='complete')focus();
-  else frame.addEventListener('load',focus,{once:true});
+  const original=inspected,epoch=inspectorEpoch;
+  const trigger=$('prepare-package');trigger.disabled=true;
+  try{
+   const {plateSelection,focusMessage,fetchPlateInventory}=await import('/static/fabrication_plate_state.js');
+   const selection=plateSelection(sha,plate);if(!selection)return;
+   const inventory=await fetchPlateInventory(selection,inspectorRequest?.signal);
+   const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+   if(epoch!==inspectorEpoch||!$('model-inspector').open)return;
+   // Release the inspector WebGL context before opening the independent workspace.
+   closeInspector();
+   let applied=false;
+   const restore=event=>{
+    if(event.detail.open)return;
+    window.removeEventListener('neptune:plate-viewer',restore);
+    queueMicrotask(()=>{if(!applied&&!document.hidden&&state.view==='models'&&original)openInspector(original.file,original.source);});
+   };
+   window.addEventListener('neptune:plate-viewer',restore);
+   try{
+    openProjectPlateViewer({sha,plates:inventory.plates,name:original?.file?.display_name||original?.file?.filename},plate,id=>{
+     applied=true;
+     const chosen=plateSelection(sha,id);if(!chosen)return;
+     route('print-bay');
+     const frame=$('print-bay-frame');
+     const focus=()=>frame.contentWindow?.postMessage(focusMessage(chosen),location.origin);
+     if(frame.contentDocument?.readyState==='complete')focus();
+     else frame.addEventListener('load',focus,{once:true});
+    });
+   }catch(error){window.removeEventListener('neptune:plate-viewer',restore);if(original)await openInspector(original.file,original.source);throw error;}
+  }catch(error){if(error.name!=='AbortError')text('inspector-status',error.message);}
+  finally{trigger.disabled=false;}
  });
  $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
   const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
