@@ -691,20 +691,36 @@ function renderArchiveStages(data,capabilities){
    selectedProvenance.title=packageSha||'No verified source package for this submission';
    if(previewChanged){
     const identity=nextPreviewIdentity;
-    let settled=false;
-    const finish=(ok,detail)=>{
-     if(settled||previewIdentity!==identity)return;
-     settled=true;clearTimeout(previewTimer);
-     selectedImage.onload=null;selectedImage.onerror=null;
-     selectedImage.hidden=!ok;
-     if(!ok)selectedImage.removeAttribute('src');
-     caption.textContent=detail;
+    const url='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail?format=png';
+    const startPreview=()=>{
+     if(previewIdentity!==identity)return;
+     clearTimeout(previewTimer);
+     selectedImage.hidden=true;
+     selectedImage.removeAttribute('src');
+     const probe=new Image();
+     let settled=false;
+     const finish=(ok,detail)=>{
+      if(settled||previewIdentity!==identity)return;
+      settled=true;clearTimeout(previewTimer);
+      probe.onload=null;probe.onerror=null;
+      selectedImage.hidden=!ok;
+      if(ok)selectedImage.src=probe.src;
+      caption.textContent=detail;
+      if(!ok){
+       probe.removeAttribute('src');
+       const retry=document.createElement('button');
+       retry.type='button';retry.textContent='Retry preview';
+       retry.style.cssText='margin-left:8px;padding:4px 8px;min-height:32px';
+       retry.onclick=startPreview;caption.append(retry);
+      }
+     };
+     caption.textContent='Loading exact G-code deposition preview…';
+     probe.onload=()=>finish(probe.naturalWidth>0,probe.naturalWidth>0?'G-code deposition approximation · not CAD geometry':'Preview unavailable · original retained');
+     probe.onerror=()=>finish(false,'Preview unavailable · original retained');
+     previewTimer=setTimeout(()=>finish(false,'Preview timed out after 60 seconds · original retained'),60000);
+     probe.src=url;
     };
-    caption.textContent='Loading exact G-code deposition preview…';
-    selectedImage.onload=()=>finish(true,'G-code deposition approximation · not CAD geometry');
-    selectedImage.onerror=()=>finish(false,'Preview unavailable · original retained');
-    previewTimer=setTimeout(()=>finish(false,'Preview timed out after 10 seconds · original retained'),DIAGNOSTIC_TIMEOUT_MS);
-    selectedImage.src='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail';
+    startPreview();
    }
    const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect exact G-code in 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(selected.sha256,selected.filename)).catch(e=>message(e.message));selectedActions.append(inspect);
   }
