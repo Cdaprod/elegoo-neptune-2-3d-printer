@@ -1,6 +1,8 @@
 name: Validate
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -28,25 +30,55 @@ jobs:
         working-directory: integrations/mks-wifi
     steps:
       - uses: actions/checkout@v4
+      - name: Fingerprint validation inputs
+        id: fingerprint
+        working-directory: .
+        env:
+          VALIDATION_SCOPE: .
+        run: |
+          python - <<'PY'
+          import hashlib, os, subprocess
+          scope = os.environ["VALIDATION_SCOPE"]
+          paths = [scope, ".github/workflows/validate.yml"] if scope != "." else ["."]
+          tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "--", *paths])
+          digest = hashlib.sha256(tree + os.environ.get("ImageVersion", "unknown").encode()).hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("digest=" + digest, file=out)
+          PY
+      - name: Restore exact successful validation receipt
+        id: qualification
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-tests-${{ steps.fingerprint.outputs.digest }}
+
       - uses: actions/setup-python@v5
+        if: steps.qualification.outputs.cache-hit != 'true'
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v6
+        if: steps.qualification.outputs.cache-hit != 'true'
         with:
           enable-cache: true
           cache-dependency-glob: integrations/mks-wifi/uv.lock
       - uses: actions/setup-node@v4
+        if: steps.qualification.outputs.cache-hit != 'true'
         with:
           node-version: "22"
       - name: Install dependencies
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: uv sync --locked --extra dev --extra web --no-editable
       - name: Run Python tests
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: uv run --no-sync pytest -q
       - name: Verify manufacturing cache permissions in the production image
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: |
           docker build -t neptune-observatory-manufacturing-ci .
           docker run --rm --network none --mount type=volume,dst=/data/manufacturing --entrypoint python neptune-observatory-manufacturing-ci -c "import os; from pathlib import Path; from mks_wifi_bridge.manufacturing.controller import Controller; assert os.getuid() != 0; c=Controller(Path('/data/manufacturing'),Path('/data/manufacturing/projects')); assert c.discover() == []; print('Non-root manufacturing registry initialized on fresh Docker volume')"
       - name: Validate flag-free SD rebuild and failure recovery
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: |
           python ../../scripts/test_neptune_sd_rebuild.py -q
           python ../../scripts/test_import_sd_gcode.py -q
@@ -54,20 +86,25 @@ jobs:
           python ../../scripts/test_usb_owner.py -q
           python -m unittest discover -s ../../tests -p test_octoprint_startup.py -q
       - name: Lint and formatting
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: |
           uv run --no-sync ruff check src tests ../../integrations/lilbitdrop/*.py ../../scripts/publish_fabrication.py
           uv run --no-sync ruff format --check --diff src tests ../../integrations/lilbitdrop/*.py ../../scripts/publish_fabrication.py
           python -m py_compile ../../integrations/lilbitdrop/*.py
       - name: Compile dashboard JavaScript
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: node ../../scripts/check_dashboard_js.cjs
       - name: Run frontend logic tests
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: node --test tests/*.mjs
       - name: Validate Compose configuration
+        if: steps.qualification.outputs.cache-hit != 'true'
         env:
           MKS_WIFI_HOST: printer.example.invalid
           NEPTUNE_OBSERVATORY_TOKEN: validation-only-not-a-secret
         run: docker compose config --quiet
       - name: Validate root included stack and exclusive printer ownership
+        if: steps.qualification.outputs.cache-hit != 'true'
         working-directory: .
         env:
           NEPTUNE_OBSERVATORY_TOKEN: validation-only-not-a-secret
@@ -100,6 +137,18 @@ jobs:
           assert observer["networks"] == services["octoprint"]["networks"]
           print("Root stack: OctoPrint is sole MKS WiFi client, Observatory uses OctoPrint API")
           PY
+
+      - name: Record successful validation
+        if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        working-directory: .
+        run: |
+          printf '%s\n' '${{ steps.fingerprint.outputs.digest }}' > /tmp/neptune-validation-receipt
+      - name: Save exact successful validation receipt
+        if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-tests-${{ steps.fingerprint.outputs.digest }}
 
   browser-plan:
     runs-on: ubuntu-latest
@@ -145,18 +194,45 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Fingerprint validation inputs
+        id: fingerprint
+        working-directory: .
+        env:
+          VALIDATION_SCOPE: .
+        run: |
+          python - <<'PY'
+          import hashlib, os, subprocess
+          scope = os.environ["VALIDATION_SCOPE"]
+          paths = [scope, ".github/workflows/validate.yml"] if scope != "." else ["."]
+          tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "--", *paths])
+          digest = hashlib.sha256(tree + os.environ.get("ImageVersion", "unknown").encode()).hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("digest=" + digest, file=out)
+          PY
+      - name: Restore exact successful validation receipt
+        id: qualification
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-browser-shards-${{ matrix.name }}-${{ steps.fingerprint.outputs.digest }}
+
       - uses: actions/setup-python@v5
+        if: steps.qualification.outputs.cache-hit != 'true'
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v6
+        if: steps.qualification.outputs.cache-hit != 'true'
         with:
           enable-cache: true
           cache-dependency-glob: integrations/mks-wifi/uv.lock
       - uses: actions/setup-node@v4
+        if: steps.qualification.outputs.cache-hit != 'true'
         with:
           node-version: "22"
       # Cache only pinned third-party browser dependencies, never application code.
       - name: Restore browser dependencies
+        if: steps.qualification.outputs.cache-hit != 'true'
         id: browser-cache
         uses: actions/cache/restore@v4
         with:
@@ -165,9 +241,11 @@ jobs:
             ~/.cache/ms-playwright
           key: browser-ubuntu24-${{ runner.arch }}-node22-playwright-1.58.2-shell-v2
       - name: Install locked Observatory runtime without building a wheel
+        if: steps.qualification.outputs.cache-hit != 'true'
         working-directory: integrations/mks-wifi
         run: uv sync --locked --extra web --no-dev --no-install-project
       - name: Install pinned headless Chromium
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: |
           if ! node -e "if(require('playwright/package.json').version !== '1.58.2') process.exit(1)"; then
             npm install --prefer-offline --no-audit --no-fund --no-save --no-package-lock playwright@1.58.2
@@ -179,7 +257,7 @@ jobs:
             npx playwright install-deps chromium
           fi
       - name: Save browser dependencies
-        if: steps.browser-cache.outputs.cache-hit != 'true'
+        if: steps.qualification.outputs.cache-hit != 'true' && (steps.browser-cache.outputs.cache-hit != 'true')
         uses: actions/cache/save@v4
         with:
           path: |
@@ -187,6 +265,7 @@ jobs:
             ~/.cache/ms-playwright
           key: ${{ steps.browser-cache.outputs.cache-primary-key }}
       - name: Start isolated dashboard without a physical printer
+        if: steps.qualification.outputs.cache-hit != 'true'
         working-directory: integrations/mks-wifi
         env:
           MKS_WIFI_HOST: printer.example.invalid
@@ -205,9 +284,10 @@ jobs:
           cat /tmp/observatory-browser.log
           exit 1
       - name: Verify every dashboard sidebar view in Chromium
-        if: matrix.name == 'core'
+        if: steps.qualification.outputs.cache-hit != 'true' && (matrix.name == 'core')
         run: node scripts/test-dashboard-navigation.cjs
       - name: Verify Waveshare 3D HMI at 1280 by 400
+        if: steps.qualification.outputs.cache-hit != 'true'
         env:
           HMI_SCREENSHOT: /tmp/neptune-hmi-models-1280x400.png
           HMI_SCREENSHOT_DIR: /tmp/neptune-appliance-screenshots
@@ -219,7 +299,7 @@ jobs:
             echo "::endgroup::"
           done
       - name: Upload HMI geometry gallery screenshot
-        if: always()
+        if: steps.qualification.outputs.cache-hit != 'true' && (always())
         uses: actions/upload-artifact@v4
         with:
           name: neptune-hmi-3d-gallery-1280x400-${{ matrix.name }}
@@ -229,6 +309,18 @@ jobs:
             /tmp/neptune-sculpture-previews/*.png
           if-no-files-found: ignore
 
+
+      - name: Record successful validation
+        if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        working-directory: .
+        run: |
+          printf '%s\n' '${{ steps.fingerprint.outputs.digest }}' > /tmp/neptune-validation-receipt
+      - name: Save exact successful validation receipt
+        if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-browser-shards-${{ matrix.name }}-${{ steps.fingerprint.outputs.digest }}
 
   dashboard-browser:
     if: always()
@@ -246,9 +338,34 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Fingerprint validation inputs
+        id: fingerprint
+        working-directory: .
+        env:
+          VALIDATION_SCOPE: integrations/octoprint
+        run: |
+          python - <<'PY'
+          import hashlib, os, subprocess
+          scope = os.environ["VALIDATION_SCOPE"]
+          paths = [scope, ".github/workflows/validate.yml"] if scope != "." else ["."]
+          tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "--", *paths])
+          digest = hashlib.sha256(tree + os.environ.get("ImageVersion", "unknown").encode()).hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("digest=" + digest, file=out)
+          PY
+      - name: Restore exact successful validation receipt
+        id: qualification
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-octoprint-plugin-image-${{ steps.fingerprint.outputs.digest }}
+
       - name: Build OctoPrint image with offline plugin wheelhouse
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: docker build -t neptune-octoprint-ci integrations/octoprint
       - name: Check bundled plugin wheel and startup installer
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: |
           docker run --rm --entrypoint /bin/sh neptune-octoprint-ci -c '
             set -eu
@@ -257,6 +374,7 @@ jobs:
             /etc/cont-init.d/90-install-octoprint-plugins
           '
       - name: Verify raw TCP configuration bootstrapping preserves user settings
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: |
           docker run --rm --entrypoint /bin/sh \
             -e OCTOPRINT_CONFIG_DIR=/tmp/neptune-rawtcp-ci \
@@ -277,8 +395,58 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Fingerprint validation inputs
+        id: fingerprint
+        working-directory: .
+        env:
+          VALIDATION_SCOPE: integrations/mks-wifi
+        run: |
+          python - <<'PY'
+          import hashlib, os, subprocess
+          scope = os.environ["VALIDATION_SCOPE"]
+          paths = [scope, ".github/workflows/validate.yml"] if scope != "." else ["."]
+          tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "--", *paths])
+          digest = hashlib.sha256(tree + os.environ.get("ImageVersion", "unknown").encode()).hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("digest=" + digest, file=out)
+          PY
+      - name: Restore exact successful validation receipt
+        id: qualification
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-observatory-arm64-${{ steps.fingerprint.outputs.digest }}
+
+        if: steps.qualification.outputs.cache-hit != 'true'
       - name: Build native ARM64 appliance backend
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: docker build -t neptune-observatory-arm64 integrations/mks-wifi
       - name: Validate ARM64 imports and persistent registry without a printer
+        if: steps.qualification.outputs.cache-hit != 'true'
         run: |
           docker run --rm --network none --mount type=volume,dst=/data/manufacturing --entrypoint python neptune-observatory-arm64 -c "import platform; from pathlib import Path; from mks_wifi_bridge.observatory import create_app; from mks_wifi_bridge.gcode_fabrication import FabricationPreviewService; from mks_wifi_bridge.manufacturing.controller import Controller; assert platform.machine() == 'aarch64'; Controller(Path('/data/manufacturing'),Path('/data/manufacturing/projects')); print('ARM64 application imports and non-root registry passed')"
+
+      - name: Record successful validation
+        if: steps.qualification.outputs.cache-hit != 'true' && (success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch')
+        working-directory: .
+        run: |
+          printf '%s\n' '${{ steps.fingerprint.outputs.digest }}' > /tmp/neptune-validation-receipt
+      - name: Save exact successful validation receipt
+        if: steps.qualification.outputs.cache-hit != 'true' && (success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch')
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-octoprint-plugin-image-${{ steps.fingerprint.outputs.digest }}
+
+      - name: Record successful validation
+        if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        working-directory: .
+        run: |
+          printf '%s\n' '${{ steps.fingerprint.outputs.digest }}' > /tmp/neptune-validation-receipt
+      - name: Save exact successful validation receipt
+        if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-observatory-arm64-${{ steps.fingerprint.outputs.digest }}
