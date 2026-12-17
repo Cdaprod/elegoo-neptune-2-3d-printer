@@ -518,10 +518,12 @@ def test_preparation_atomic_resolution(tmp_path, monkeypatch):
         package,
         ArtifactSubmission(package.name, "local", str(package), artifact_kind="slicer_project"),
     )
+    executables = {}
     for plate in ("1", "2"):
         source = tmp_path / ("plate_" + plate + ".gcode")
         source.write_text("G90\nG1 X" + plate + " E1\n")
         executable = store.ingest(source)
+        executables[plate] = executable
         with store.db() as db:
             db.execute(
                 "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
@@ -544,9 +546,19 @@ def test_preparation_atomic_resolution(tmp_path, monkeypatch):
                 "INSERT INTO artifact_relationships VALUES(?,?,?)",
                 (executable, sha, "derived_from"),
             )
-    store.prepare_package(sha)
-    store.prepare_package(sha)
-    assert len(store.package_preparations()) == 1
+    first = store.prepare_package(sha)
+    assert first["physical_execution"] is False
+    before = store.package_preparations()
+    assert store.prepare_package(sha) == first
+    assert store.package_preparations() == before
+    assert len(before) == 1
+    assert not store.stages()
+    store = FabricationArchive(store.timeline)
+    assert store.package_preparations() == before
+    with pytest.raises(ValueError, match="no unique archived executable"):
+        store.resolve_preparation(sha, "3")
+    assert store.package_preparations() == before
+    assert not store.stages()
     original = store._stage_slicer_submission
 
     def fail_after_stage(*args):
@@ -577,3 +589,12 @@ def test_preparation_atomic_resolution(tmp_path, monkeypatch):
     assert len(store.stages()) == 1
     assert store.stages()[0]["id"] == winners[0]["id"]
     assert not store.package_preparations()
+    stage = store.stages()[0]
+    assert stage["package_sha"] == sha
+    assert stage["plate_id"] in executables
+    assert stage["sha256"] == executables[stage["plate_id"]]
+    assert stage["member"] == "Metadata/plate_" + stage["plate_id"] + ".gcode"
+    assert stage["status"] == "staged_requires_compatibility_confirmation"
+    with pytest.raises(ValueError, match="no longer exists"):
+        store.resolve_preparation(sha, stage["plate_id"])
+    assert len(store.stages()) == 1
