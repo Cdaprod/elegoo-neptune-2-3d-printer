@@ -1900,6 +1900,9 @@ def create_app(
                         "WHERE id=? AND status='delivered_octoprint_local'",
                         (stage_id,),
                     ).rowcount
+                    if updated == 1:
+                        db.execute("INSERT INTO stage_execution_claims(stage_id,execution_sha256) VALUES(?,?)",
+                                   (stage_id, execution_sha))
                 if updated != 1:
                     raise ValueError("Print start already in progress")
                 try:

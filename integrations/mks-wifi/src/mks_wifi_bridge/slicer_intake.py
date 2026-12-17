@@ -143,7 +143,7 @@ def install(app, archive):
                                     422, "Sliced package has no executable G-code to stage"
                                 )
                             candidates = [
-                                entry["sha256"]
+                                (entry["sha256"], str(entry["plate"]))
                                 for entry in executables
                                 if not plate or str(entry["plate"]) == plate
                             ]
@@ -152,14 +152,15 @@ def install(app, archive):
                                     422, "Requested plate has no exact registered executable"
                                 )
                         else:
-                            candidates = [sha]
+                            candidates = [(sha, None)]
                         # Exact executable identities, never filenames, determine stages.
-                        for candidate in candidates:
+                        for candidate, candidate_plate in candidates:
                             try:
                                 stage = await asyncio.to_thread(
                                     archive.stage_slicer_submission,
                                     candidate,
                                     sha if kind == "slicer_project" else None,
+                                    candidate_plate,
                                 )
                             except (OSError, ValueError) as error:
                                 raise HTTPException(409, str(error)) from error
