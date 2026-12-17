@@ -502,3 +502,66 @@ def test_native_sd_snapshot_does_not_invent_plate_from_filename(tmp_path):
     store.link_execution("sd", sha, "native_sd_verified_snapshot", "native_sd")
     assert store.execution_detail("sd")["plate_sources"] == []
     assert store.stage_again("sd")["physical_execution"] is False
+
+
+def test_preparation_atomic_resolution(tmp_path, monkeypatch):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from mks_wifi_bridge.fabrication_ingestion import ArtifactSubmission, FabricationIngestion
+
+    store = archive(tmp_path)
+    package = tmp_path / "part.3mf"
+    package.write_bytes(b"package fixture")
+    sha = FabricationIngestion(store).submit_path(
+        package, ArtifactSubmission(package.name, "local", str(package), artifact_kind="slicer_project")
+    )
+    for plate in ("1", "2"):
+        source = tmp_path / ("plate_" + plate + ".gcode")
+        source.write_text("G90\nG1 X" + plate + " E1\n")
+        executable = store.ingest(source)
+        with store.db() as db:
+            db.execute(
+                "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
+                (json.dumps({"slicer_package_sources": [
+                    {"source_sha256": sha, "plate": plate, "member": "Metadata/plate_" + plate + ".gcode"}
+                ]}), executable),
+            )
+            db.execute(
+                "INSERT INTO artifact_relationships VALUES(?,?,?)",
+                (executable, sha, "derived_from"),
+            )
+    store.prepare_package(sha)
+    store.prepare_package(sha)
+    assert len(store.package_preparations()) == 1
+    original = store._stage_slicer_submission
+
+    def fail_after_stage(*args):
+        original(*args)
+        raise ValueError("injected failure")
+
+    monkeypatch.setattr(store, "_stage_slicer_submission", fail_after_stage)
+    with pytest.raises(ValueError, match="injected failure"):
+        store.resolve_preparation(sha, "1")
+    assert len(store.package_preparations()) == 1
+    assert not store.stages()
+    monkeypatch.setattr(store, "_stage_slicer_submission", original)
+    barrier = Barrier(2)
+
+    def resolve(plate):
+        barrier.wait(timeout=5)
+        try:
+            return store.resolve_preparation(sha, plate)
+        except ValueError as exc:
+            assert "no longer exists" in str(exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(resolve, ("1", "2")))
+    winners = [result for result in results if result is not None]
+    assert len(winners) == 1
+    assert winners[0]["physical_execution"] is False
+    assert len(store.stages()) == 1
+    assert store.stages()[0]["id"] == winners[0]["id"]
+    assert not store.package_preparations()
