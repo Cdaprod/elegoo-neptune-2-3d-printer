@@ -187,3 +187,16 @@ def test_resliced_same_source_reuses_exact_geometry_revision(tmp_path):
     with archive.db() as db:
         assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM slicer_bodies").fetchone()[0] == 2
+
+
+def test_repeated_object_plate_membership_is_instance_specific():
+    from mks_wifi_bridge.slicer_library import resolve_plate_instances
+
+    build = [{"object_id": "7", "instance": 0}, {"object_id": "7", "instance": 1}]
+    plates = [{"id": "1", "instances": [{"object_id": "7", "instance_id": "0"}]},
+              {"id": "2", "instances": [{"object_id": "7", "instance_id": "1"}]}]
+    assert [p["build_indices"] for p in resolve_plate_instances(build, plates)] == [[0], [1]]
+    with pytest.raises(ValueError, match="Ambiguous"):
+        resolve_plate_instances(build, [{"instances": [{"object_id": "7"}]}])
+    with pytest.raises(ValueError, match="more than once"):
+        resolve_plate_instances(build, [plates[0], plates[0]])

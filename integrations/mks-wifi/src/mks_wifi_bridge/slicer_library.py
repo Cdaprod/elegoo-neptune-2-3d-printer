@@ -11,7 +11,7 @@ from zipfile import BadZipFile, ZipFile
 from .manufacturing.orca import CORE, PROD, metadata
 from .manufacturing.preview import transform
 
-VERSION = "3mf-bodies-v1"
+VERSION = "3mf-bodies-v2"
 NS = {"c": CORE}
 IDENTITY = "1 0 0 0 1 0 0 0 1 0 0 0"
 UNITS = {
@@ -35,6 +35,34 @@ def safe_member(name):
     if path.is_absolute() or "\\" in name or any(p in {"..", "."} for p in name.split("/")):
         raise ValueError("Unsafe package member")
     return name
+
+
+def resolve_plate_instances(build, plates):
+    """Resolve Orca per-object instance ordinals without duplicating shared objects."""
+    by_object = {}
+    for row in build:
+        by_object.setdefault(str(row["object_id"]), []).append(row)
+    claimed = set()
+    for plate in plates:
+        selected = []
+        for member in plate["instances"]:
+            candidates = by_object.get(str(member.get("object_id")), [])
+            ordinal = member.get("instance_id")
+            if ordinal is None:
+                if len(candidates) != 1:
+                    raise ValueError("Ambiguous plate instance membership")
+                row = candidates[0]
+            else:
+                if not str(ordinal).isdigit() or int(ordinal) >= len(candidates):
+                    raise ValueError("Invalid plate instance ordinal")
+                row = candidates[int(ordinal)]
+            index = row["instance"]
+            if index in claimed:
+                raise ValueError("Build instance assigned more than once")
+            claimed.add(index)
+            selected.append(index)
+        plate["build_indices"] = selected
+    return plates
 
 
 def write_stl(path, vertices, triangles):
@@ -237,14 +265,17 @@ def extract_project(source, output):
                     "id": "1",
                     "name": "Build plate",
                     "instances": [{"object_id": row["object_id"]} for row in build],
+                    "build_indices": [row["instance"] for row in build],
                 }
             ]
+        else:
+            resolve_plate_instances(build, plates)
         for plate in plates:
-            ids = {item.get("object_id") for item in plate["instances"]}
+            indices = set(plate["build_indices"])
             points = []
             triangles = []
             for item in build:
-                if item["object_id"] not in ids:
+                if item["instance"] not in indices:
                     continue
                 for ref in item["bodies"]:
                     vertices, faces = meshes[(ref["resource"], ref["object_id"])]
@@ -656,9 +687,9 @@ def ingest_sliced_project(archive, sha):
                     plate = next((p for p in manifest["plates"] if str(p["id"]) == plate_id), None)
                     keys = set()
                     if plate:
-                        ids = {str(i.get("object_id")) for i in plate["instances"]}
+                        indices = set(plate.get("build_indices", []))
                         for instance in manifest["build"]:
-                            if str(instance["object_id"]) in ids:
+                            if instance["instance"] in indices:
                                 keys.update(
                                     (b["resource"], b["object_id"]) for b in instance["bodies"]
                                 )
