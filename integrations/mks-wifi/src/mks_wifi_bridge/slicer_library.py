@@ -613,10 +613,15 @@ class SlicerLibrary:
         for plate in manifest["plates"]:
             identity = str(plate["id"])
             executables = []
+            seen = set()
             for row in rows:
                 for source in json.loads(row["metadata"]).get("slicer_package_sources", []):
                     if isinstance(source, dict) and source.get("source_sha256") == sha and str(source.get("plate")) == identity:
-                        executables.append({"sha256": row["sha256"], "filename": row["filename"], "member": source.get("member")})
+                        key = (row["sha256"], source.get("member"))
+                        if not key[1] or key in seen:
+                            continue
+                        seen.add(key)
+                        executables.append({"sha256": row["sha256"], "filename": row["filename"], "member": key[1]})
             plates.append({**plate, "id": identity, "package_sha": sha,
                            "geometry_sha": plate.get("sha256"), "executables": executables,
                            "readiness": "executable_registered" if executables else "requires_slice"})

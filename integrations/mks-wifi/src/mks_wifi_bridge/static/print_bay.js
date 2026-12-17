@@ -477,7 +477,7 @@ function paintCandidates(rows){
   const matched=scoped.filter(item=>!query||String(item.filename).toLowerCase().includes(query)||item.sha256.includes(query));
   matched.sort((a,b)=>Number(pendingSha.has(b.sha256))-Number(pendingSha.has(a.sha256))||String(b.ingested_at||'').localeCompare(String(a.ingested_at||'')));
   $('candidate-scope').textContent=packageFilter
-   ?'Exact 3MF package '+packageFilter.slice(0,12)+' · '+matched.length+' executable(s)'
+   ?'Exact 3MF package '+packageFilter.slice(0,12)+(plateFilter?' · Plate '+plateFilter:' · All plates')+' · '+matched.length+' executable(s)'
    :matched.length+' archived executable(s) · newest first';
   $('clear-candidate-filter').hidden=!packageFilter;
   const host=$('candidate-list');host.replaceChildren();
@@ -510,10 +510,11 @@ function paintCandidates(rows){
     text('strong',item.filename),
     text('small','SHA-256 '+item.sha256.slice(0,16)+(source?' · 3MF plate '+source.plate:' · archived G-code'))
    );
-   const alreadyQueued=pendingSha.has(item.sha256);
-   const action=text('span',alreadyQueued?'Queued in Print Bay':'Prepare print');
+   const alreadyQueued=pendingStages.some(stage=>stage.status==='staged_requires_compatibility_confirmation'&&stage.sha256===item.sha256&&(!selection||(source&&stage.package_sha===source.source_sha256&&String(stage.plate_id)===String(source.plate))));
+   const ambiguous=Boolean(selection&&!source);
+   const action=text('span',alreadyQueued?'Queued in Print Bay':ambiguous?'Choose a source plate':'Prepare print');
    action.className='candidate-action';
-   card.disabled=alreadyQueued||!/^[0-9a-f]{64}$/.test(item.sha256);
+   card.disabled=alreadyQueued||ambiguous||!/^[0-9a-f]{64}$/.test(item.sha256);
    card.title=alreadyQueued?'Already staged in incoming jobs':'Stage this exact archived G-code without starting a print';
    card.onclick=async()=>{
     if(!confirm('Stage this exact archived G-code? Verify printer compatibility, filament, orientation and supports before copying to OctoPrint. No heating, selection or printing will occur.'))return;

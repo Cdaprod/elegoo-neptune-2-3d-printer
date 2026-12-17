@@ -1030,6 +1030,17 @@ class FabricationArchive:
                 "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
                 (submission_key,),
             ).fetchone()
+            if prior is None and plate_source:
+                legacy_key = "orca:" + package_sha + ":" + executable_sha
+                legacy = db.execute("SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?", (legacy_key,)).fetchone()
+                if legacy:
+                    candidates = {(str(s.get("plate")), s.get("member")) for s in json.loads(row[0]).get("slicer_package_sources", [])
+                                  if s.get("source_sha256") == package_sha and s.get("member")}
+                    if candidates != {(plate_source[1], plate_source[2])}:
+                        raise ValueError("Legacy submission has ambiguous plate lineage; review existing stage")
+                    db.execute("INSERT OR IGNORE INTO stage_plate_sources VALUES(?,?,?,?)", (legacy["id"], *plate_source))
+                    db.execute("UPDATE artifact_stages SET slicer_submission_key=? WHERE id=?", (submission_key, legacy["id"]))
+                    prior = legacy
             if prior is not None:
                 return {
                     "id": prior["id"],
