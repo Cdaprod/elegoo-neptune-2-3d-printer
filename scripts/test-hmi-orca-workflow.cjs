@@ -51,7 +51,11 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   assert.match(await bay.locator('#incoming-title').innerText(),/V010/);
   assert.match(await bay.locator('#incoming-provenance').innerText(),/Exact submitted 3MF/);
   await bay.locator('#incoming-preview-caption').filter({hasText:'Preview unavailable'}).waitFor();
-  assert.equal(await bay.locator('#incoming-actions button').count(),2);
+  assert.equal(await bay.locator('#incoming-actions button').count(),3);
+  const inspectExact=bay.locator('#incoming-actions').getByRole('button',{name:'Inspect exact G-code in 3D',exact:true});
+  assert.equal(await inspectExact.count(),1,'Incoming submission exposes its exact archived geometry');
+  assert.equal(await inspectExact.isEnabled(),true);
+  assert.deepEqual(writes,[],'Geometry inspection availability does not authorize printer writes');
   assert.equal(await bay.locator('#incoming-actions .primary').isDisabled(),false);
   const incomingGeometry=await bay.locator('body').evaluate(()=>{
    const root=document.querySelector('main'),panels=['#archive-stage-cards','.incoming-preview','.incoming-review','#incoming-actions .primary'];
