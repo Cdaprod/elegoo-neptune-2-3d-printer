@@ -337,6 +337,22 @@ body.hmi #candidate-panel .candidate-action{flex-shrink:0}
  body.hmi #candidate-panel .candidate-item>img{display:none}
  body.hmi #candidate-panel .candidate-preview-group>button:last-child{padding:4px 6px;font-size:12px}
 }
+
+/* Preserve the original preview/queue split; extra inspection actions must not add a clipped row. */
+body.hmi .incoming-review{gap:5px;overflow-y:auto}
+body.hmi .incoming-review .incoming-actions{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:4px;flex:none}
+body.hmi .incoming-review .incoming-actions button{width:100%;min-width:0;max-width:none;min-height:44px;padding:4px 6px;white-space:normal;overflow-wrap:anywhere;text-align:center}
+body.hmi .incoming-review .incoming-actions .primary{grid-column:3;grid-row:1;text-align:center;font-size:12px}
+body.hmi .incoming-review .incoming-actions button:not(.primary){max-width:none}
+body.hmi .incoming-review .incoming-actions button:only-child{grid-column:1/-1}
+body.hmi .incoming-review-flow:not([hidden]){grid-template-rows:auto minmax(0,1fr) auto;overflow-y:auto}
+body.hmi .review-heading{grid-template-columns:minmax(0,1fr);min-width:0}
+body.hmi .review-inspection label{white-space:normal;min-width:0}
+body.hmi #review-checks:not([hidden]){min-height:0;overflow-y:auto;display:block;align-self:stretch;font-size:11px;line-height:1.35}
+body.hmi .review-footer{min-height:44px;flex-wrap:wrap;align-content:start}
+body.hmi .review-footer #review-readiness{flex:1 1 100%;overflow-wrap:anywhere}
+body.hmi .review-footer #review-back{margin-left:auto}
+body.hmi .review-footer #review-confirm{min-width:0}
 </style><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
 <body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><div id="bay-mode-switch" class="row" aria-label="Manufacturing workspace"><button id="bay-mode-incoming" type="button" aria-pressed="false">Incoming jobs</button><button id="bay-mode-archive" type="button" aria-pressed="true">Archived prints</button><button id="bay-mode-cad" type="button" aria-pressed="false">CAD builds</button><button id="inspection-action" type="button" hidden disabled>Pause for inspection</button><details id="inspection-schedule-menu" hidden><summary>Pause options</summary><div class="schedule-options"><div id="inspection-service-actions" hidden><span class="service-menu-label">TOOLHEAD SERVICE</span><button type="button" data-pause-mode="inspection">Inspect · park</button><button type="button" data-pause-mode="cleaning">Pause + clean</button><button type="button" data-pause-mode="maintenance">Maintenance park</button></div><div id="inspection-layer-actions"><span class="service-menu-label">LAYER CHECKPOINT</span><button id="inspection-next-layer" type="button">After current layer</button><div class="checkpoint-input"><label>Layer <input id="inspection-specific-layer" type="number" min="1" step="1"></label><button id="inspection-set-layer" type="button">Set</button></div><button id="inspection-clear" type="button">Clear scheduled pause</button></div></div></details></div><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
 <form id="login" hidden><input id="token" type="password" autocomplete="current-password" placeholder="Observatory access token" aria-label="Access token"><button>Sign in</button></form>
