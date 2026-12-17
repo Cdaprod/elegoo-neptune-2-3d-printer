@@ -962,9 +962,7 @@ class FabricationArchive:
             ).fetchone()
             if not row or not row["filename"].lower().endswith(".3mf"):
                 raise ValueError("An archived 3MF package is required")
-            db.execute(
-                "INSERT OR IGNORE INTO package_preparations VALUES(?,?)", (sha, now())
-            )
+            db.execute("INSERT OR IGNORE INTO package_preparations VALUES(?,?)", (sha, now()))
         return {"package_sha": sha, "physical_execution": False}
 
     def resolve_preparation(self, sha, plate_id):
@@ -982,7 +980,8 @@ class FabricationArchive:
                 "JOIN artifact_custody c ON c.sha256=a.sha256 "
                 "JOIN artifact_relationships r ON r.parent_sha256=a.sha256 "
                 "WHERE c.artifact_kind='execution_gcode' AND r.child_sha256=? "
-                "AND r.relationship='derived_from'", (sha,)
+                "AND r.relationship='derived_from'",
+                (sha,),
             ).fetchall()
             matches = {
                 (row["sha256"], source["member"])
@@ -1205,9 +1204,7 @@ class FabricationArchive:
             (identity, executable_sha, now(), submission_key, status),
         )
         if plate_source:
-            db.execute(
-                "INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source)
-            )
+            db.execute("INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source))
         return {
             "id": identity,
             "sha256": executable_sha,
