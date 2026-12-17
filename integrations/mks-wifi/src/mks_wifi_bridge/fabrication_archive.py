@@ -885,6 +885,24 @@ class FabricationArchive:
                 "UNION SELECT stage_id FROM stage_execution_claims WHERE execution_id=?)",
                 (execution_id, execution_id),
             )]
+            # Native SD snapshots prove content, not which of several identical
+            # package members the operator intended. Expose only unique lineage.
+            if not plate_sources and row["sha256"] and row["transport"] == "native_sd" and row["evidence"] == "native_sd_verified_snapshot":
+                artifact = db.execute("SELECT metadata FROM fabrication_artifacts WHERE sha256=?", (row["sha256"],)).fetchone()
+                candidates = set()
+                for source in json.loads(artifact[0]).get("slicer_package_sources", []) if artifact else []:
+                    if not isinstance(source, dict):
+                        continue
+                    package, plate, member = source.get("source_sha256"), str(source.get("plate", "")), source.get("member")
+                    if not package or not plate.isascii() or not plate.isdigit() or not member:
+                        continue
+                    relation = db.execute("SELECT 1 FROM artifact_relationships WHERE parent_sha256=? AND child_sha256=? AND relationship='derived_from'", (row["sha256"], package)).fetchone()
+                    if relation:
+                        candidates.add((package, plate, member))
+                if len(candidates) == 1:
+                    package, plate, member = next(iter(candidates))
+                    plate_sources = [{"package_sha": package, "plate_id": plate, "member": member,
+                                      "source_sha256": row["sha256"], "evidence": "unique_verified_snapshot_lineage"}]
         for event in events:
             event["payload"] = json.loads(event["payload"])
         return {

@@ -487,3 +487,16 @@ def test_external_history_import_is_idempotent_and_does_not_guess_artifact(tmp_p
     assert rows[0]["state"] == "failed"
     store.import_execution_history([{**record, "id": "octoprint-43", "started_at": "unknown"}])
     assert len(store.collection("history")["items"]) == 2
+
+
+def test_native_sd_snapshot_does_not_invent_plate_from_filename(tmp_path):
+    store = archive(tmp_path)
+    source = tmp_path / "plate-2.gcode"
+    source.write_text("G90\\nG1 X10")
+    sha = store.ingest(source)
+    with store.db() as db:
+        db.execute("INSERT INTO print_sessions VALUES(?,?,?,?,?,?,?,?)",
+                   ("sd", source.name, "2026-01-01", None, "unknown", None, None, "observed"))
+    store.link_execution("sd", sha, "native_sd_verified_snapshot", "native_sd")
+    assert store.execution_detail("sd")["plate_sources"] == []
+    assert store.stage_again("sd")["physical_execution"] is False
