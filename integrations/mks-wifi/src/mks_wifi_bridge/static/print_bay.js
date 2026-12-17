@@ -486,18 +486,24 @@ function paintCandidates(rows){
    :matched.length+' archived executable(s) · newest first';
   $('clear-candidate-filter').hidden=!packageFilter;
   const host=$('candidate-list');host.replaceChildren();
-  let navigator=$('archive-plate-navigation');
-  if(!navigator){navigator=document.createElement('nav');navigator.id='archive-plate-navigation';navigator.setAttribute('aria-label','Project build plates');navigator.style.cssText='display:flex;gap:8px;overflow-x:auto;align-items:center';host.before(navigator);}
-  navigator.replaceChildren();navigator.hidden=!packageFilter||candidateProject?.sha!==packageFilter;
-  if(!navigator.hidden){
-   const all=document.createElement('button');all.textContent='All plates';all.setAttribute('aria-pressed',String(!plateFilter));all.onclick=()=>{plateFilter='';pages.archive=0;candidateKey='';paintCandidates(rows);};navigator.append(all);
-   for(const plate of candidateProject.plates){
-    const group=document.createElement('div');group.style.cssText='flex:0 0 auto;display:grid;gap:4px';
-    const select=document.createElement('button');select.textContent=(plate.name||'Plate '+plate.id)+' · '+(plate.executables?.length||0)+' sliced';select.setAttribute('aria-pressed',String(plateFilter===String(plate.id)));select.onclick=()=>{plateFilter=String(plate.id);pages.archive=0;candidateKey='';paintCandidates(rows);};group.append(select);
-    if(plate.sha256){const image=document.createElement('img');image.loading='lazy';image.alt='Plate geometry';image.style.cssText='width:100px;height:60px;object-fit:contain';image.src='/api/fabrication/artifacts/'+plate.sha256+'/thumbnail?format=png';image.onerror=()=>image.remove();group.append(image);const inspect=document.createElement('button');inspect.textContent='3D plate';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(plate.sha256,select.textContent)).catch(e=>message(e.message));group.append(inspect);}
-    navigator.append(group);
-   }
+  let browse=$('browse-build-plates');
+  if(!browse){
+   browse=document.createElement('button');browse.id='browse-build-plates';browse.type='button';browse.textContent='Browse build plates';
+   $('clear-candidate-filter').before(browse);
   }
+  browse.hidden=!packageFilter||candidateProject?.sha!==packageFilter;
+  browse.onclick=async()=>{
+   const scope=packageFilter,project=candidateProject;
+   if(!project||project.sha!==scope)return;
+   try{
+    const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+    if(scope!==packageFilter||!archiveActive())return;
+    openProjectPlateViewer(project,plateFilter,id=>{
+     if(scope!==packageFilter||!archiveActive())return;
+     plateFilter=id;pages.archive=0;candidateKey='';paintCandidates(candidateRows||[]);
+    });
+   }catch(error){message(error.message);}
+  };
   const visible=pageItems('archive',hmiMode?matched:matched.slice(0,60));host.style.setProperty('--page-columns',String(Math.max(1,visible.length)));
   if(!matched.length){
    host.append(text('p',packageFilter
