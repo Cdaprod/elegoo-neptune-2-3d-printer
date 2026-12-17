@@ -327,7 +327,8 @@ $('inspection-action').onclick=()=>inspectPrint();
 for(const button of document.querySelectorAll('[data-pause-mode]')){
  button.onclick=()=>{ $('inspection-schedule-menu').open=false;inspectPrint(button.dataset.pauseMode); };
 }
-let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
+let candidatesRefreshing=false, telemetryRefreshing=false;
+let stageRefreshPromise=null,stageRefreshGeneration=0,stageRefreshHealthy=false;
 
 const DIAGNOSTIC_TIMEOUT_MS=10000;
 let reviewDiagnosticGeneration=0,reviewCapabilityError='';
@@ -393,13 +394,13 @@ function paintReview(){
  const controlsAvailable=stageCapabilities?.enabled===true;
  const deliveryAvailable=item.status==='delivered_octoprint_local'||stageSnapshot?.usb_delivery_enabled===true;
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
- const authorized=controlsAvailable&&deliveryAvailable&&validStatus;
+ const authorized=stageRefreshHealthy&&controlsAvailable&&deliveryAvailable&&validStatus;
  $('review-confirm').disabled=monitoring||stageActionInFlight||!checked||!authorized||(wantsInspection&&!inspectionReady);
  $('review-readiness').dataset.tone=authorized&&checked&&!reviewError&&(!wantsInspection||inspectionReady)&&!monitoring?'ready':'warning';
  $('review-confirm').textContent=wantsInspection&&inspectionReady?'Start · inspect after layer '+layer:'Confirm & Start Print';
  $('review-readiness').textContent=monitoring
   ?'Start requested · verify live printer telemetry'
-  :reviewError||(!controlsAvailable
+  :reviewError||(!stageRefreshHealthy?'Queue refresh unavailable · waiting for current inventory':!controlsAvailable
     ?'OctoPrint operator controls are disabled · review remains available'
     :!deliveryAvailable?'OctoPrint delivery is unavailable'
     :!validStatus?'Stage is no longer eligible for starting'
@@ -458,7 +459,7 @@ async function submitReviewedPrint(){
    const delivered=await postStageAction(stageId,'deliver',{confirmation:'DELIVER '+stageId,compatibility_acknowledged:true});
    if(delivered.selected||delivered.print_started)throw Error('Unexpected delivery side effect; inspect printer state');
   }else if(status!=='delivered_octoprint_local')throw Error('Submission no longer eligible for physical start');
-  if(!reviewStage()||reviewStage().id!==stageId||reviewStage().sha256!==sha)throw Error('Submission changed before start');
+  if(!stageRefreshHealthy||!reviewStage()||reviewStage().id!==stageId||reviewStage().sha256!==sha)throw Error('Submission changed before start');
   await postStageAction(stageId,'start',{confirmation:'START '+stageId,
    inspection:{enabled,after_layer:afterLayer}});
   reviewStep='monitoring';
@@ -469,7 +470,7 @@ async function submitReviewedPrint(){
  }finally{
   stageActionInFlight=false;archiveStageKey='';
   paintReview();
-  await refreshArchiveStages();
+  await refreshArchiveStages({fresh:true});
  }
 }
 $('review-back').onclick=closeReview;
@@ -574,28 +575,37 @@ function paintCandidates(rows){
   }
   if(!hmiMode&&matched.length>60)host.append(text('p','Showing 60 of '+matched.length+' matches. Refine the search to find an older exact artifact.'));
 }
-async function refreshArchiveStages(){
- if(!archiveActive()||stagesRefreshing)return;
- stagesRefreshing=true;
- try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;throw Error('Operator authentication required');}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
-  $('login').hidden=true;
+function refreshArchiveStages({fresh=false}={}){
+ if(!archiveActive())return Promise.resolve();
+ if(stageRefreshPromise&&!fresh)return stageRefreshPromise;
+ const generation=++stageRefreshGeneration;
+ const current=()=>generation===stageRefreshGeneration&&archiveActive();
+ const task=readArchiveStages(current);
+ stageRefreshPromise=task;
+ return task.finally(()=>{if(stageRefreshPromise===task)stageRefreshPromise=null;});
+}
+async function readArchiveStages(current){
+ try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){if(current())$('login').hidden=false;throw Error('Operator authentication required');}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
   const data=await response.json();
-  if(!archiveActive())return;
+  if(!current())return;
+  $('login').hidden=true;
   const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  const capabilities=await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(!current())return;
   pendingStages=items;
   const error=$('archive-error');error.hidden=true;error.textContent='';
-  const capabilities=await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
-  if(!archiveActive())return;
+  stageRefreshHealthy=true;
   stageSnapshot={...data,items};stageCapabilities=capabilities;paintInspection();
   renderArchiveStages(stageSnapshot,stageCapabilities);
  }catch(error){
+  if(!current())return;
   const health=$('archive-error');health.hidden=false;
   health.textContent='Unable to refresh pending submissions: '+error.message+' · Retrying automatically';
-  archiveStageKey='';stageSnapshot=null;stageCapabilities=null;paintInspection();
+  archiveStageKey='';stageRefreshHealthy=false;stageCapabilities=null;paintInspection();
   $('archive-stage-panel').hidden=false;
   paintReview();
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button'))button.disabled=true;
- }finally{stagesRefreshing=false;}
+ }
 }
 async function choosePreparedPlate(item){
  const sha=item.package_sha,identity=item.id;
@@ -613,8 +623,8 @@ async function choosePreparedPlate(item){
     if(!response.ok)throw Error(body.detail||'Plate preparation rejected');
     closePlateViewer();
     selectedStageId=body.id;archiveStageKey='';
-    await refreshArchiveStages();
-    const stage=stageSnapshot?.items?.find(s=>s.id===body.id&&s.sha256===body.sha256);
+    await refreshArchiveStages({fresh:true});
+    const stage=stageRefreshHealthy&&stageSnapshot?.items?.find(s=>s.id===body.id&&s.sha256===body.sha256);
     if(!stage)throw Error('Exact stage not yet visible; refresh incoming jobs');
     openReview(stage);
    }catch(error){message(error.message);}
@@ -713,7 +723,7 @@ function renderArchiveStages(data,capabilities){
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button')){
    const handler=button.onclick;
    button.disabled=button.disabled||stageActionInFlight;
-   button.onclick=async()=>{if(stageActionInFlight||!stageSnapshot)return;stageActionInFlight=true;try{await handler();}finally{stageActionInFlight=false;archiveStageKey='';refreshArchiveStages();}};
+   button.onclick=async()=>{if(stageActionInFlight||!stageSnapshot||!stageRefreshHealthy)return;stageActionInFlight=true;try{await handler();}finally{stageActionInFlight=false;archiveStageKey='';refreshArchiveStages({fresh:true});}};
   }
 }
 function paintLiveJob(snapshot){
