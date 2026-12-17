@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {plateSelection,matchingSources,fetchPlateInventory} from '/static/fabrication_plate_state.js';
+import {closePlateViewer} from '/static/fabrication_plate_viewer.js';
 import {preparationState} from '/static/print_bay_state.js';
 import {OrbitControls} from '/static/vendor/OrbitControls.js';
 const $ = id => document.getElementById(id);
@@ -50,7 +51,7 @@ function setBayMode(mode){
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
  if(mode==='cad'){inspectionSnapshot=null;paintInspection();}
  if(mode!=='incoming'){reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();}
- if(mode==='cad'){renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();if(mode==='archive')refreshExecutableCandidates();}
+ if(mode==='cad'){closePlateViewer();renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();if(mode==='archive')refreshExecutableCandidates();}
 }
 window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==window.parent)return;
@@ -456,9 +457,9 @@ async function refreshExecutableCandidates(){
   const data=await response.json(), rows=data.items||[];
   if(!archiveActive()||(hmiMode&&document.body.dataset.workspace!=='archive'))return;
   if(scope!==packageFilter)return;
-  if(scope&&candidateProject?.sha!==scope){
+  if(scope){
    const project=await fetchPlateInventory(plateSelection(scope)).catch(()=>null);
-   if(scope!==packageFilter)return;
+   if(scope!==packageFilter||!archiveActive())return;
    candidateProject=project?{sha:scope,plates:project.plates||[]}:null;
   }
   candidateRows=rows;paintCandidates(rows);
@@ -467,7 +468,7 @@ async function refreshExecutableCandidates(){
 function paintCandidates(rows){
   const query=($('candidate-query').value||'').trim().toLowerCase();
   if(!archiveActive()||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
-  const nextKey=JSON.stringify([rows,packageFilter,plateFilter,query,pages.archive,pendingStages.map(stage=>[stage.sha256,stage.status])]);
+  const nextKey=JSON.stringify([rows,candidateProject,packageFilter,plateFilter,query,pages.archive,pendingStages.map(stage=>[stage.sha256,stage.status])]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
   const selection=plateSelection(packageFilter,plateFilter);
@@ -651,7 +652,7 @@ async function refreshLiveJob(){
 }
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 $('candidate-query').oninput=()=>{pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
-$('clear-candidate-filter').onclick=()=>{packageFilter='';plateFilter='';pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
+$('clear-candidate-filter').onclick=()=>{packageFilter='';plateFilter='';candidateRows=null;candidateProject=null;closePlateViewer();pages.archive=0;candidateKey='';$('candidate-list').replaceChildren();refreshExecutableCandidates();};
 $('bay-mode-incoming').onclick=()=>setBayMode('incoming');
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');

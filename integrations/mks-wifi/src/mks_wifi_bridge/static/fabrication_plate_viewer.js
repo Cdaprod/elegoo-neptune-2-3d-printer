@@ -3,7 +3,7 @@ let active=null;
 export function closePlateViewer(){
   if(!active)return;
   const current=active;active=null;
-  current.abort.abort();current.viewer?.dispose();current.dialog.remove();
+  current.abort.abort();try{current.viewer?.dispose();}finally{current.dialog.remove();current.trigger?.focus?.();}
 }
 export async function openPlateViewer(sha,label){
   if(!/^[0-9a-f]{64}$/.test(sha))throw Error('Invalid geometry identity');
@@ -14,13 +14,15 @@ export async function openPlateViewer(sha,label){
   const close=document.createElement('button');close.textContent='Close';close.onclick=closePlateViewer;
   const host=document.createElement('div');host.style.cssText='height:min(62vh,480px);width:100%';host.textContent='Loading exact geometry…';
   dialog.append(title,close,host);document.body.append(dialog);
-  const current={dialog,abort:new AbortController(),viewer:null};active=current;
+  const current={dialog,abort:new AbortController(),viewer:null,trigger:document.activeElement};active=current;
   dialog.addEventListener('cancel',e=>{e.preventDefault();closePlateViewer();});
-  dialog.showModal();
+  dialog.addEventListener('close',()=>{if(active===current)closePlateViewer();});
   try{
+    dialog.showModal();
     const response=await fetch('/api/fabrication/artifacts/'+sha+'/geometry',{credentials:'same-origin',signal:current.abort.signal});
     if(!response.ok)throw Error('Geometry unavailable ('+response.status+')');
     const model=await response.json();
+    if(active!==current||current.abort.signal.aborted)return;
     const {mountViewer}=await import('/static/hmi_model_viewer.js');
     if(active!==current)return;
     current.viewer=mountViewer(host,model);
