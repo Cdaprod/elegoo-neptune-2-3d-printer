@@ -719,7 +719,7 @@ function bindControls() {
     applyHistoryProgress();
   });
   el("twin-history-speed")?.addEventListener("change", (event) => { speed = Number(event.target.value) || 1; });
-  el("twin-history-select")?.addEventListener("change", () => { historyPlayback = null; updateHistoryAvailability(); });
+  el("twin-history-select")?.addEventListener("change", () => { historyPlayback = null; el("twin-history-plate")?.replaceChildren(); updateHistoryAvailability(); });
   el("twin-history-time")?.addEventListener("input", (event) => {
     playing = false;
     historyOffsetMs = Number(event.target.value) || 0;
@@ -830,6 +830,19 @@ async function loadHistorySession() {
     session.retained_from_at = session.samples[0]?.observed_at || session.started_at;
     if (!session.samples.length) throw new Error("This session has no usable MKS progress samples.");
     historyPlayback = session;
+    const detail = await fetch('/api/fabrication/executions/'+encodeURIComponent(id)+'/detail',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
+    if(select.value!==id)return;
+    let platePanel=el('twin-history-plate');
+    if(!platePanel&&note){platePanel=document.createElement('div');platePanel.id='twin-history-plate';note.after(platePanel);}
+    if(platePanel){
+      platePanel.replaceChildren();
+      for(const source of detail?.plate_sources||[]){
+        const button=document.createElement('button');button.type='button';
+        button.textContent='Inspect recorded plate '+source.plate_id;
+        button.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(source.source_sha256,button.textContent)).catch(error=>{if(note)note.textContent=error.message;});
+        platePanel.append(button);
+      }
+    }
     if (!program || normalizedName(program.filename) !== normalizedName(session.file_name)) {
       if (note) note.textContent = `Select the matching G-code file “${session.file_name}” in Offline G-code Simulation first. It is used only to reconstruct a planned path and is never sent to the printer.`;
       return;
