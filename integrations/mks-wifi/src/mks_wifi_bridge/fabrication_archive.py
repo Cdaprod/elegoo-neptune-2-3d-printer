@@ -890,7 +890,8 @@ class FabricationArchive:
                 for item in db.execute(
                     "SELECT p.package_sha,p.plate_id,p.member,s.sha256 AS source_sha256 "
                     "FROM stage_plate_sources p JOIN artifact_stages s ON s.id=p.stage_id "
-                    "WHERE p.stage_id IN (SELECT stage_id FROM stage_inspection WHERE execution_id=? "
+                    "WHERE p.stage_id IN ("
+                    "SELECT stage_id FROM stage_inspection WHERE execution_id=? "
                     "UNION SELECT stage_id FROM stage_execution_claims WHERE execution_id=?)",
                     (execution_id, execution_id),
                 )
