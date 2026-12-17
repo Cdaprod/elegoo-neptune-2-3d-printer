@@ -14,6 +14,7 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   const executable='a'.repeat(64),packageSha='b'.repeat(64),legacy='c'.repeat(64);
   const filename='Neptune 2(V010_printed_parts.3mf)_0.2.gcode';
   let failStageRefresh=false, emptyQueue=false, controlsEnabled=false;
+  let layerMode='valid', thumbnailRequests=0;
   const stages=[
    {id:'1'.repeat(32),sha256:executable,filename,created_at:'2026-12-01T19:00:00Z',status:'staged_requires_compatibility_confirmation',slicer_submission_key:'orca:'+packageSha+':'+executable},
    {id:'2'.repeat(32),sha256:legacy,filename:'Legacy.gcode',created_at:'2026-11-30T19:00:00Z',status:'delivered_octoprint_local'},
@@ -23,8 +24,8 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    :route.fulfill({json:{items:emptyQueue?[]:stages,usb_delivery_enabled:true}}));
   await page.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:controlsEnabled}}));
   await page.route('**/api/fabrication/inspection/capabilities',route=>route.fulfill({json:{scheduled_pause:false,automatic_parking:false}}));
-  await page.route('**/api/fabrication/artifacts/*/layers',route=>route.fulfill({json:{layer_count:366,scheme:'orca'}}));
-  await page.route('**/api/fabrication/artifacts/*/thumbnail',route=>route.fulfill({status:404,body:'No preview'}));
+  await page.route('**/api/fabrication/artifacts/*/layers',route=>layerMode==='stall'?new Promise(resolve=>setTimeout(()=>{route.abort().catch(()=>{}).finally(resolve);},15000)):route.fulfill({json:{layer_count:layerMode==='invalid'?0:366,scheme:'orca'}}));
+  await page.route('**/api/fabrication/artifacts/*/thumbnail',route=>{thumbnailRequests++;return route.fulfill({status:404,body:'No preview'});});
   await page.route('**/api/fabrication/library/executables',route=>route.fulfill({json:{items:[
    {sha256:executable,filename,ingested_at:'2026-12-01T19:00:00Z',source_packages:[{source_sha256:packageSha,plate:'1'}]},
    {sha256:legacy,filename:'Legacy.gcode',ingested_at:'2026-11-30T19:00:00Z',source_packages:[]}
@@ -70,12 +71,17 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    assert.ok(part.left>=incomingGeometry.root.left-3&&part.right<=incomingGeometry.root.right+3&&part.top>=incomingGeometry.root.top-3&&part.bottom<=incomingGeometry.root.bottom+3,
     'Incoming control clipped: '+JSON.stringify(part));
   }
+  const previewCount=thumbnailRequests;
+  await page.waitForTimeout(4500);
+  assert.equal(thumbnailRequests,previewCount,'Polling must not restart a settled preview');
+  layerMode='invalid';
   // Review is an actual in-HMI transition, regardless of OctoPrint control readiness.
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
   assert.match(await bay.locator('#review-title').innerText(),/V010/);
   assert.equal(await bay.locator('#review-inspection-enabled').isChecked(),true);
-  assert.equal(await bay.locator('[data-review-check]').count(),0);
+  assert.equal(await bay.locator('[data-review-check]').count(),4);
+  assert.equal(await bay.locator('.incoming-preview').isVisible(),false);
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Review does not bypass disabled execution controls');
   const reviewGeometry=await bay.locator('body').evaluate(()=>{
@@ -96,9 +102,16 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    const fs=require('node:fs');fs.mkdirSync(process.env.HMI_SCREENSHOT_DIR,{recursive:true});
    await page.screenshot({path:process.env.HMI_SCREENSHOT_DIR+'/hmi-print-review-1280x400.png'});
   }
+  await bay.locator('#review-inspection-status').filter({hasText:'Invalid layer count'}).waitFor();
   assert.deepEqual(writes,[],'Review and inspection selection must not contact the printer');
   await bay.locator('#review-back').click();
   await bay.locator('#incoming-selection[data-step="selection"]').waitFor();
+  layerMode='stall';
+  await bay.locator('#incoming-actions .primary').click();
+  await bay.locator('#review-inspection-status').filter({hasText:'Timed out after 10 seconds'}).waitFor({timeout:13000});
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
+  await bay.locator('#review-back').click();
+  layerMode='valid';
   if(await bay.locator('#archive-stage-cards .incoming-queue-item').count()<2){
    await bay.locator('#incoming-next').click();
    await bay.locator('#archive-stage-cards .incoming-queue-item').first().click();
@@ -175,6 +188,8 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
   await bay.locator('#review-inspection-enabled').uncheck();
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Physical readiness is required');
+  for(const check of await bay.locator('[data-review-check]').all())await check.check();
   await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   controlsEnabled=false;
   await bay.locator('#review-confirm:disabled').waitFor({timeout:12000});
@@ -230,6 +245,8 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
   await bay.locator('#review-inspection-enabled').uncheck();
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Physical readiness is required');
+  for(const check of await bay.locator('[data-review-check]').all())await check.check();
   await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   assert.deepEqual(stageWrites,[],'Readiness acknowledgment alone must not start printing');
   page.once('dialog',dialog=>dialog.accept());
