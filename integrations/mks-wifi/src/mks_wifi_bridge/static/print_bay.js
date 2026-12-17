@@ -327,6 +327,23 @@ for(const button of document.querySelectorAll('[data-pause-mode]')){
 }
 let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
 
+const DIAGNOSTIC_TIMEOUT_MS=10000;
+let reviewDiagnosticGeneration=0,reviewCapabilityError='';
+let previewIdentity='',previewTimer=null;
+async function boundedDiagnostic(url){
+ const controller=new AbortController();
+ let timer;
+ try{
+  return await Promise.race([
+   (async()=>{
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    return await response.json();
+   })(),
+   new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error('Timed out after 10 seconds'));controller.abort();},DIAGNOSTIC_TIMEOUT_MS);})
+  ]);
+ }finally{clearTimeout(timer);}
+}
 function reviewStage(){
  return stageSnapshot?.items?.find(item=>item.id===reviewStageId&&item.sha256===reviewStageSha);
 }
@@ -351,9 +368,9 @@ function paintReview(){
  const inspectionReady=inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
  $('review-inspection-status').textContent=!wantsInspection
   ?reviewLayerMetadata?.layer_count===1?'Single layer · finish normally':'Uninterrupted print'
-  :reviewLayerError||
+  :reviewLayerError||reviewCapabilityError||
   (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
-   !inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
+   !inspectionCapability?'Checking inspection capability…':!inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
  $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
  const monitoring=reviewStep==='monitoring';
  $('review-checks').hidden=monitoring;
@@ -382,25 +399,27 @@ function paintReview(){
 function openReview(item){
  if(!item||!['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status))return;
  reviewStageId=item.id;reviewStageSha=item.sha256;reviewStep='review';reviewError='';
- inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';
+ inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';
  $('review-inspection-enabled').checked=true;$('review-inspection-mode').value='first';$('review-inspection-layer').value='1';
  selectedStageId=item.id;resetReviewChecks();
  archiveStageKey='';
  renderArchiveStages(stageSnapshot,stageCapabilities);
- Promise.all([
-  fetch('/api/fabrication/inspection/capabilities',{credentials:'same-origin',cache:'no-store'}),
-  fetch('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers',{credentials:'same-origin',cache:'no-store'})
- ]).then(async ([capabilities,layers])=>{
-  const cap=await capabilities.json(),meta=await layers.json();
-  if(reviewStageId!==item.id||reviewStageSha!==item.sha256)return;
-  inspectionCapability=capabilities.ok?cap:null;
-  reviewLayerMetadata=layers.ok?meta:null;
-  reviewLayerError=layers.ok?'':meta.detail||'Layer metadata unavailable';
-  if(layers.ok&&meta.layer_count===1)$('review-inspection-enabled').checked=false;
-  $('review-inspection-layer').max=String(Math.max(1,(meta.layer_count||1)-1));paintReview();
- }).catch(()=>{if(reviewStageId===item.id){reviewLayerError='Layer metadata unavailable';paintReview();}});
+ const generation=++reviewDiagnosticGeneration;
+ const current=()=>generation===reviewDiagnosticGeneration&&reviewStageId===item.id&&reviewStageSha===item.sha256;
+ boundedDiagnostic('/api/fabrication/inspection/capabilities').then(cap=>{
+  if(current()){inspectionCapability=cap;paintReview();}
+ }).catch(error=>{if(current()){inspectionCapability=null;reviewCapabilityError='Inspection capability: '+error.message;paintReview();}});
+ boundedDiagnostic('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers').then(meta=>{
+  if(!current())return;
+  if(!Number.isInteger(meta.layer_count)||meta.layer_count<1)throw Error('Invalid layer count');
+  reviewLayerMetadata=meta;
+  if(meta.layer_count===1)$('review-inspection-enabled').checked=false;
+  $('review-inspection-layer').max=String(Math.max(1,meta.layer_count-1));paintReview();
+ }).catch(error=>{if(current()){reviewLayerError='Layer metadata: '+error.message;paintReview();}});
+
 }
 function closeReview(){
+ ++reviewDiagnosticGeneration;
  reviewStageId='';reviewStageSha='';reviewStep='selection';reviewError='';
  resetReviewChecks();
  archiveStageKey='';
@@ -610,13 +629,18 @@ function renderArchiveStages(data,capabilities){
   const selected=items.find(item=>item.id===selectedStageId);
   selectedHost.hidden=false;
   const caption=$('incoming-preview-caption');
-  selectedImage.hidden=true;selectedImage.removeAttribute('src');
+  const nextPreviewIdentity=selected&&selected.status!=='package_preparation'?selected.id+':'+selected.sha256:'';
+  const previewChanged=nextPreviewIdentity!==previewIdentity;
+  if(previewChanged||!nextPreviewIdentity){
+   clearTimeout(previewTimer);selectedImage.onload=null;selectedImage.onerror=null;
+   selectedImage.hidden=true;selectedImage.removeAttribute('src');previewIdentity=nextPreviewIdentity;
+  }
   selectedTitle.textContent=selected?.filename||'No incoming submission';
   selectedTitle.title=selected?.filename||'';
   selectedStatus.textContent=selected?selected.status.replaceAll('_',' ')+' · G-code '+selected.sha256.slice(0,12):'Send a sliced plate from OrcaSlicer';
   selectedProvenance.textContent='Source 3MF relationship unverified';
   selectedProvenance.title='';
-  caption.textContent='Waiting for an executable preview';
+  if(previewChanged||!nextPreviewIdentity)caption.textContent='Waiting for an executable preview';
   if(selected?.status==='package_preparation'){
    selectedStatus.textContent='Incoming preparation · build plate not selected';
    selectedProvenance.textContent='Exact 3MF · '+selected.package_sha.slice(0,16);
@@ -627,10 +651,23 @@ function renderArchiveStages(data,capabilities){
    const packageSha=selected.package_sha||(match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null);
    selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16)+(selected.plate_id?' · Plate '+selected.plate_id:''):'Source 3MF relationship unverified';
    selectedProvenance.title=packageSha||'No verified source package for this submission';
-   caption.textContent='Loading exact G-code deposition preview…';
-   selectedImage.onload=()=>{selectedImage.hidden=false;caption.textContent='G-code deposition approximation · not CAD geometry';};
-   selectedImage.onerror=()=>{selectedImage.hidden=true;caption.textContent='Preview unavailable · original retained';};
-   selectedImage.src='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail';
+   if(previewChanged){
+    const identity=nextPreviewIdentity;
+    let settled=false;
+    const finish=(ok,detail)=>{
+     if(settled||previewIdentity!==identity)return;
+     settled=true;clearTimeout(previewTimer);
+     selectedImage.onload=null;selectedImage.onerror=null;
+     selectedImage.hidden=!ok;
+     if(!ok)selectedImage.removeAttribute('src');
+     caption.textContent=detail;
+    };
+    caption.textContent='Loading exact G-code deposition preview…';
+    selectedImage.onload=()=>finish(true,'G-code deposition approximation · not CAD geometry');
+    selectedImage.onerror=()=>finish(false,'Preview unavailable · original retained');
+    previewTimer=setTimeout(()=>finish(false,'Preview timed out after 10 seconds · original retained'),DIAGNOSTIC_TIMEOUT_MS);
+    selectedImage.src='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail';
+   }
    const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect exact G-code in 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(selected.sha256,selected.filename)).catch(e=>message(e.message));selectedActions.append(inspect);
   }
   // Keep the selected job's review actions available even when its queue page changes.
