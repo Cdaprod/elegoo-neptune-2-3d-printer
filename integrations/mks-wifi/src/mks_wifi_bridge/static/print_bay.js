@@ -51,7 +51,7 @@ function setBayMode(mode){
  $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
  if(mode==='cad'){inspectionSnapshot=null;paintInspection();}
- if(mode!=='incoming')resetReviewSession();
+ if(mode!=='incoming'){++preparationGeneration;pendingPreparedStage=null;closePlateViewer();resetReviewSession();}
  if(mode==='cad'){closePlateViewer();renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();if(mode==='archive')refreshExecutableCandidates();}
 }
 window.addEventListener('message',event=>{
@@ -218,6 +218,8 @@ let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[];
 let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
+let preparationGeneration=0,pendingPreparedStage=null;
+const preparedPlateChoices=new Map();
 let reviewStageId='',reviewStageSha='',reviewStep='selection',reviewError='';
 let inspectionCapability=null,reviewLayerMetadata=null,reviewLayerError='';
 let lastParentTelemetry=0;
@@ -609,33 +611,40 @@ async function readArchiveStages(current){
 }
 async function choosePreparedPlate(item){
  const sha=item.package_sha,identity=item.id;
+ const generation=++preparationGeneration;
+ const current=()=>generation===preparationGeneration&&selectedStageId===identity&&archiveActive()&&(!hmiMode||document.body.dataset.workspace==='incoming');
  try{
   const inventory=await fetchPlateInventory(plateSelection(sha));
   const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
-  if(selectedStageId!==identity||!archiveActive())return;
-  openProjectPlateViewer({sha,name:item.filename,plates:inventory.plates},'',async id=>{
-   if(selectedStageId!==identity||!archiveActive()||stageActionInFlight)return;
+  if(!current())return;
+  openProjectPlateViewer({sha,name:item.filename,plates:inventory.plates},preparedPlateChoices.get(sha)||'',async id=>{
+   if(!current()||stageActionInFlight||!stageRefreshHealthy||!stageSnapshot?.preparations?.some(p=>p.package_sha===sha))return;
    const selection=plateSelection(sha,id);if(!selection?.plateId)return;
+   preparedPlateChoices.set(sha,selection.plateId);
    stageActionInFlight=true;
    try{
     const response=await fetch('/api/fabrication/slicer-projects/'+sha+'/prepare/'+encodeURIComponent(selection.plateId),{method:'POST',credentials:'same-origin'});
     const body=await response.json();
     if(!response.ok)throw Error(body.detail||'Plate preparation rejected');
+    if(!body.id||!/^[0-9a-f]{64}$/.test(body.sha256))throw Error('Invalid prepared stage identity');
+    pendingPreparedStage={id:body.id,sha256:body.sha256,packageSha:sha,plateId:selection.plateId};
     closePlateViewer();
     selectedStageId=body.id;archiveStageKey='';
     await refreshArchiveStages({fresh:true});
-    const stage=stageRefreshHealthy&&stageSnapshot?.items?.find(s=>s.id===body.id&&s.sha256===body.sha256);
-    if(!stage)throw Error('Exact stage not yet visible; refresh incoming jobs');
-    openReview(stage);
+    if(pendingPreparedStage)message('Plate prepared · waiting for exact stage inventory');
    }catch(error){message(error.message);}
-   finally{stageActionInFlight=false;paintReview();}
+   finally{stageActionInFlight=false;archiveStageKey='';if(stageSnapshot&&stageRefreshHealthy)renderArchiveStages(stageSnapshot,stageCapabilities);else paintReview();}
   });
  }catch(error){message(error.message);}
 }
 function renderArchiveStages(data,capabilities){
   const preparations=(data.preparations||[]).map(p=>({...p,id:'prepare:'+p.package_sha,sha256:p.package_sha,status:'package_preparation'}));
   const items=[...preparations,...(data.items||[])];
-  if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
+  if(pendingPreparedStage&&selectedStageId===pendingPreparedStage.id){
+   const expected=pendingPreparedStage;
+   const exact=items.find(item=>item.id===expected.id&&item.sha256===expected.sha256&&item.package_sha===expected.packageSha&&String(item.plate_id)===String(expected.plateId));
+   if(exact&&stageRefreshHealthy&&!stageActionInFlight){pendingPreparedStage=null;openReview(exact);return;}
+  }else if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
   if(reviewStageId&&!items.some(item=>item.id===reviewStageId&&item.sha256===reviewStageSha))resetReviewSession();
   const key=JSON.stringify([data,capabilities?.enabled===true,selectedStageId,stageActionInFlight,reviewStageId,reviewStep]);
   if(key===archiveStageKey){paintReview();return;}archiveStageKey=key;
@@ -655,7 +664,7 @@ function renderArchiveStages(data,capabilities){
    clearTimeout(previewTimer);selectedImage.onload=null;selectedImage.onerror=null;
    selectedImage.hidden=true;selectedImage.removeAttribute('src');previewIdentity=nextPreviewIdentity;
   }
-  selectedTitle.textContent=selected?.filename||'No incoming submission';
+  selectedTitle.textContent=selected?.filename||(pendingPreparedStage?'Waiting for prepared plate':'No incoming submission');
   selectedTitle.title=selected?.filename||'';
   selectedStatus.textContent=selected?selected.status.replaceAll('_',' ')+' · G-code '+selected.sha256.slice(0,12):'Send a sliced plate from OrcaSlicer';
   selectedProvenance.textContent='Source 3MF relationship unverified';
@@ -714,7 +723,7 @@ function renderArchiveStages(data,capabilities){
     const entry=text('button','');entry.append(text('strong',item.filename),text('small',item.status.replaceAll('_',' ')));entry.type='button';entry.className='incoming-queue-item';entry.dataset.stageId=item.id;
     entry.setAttribute('aria-pressed',String(item.id===selectedStageId));
     entry.title=item.status.replaceAll('_',' ')+' · '+item.filename;
-    entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;resetReviewSession();selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};
+    entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;++preparationGeneration;pendingPreparedStage=null;closePlateViewer();resetReviewSession();selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};
     if(visibleIds.has(item.id))$('archive-stage-cards').append(entry);
     if(item.id===selectedStageId)selectedActions.append(...Array.from(card.querySelectorAll('button')).sort((a,b)=>Number(b.classList.contains('primary'))-Number(a.classList.contains('primary'))));
    }else $('archive-stage-cards').append(card);
