@@ -505,7 +505,9 @@ function paintCandidates(rows){
      archiveStageKey='';await refreshArchiveStages();
     }catch(error){message(error.message);}finally{card.disabled=false;}
    };
-   card.append(label,action);host.append(card);
+   card.append(label,action);
+   const wrapper=document.createElement('div');wrapper.className='candidate-preview-group';wrapper.append(card);
+   const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(item.sha256,item.filename+(source?' · Plate '+source.plate:''))).catch(e=>message(e.message));wrapper.append(inspect);host.append(wrapper);
   }
   if(!hmiMode&&matched.length>60)host.append(text('p','Showing 60 of '+matched.length+' matches. Refine the search to find an older exact artifact.'));
 }
@@ -565,6 +567,7 @@ function renderArchiveStages(data,capabilities){
    selectedImage.onload=()=>{selectedImage.hidden=false;caption.textContent='G-code deposition approximation · not CAD geometry';};
    selectedImage.onerror=()=>{selectedImage.hidden=true;caption.textContent='Preview unavailable · original retained';};
    selectedImage.src='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail';
+   const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect exact G-code in 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(selected.sha256,selected.filename)).catch(e=>message(e.message));selectedActions.append(inspect);
   }
   // Keep the selected job's review actions available even when its queue page changes.
   const visible=pageItems('incoming',items);
