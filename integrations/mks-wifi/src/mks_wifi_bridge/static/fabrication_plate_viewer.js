@@ -1,12 +1,20 @@
 // Shared, on-demand archived geometry inspector. One live viewer per document.
-let active=null;
+let active = null;
 export function closePlateViewer(){
   if(!active)return;
-  const current=active;active=null;
-  current.abort.abort();try{current.viewer?.dispose();}finally{current.dialog.remove();current.trigger?.focus?.();window.dispatchEvent(new CustomEvent("neptune:plate-viewer",{detail:{open:false}}));}
+  const current = active;
+  active = null;
+  current.abort.abort();
+  try {
+    current.viewer?.dispose();
+  } finally {
+    current.dialog.remove();
+    current.trigger?.focus?.();
+    window.dispatchEvent(new CustomEvent('neptune:plate-viewer', { detail: { open: false } }));
+  }
 }
 export async function openPlateViewer(sha,label){
-  if(!/^[0-9a-f]{64}$/.test(sha))throw Error('Invalid geometry identity');
+  if(!/^[0-9a-f]{64}$/.test(sha))throw new Error('Invalid geometry identity');
   closePlateViewer();
   const dialog=document.createElement('dialog');
   dialog.style.cssText='width:min(90vw,900px);max-height:90vh;background:#0a1928;color:white;border:1px solid #4b7f9d;padding:12px';
@@ -21,11 +29,11 @@ export async function openPlateViewer(sha,label){
     dialog.showModal();
     window.dispatchEvent(new CustomEvent("neptune:plate-viewer",{detail:{open:true}}));
     const response=await fetch('/api/fabrication/artifacts/'+sha+'/geometry',{credentials:'same-origin',signal:current.abort.signal});
-    if(!response.ok)throw Error('Geometry unavailable ('+response.status+')');
+    if(!response.ok)throw new Error('Geometry unavailable ('+response.status+')');
     const model=await response.json();
     if(active!==current||current.abort.signal.aborted)return;
     const {mountViewer}=await import('/static/hmi_model_viewer.js');
-    if(active!==current)return;
+    if (active !== current || current.abort.signal.aborted) return;
     current.viewer=mountViewer(host,model);
     await current.viewer.ready;
   }catch(error){
@@ -35,5 +43,5 @@ export async function openPlateViewer(sha,label){
 document.addEventListener('visibilitychange',()=>{if(document.hidden)closePlateViewer();});
 window.addEventListener('pagehide',closePlateViewer);
 window.addEventListener('message',event=>{
-  if(event.origin===location.origin&&event.source===window.parent&&event.data?.active===false)closePlateViewer();
+  if(event.origin===location.origin&&event.source===window.parent&&event.data?.type==='neptune:presentation'&&event.data.active===false)closePlateViewer();
 });
