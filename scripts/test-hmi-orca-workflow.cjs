@@ -81,6 +81,26 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   assert.match(await bay.locator('#review-title').innerText(),/V010/);
   assert.equal(await bay.locator('#review-inspection-enabled').isChecked(),true);
   assert.equal(await bay.locator('[data-review-check]').count(),4);
+  const visualChecks=await bay.locator('#review-checks .review-check').evaluateAll(labels=>labels.map(label=>{
+   const art=getComputedStyle(label,'::before');
+   const style=getComputedStyle(label);
+   return {visual:label.dataset.visual,check:label.querySelector('input').dataset.reviewCheck,
+    mask:art.maskImage,artHeight:parseFloat(art.height),artRow:art.gridRowStart,
+    borderRadius:style.borderRadius,checkRow:getComputedStyle(label.querySelector('input')).gridRowStart};
+  }));
+  assert.deepEqual(visualChecks.map(item=>item.visual),['plate','filament','settings','supervision']);
+  for(const item of visualChecks){
+   assert.equal(item.visual,item.check);
+   assert.match(item.mask,/data:image/);
+   assert.ok(item.artHeight>=38,'Readiness illustration must have visible height');
+   assert.equal(item.artRow,'1');
+   assert.equal(item.checkRow,'2');
+   assert.equal(item.borderRadius,'0px','Readiness region must not become separate cards');
+  }
+  const firstCheck=bay.locator('[data-review-check="plate"]');
+  await firstCheck.check();
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Partial readiness cannot enable execution');
+  await firstCheck.uncheck();
   assert.equal(await bay.locator('.incoming-preview').isVisible(),false);
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Review does not bypass disabled execution controls');
