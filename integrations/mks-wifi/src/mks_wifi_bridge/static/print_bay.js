@@ -357,9 +357,8 @@ function paintReview(){
  $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
  const monitoring=reviewStep==='monitoring';
  $('review-checks').hidden=monitoring;
- $('review-checks').textContent=wantsInspection
-  ?'The complete original G-code remains archived. A scheduled checkpoint pauses after the selected layer and waits for your Resume or Cancel action.'
-  :'This job will print continuously. Pause, Resume and Cancel remain available during execution.';
+ const checks=[...document.querySelectorAll('[data-review-check]')];
+ const checked=checks.length===4&&checks.every(input=>input.checked);
  $('review-monitor').hidden=!monitoring;
  $('review-confirm').hidden=monitoring;
  $('review-back').textContent=monitoring?'Back to queue':'Back to selection';
@@ -367,8 +366,8 @@ function paintReview(){
  const deliveryAvailable=item.status==='delivered_octoprint_local'||stageSnapshot?.usb_delivery_enabled===true;
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
  const authorized=controlsAvailable&&deliveryAvailable&&validStatus;
- $('review-confirm').disabled=monitoring||stageActionInFlight||!authorized||(wantsInspection&&!inspectionReady);
- $('review-readiness').dataset.tone=authorized&&!reviewError&&(!wantsInspection||inspectionReady)&&!monitoring?'ready':'warning';
+ $('review-confirm').disabled=monitoring||stageActionInFlight||!checked||!authorized||(wantsInspection&&!inspectionReady);
+ $('review-readiness').dataset.tone=authorized&&checked&&!reviewError&&(!wantsInspection||inspectionReady)&&!monitoring?'ready':'warning';
  $('review-confirm').textContent=wantsInspection&&inspectionReady?'Start · inspect after layer '+layer:'Confirm & Start Print';
  $('review-readiness').textContent=monitoring
   ?'Start requested · verify live printer telemetry'
@@ -377,6 +376,7 @@ function paintReview(){
     :!deliveryAvailable?'OctoPrint delivery is unavailable'
     :!validStatus?'Stage is no longer eligible for starting'
     :wantsInspection&&!inspectionReady?'Layer inspection is unavailable; disable it for an uninterrupted print'
+    :!checked?'Confirm all four physical readiness checks'
     :'Ready for explicit physical start confirmation');
 }
 function openReview(item){
