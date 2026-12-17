@@ -972,6 +972,7 @@ class FabricationArchive:
         if not str(plate_id).isdigit() or not 1 <= int(plate_id) <= 100:
             raise ValueError("Invalid build plate")
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM package_preparations WHERE package_sha=?", (sha,)).fetchone():
                 raise ValueError("Package preparation no longer exists")
             rows = db.execute(
@@ -981,22 +982,21 @@ class FabricationArchive:
                 "WHERE c.artifact_kind='execution_gcode' AND r.child_sha256=? "
                 "AND r.relationship='derived_from'", (sha,)
             ).fetchall()
-        matches = {
-            (row["sha256"], source["member"])
-            for row in rows
-            for source in json.loads(row["metadata"]).get("slicer_package_sources", [])
-            if isinstance(source, dict) and source.get("source_sha256") == sha
-            and str(source.get("plate")) == str(plate_id) and source.get("member")
-        }
-        if len(matches) != 1:
-            raise ValueError("Selected plate has no unique archived executable")
-        executable, _ = next(iter(matches))
-        result = self.stage_slicer_submission(executable, sha, str(plate_id))
-        if result["status"] not in ("staged_requires_compatibility_confirmation", "delivered_octoprint_local"):
-            raise ValueError("Existing submission is not eligible for review")
-        with self.db() as db:
+            matches = {
+                (row["sha256"], source["member"])
+                for row in rows
+                for source in json.loads(row["metadata"]).get("slicer_package_sources", [])
+                if isinstance(source, dict) and source.get("source_sha256") == sha
+                and str(source.get("plate")) == str(plate_id) and source.get("member")
+            }
+            if len(matches) != 1:
+                raise ValueError("Selected plate has no unique archived executable")
+            executable, _ = next(iter(matches))
+            result = self._stage_slicer_submission(db, executable, sha, str(plate_id))
+            if result["status"] not in ("staged_requires_compatibility_confirmation", "delivered_octoprint_local"):
+                raise ValueError("Existing submission is not eligible for review")
             db.execute("DELETE FROM package_preparations WHERE package_sha=?", (sha,))
-        return result
+            return result
 
     def package_preparations(self):
         with self.db() as db:
@@ -1105,99 +1105,102 @@ class FabricationArchive:
         package may enter the pending queue. An active stage is reused on retry;
         previously delivered/started work is never silently rearmed.
         """
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return self._stage_slicer_submission(db, executable_sha, package_sha, plate_id)
+
+    def _stage_slicer_submission(self, db, executable_sha, package_sha=None, plate_id=None):
         self.verified(executable_sha)
         if package_sha is not None:
             self.verified(package_sha)
-        with self.db() as db:
-            kind = db.execute(
-                "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+        kind = db.execute(
+            "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+            (executable_sha,),
+        ).fetchone()
+        if kind is None or kind["artifact_kind"] != "execution_gcode":
+            raise ValueError("Only verified executable G-code may be staged")
+        if package_sha is not None:
+            source = db.execute(
+                "SELECT 1 FROM artifact_relationships "
+                "WHERE parent_sha256=? AND child_sha256=? "
+                "AND relationship='derived_from'",
+                (executable_sha, package_sha),
+            ).fetchone()
+            if source is None:
+                raise ValueError("Executable is not derived from this exact sliced package")
+        # Submission identity must not occupy source_execution_id: that
+        # column denotes a physical execution, not an Orca request.
+        # One stable key makes retries atomic without confusing history.
+        plate_source = None
+        if package_sha and plate_id is not None:
+            row = db.execute(
+                "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
                 (executable_sha,),
             ).fetchone()
-            if kind is None or kind["artifact_kind"] != "execution_gcode":
-                raise ValueError("Only verified executable G-code may be staged")
-            if package_sha is not None:
-                source = db.execute(
-                    "SELECT 1 FROM artifact_relationships "
-                    "WHERE parent_sha256=? AND child_sha256=? "
-                    "AND relationship='derived_from'",
-                    (executable_sha, package_sha),
-                ).fetchone()
-                if source is None:
-                    raise ValueError("Executable is not derived from this exact sliced package")
-            # Submission identity must not occupy source_execution_id: that
-            # column denotes a physical execution, not an Orca request.
-            # One stable key makes retries atomic without confusing history.
-            plate_source = None
-            if package_sha and plate_id is not None:
-                row = db.execute(
-                    "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
-                    (executable_sha,),
-                ).fetchone()
-                package_sources = [
-                    source
-                    for source in json.loads(row[0]).get("slicer_package_sources", [])
-                    if isinstance(source, dict) and source.get("source_sha256") == package_sha
-                ]
-                matches = {
-                    source["member"]
-                    for source in package_sources
-                    if str(source.get("plate")) == str(plate_id) and source.get("member")
-                }
-                if len(matches) != 1:
-                    raise ValueError("Exact slicer plate membership required")
-                plate_source = (package_sha, str(plate_id), next(iter(matches)))
-            submission_key = "orca:" + (package_sha or executable_sha) + ":" + executable_sha
-            if plate_source:
-                submission_key += ":plate:" + plate_source[1]
-            db.execute("BEGIN IMMEDIATE")
-            prior = db.execute(
+            package_sources = [
+                source
+                for source in json.loads(row[0]).get("slicer_package_sources", [])
+                if isinstance(source, dict) and source.get("source_sha256") == package_sha
+            ]
+            matches = {
+                source["member"]
+                for source in package_sources
+                if str(source.get("plate")) == str(plate_id) and source.get("member")
+            }
+            if len(matches) != 1:
+                raise ValueError("Exact slicer plate membership required")
+            plate_source = (package_sha, str(plate_id), next(iter(matches)))
+        submission_key = "orca:" + (package_sha or executable_sha) + ":" + executable_sha
+        if plate_source:
+            submission_key += ":plate:" + plate_source[1]
+        prior = db.execute(
+            "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
+            (submission_key,),
+        ).fetchone()
+        if prior is None and plate_source:
+            legacy_key = "orca:" + package_sha + ":" + executable_sha
+            legacy = db.execute(
                 "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
-                (submission_key,),
+                (legacy_key,),
             ).fetchone()
-            if prior is None and plate_source:
-                legacy_key = "orca:" + package_sha + ":" + executable_sha
-                legacy = db.execute(
-                    "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
-                    (legacy_key,),
-                ).fetchone()
-                if legacy:
-                    candidates = {
-                        (str(source.get("plate")), source["member"])
-                        for source in package_sources
-                        if source.get("member")
-                    }
-                    if candidates != {(plate_source[1], plate_source[2])}:
-                        raise ValueError(
-                            "Legacy submission has ambiguous plate lineage; review existing stage"
-                        )
-                    db.execute(
-                        "INSERT OR IGNORE INTO stage_plate_sources VALUES(?,?,?,?)",
-                        (legacy["id"], *plate_source),
-                    )
-                    db.execute(
-                        "UPDATE artifact_stages SET slicer_submission_key=? WHERE id=?",
-                        (submission_key, legacy["id"]),
-                    )
-                    prior = legacy
-            if prior is not None:
-                return {
-                    "id": prior["id"],
-                    "sha256": prior["sha256"],
-                    "status": prior["status"],
-                    "reused": True,
-                    "physical_execution": False,
+            if legacy:
+                candidates = {
+                    (str(source.get("plate")), source["member"])
+                    for source in package_sources
+                    if source.get("member")
                 }
-            identity = uuid.uuid4().hex
-            status = "staged_requires_compatibility_confirmation"
-            db.execute(
-                "INSERT INTO artifact_stages(id,sha256,created_at,slicer_submission_key,status) "
-                "VALUES(?,?,?,?,?)",
-                (identity, executable_sha, now(), submission_key, status),
-            )
-            if plate_source:
+                if candidates != {(plate_source[1], plate_source[2])}:
+                    raise ValueError(
+                        "Legacy submission has ambiguous plate lineage; review existing stage"
+                    )
                 db.execute(
-                    "INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source)
+                    "INSERT OR IGNORE INTO stage_plate_sources VALUES(?,?,?,?)",
+                    (legacy["id"], *plate_source),
                 )
+                db.execute(
+                    "UPDATE artifact_stages SET slicer_submission_key=? WHERE id=?",
+                    (submission_key, legacy["id"]),
+                )
+                prior = legacy
+        if prior is not None:
+            return {
+                "id": prior["id"],
+                "sha256": prior["sha256"],
+                "status": prior["status"],
+                "reused": True,
+                "physical_execution": False,
+            }
+        identity = uuid.uuid4().hex
+        status = "staged_requires_compatibility_confirmation"
+        db.execute(
+            "INSERT INTO artifact_stages(id,sha256,created_at,slicer_submission_key,status) "
+            "VALUES(?,?,?,?,?)",
+            (identity, executable_sha, now(), submission_key, status),
+        )
+        if plate_source:
+            db.execute(
+                "INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source)
+            )
         return {
             "id": identity,
             "sha256": executable_sha,
