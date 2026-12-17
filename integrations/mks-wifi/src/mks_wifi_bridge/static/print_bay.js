@@ -45,13 +45,13 @@ window.addEventListener('resize',()=>{
 let presentationActive=window.parent===window||new URLSearchParams(location.search).get('presentation')!=='hmi';
 function setBayMode(mode){
  if(!document.body.classList.contains('hmi'))return;
- if(mode!=='incoming'&&$('incoming-selection').dataset.step==='review')return;
+ if(stageActionInFlight||mode!=='incoming'&&$('incoming-selection').dataset.step==='review')return;
  document.body.dataset.workspace=mode==='cad'?'cad':mode==='incoming'?'incoming':'archive';
  $('bay-mode-archive').setAttribute('aria-pressed',String(mode==='archive'));
  $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
  if(mode==='cad'){inspectionSnapshot=null;paintInspection();}
- if(mode!=='incoming'){reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();}
+ if(mode!=='incoming')resetReviewSession();
  if(mode==='cad'){closePlateViewer();renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();if(mode==='archive')refreshExecutableCandidates();}
 }
 window.addEventListener('message',event=>{
@@ -352,6 +352,13 @@ function reviewStage(){
 function resetReviewChecks(){
  for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.checked=false;
 }
+function resetReviewSession(){
+ ++reviewDiagnosticGeneration;
+ reviewStageId='';reviewStageSha='';reviewStep='selection';reviewError='';
+ inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';
+ resetReviewChecks();
+ archiveStageKey='';
+}
 function paintReview(){
  const item=reviewStage();
  const active=!!item&&selectedStageId===reviewStageId;
@@ -381,6 +388,8 @@ function paintReview(){
  $('review-monitor').hidden=!monitoring;
  $('review-confirm').hidden=monitoring;
  $('review-back').textContent=monitoring?'Back to queue':'Back to selection';
+ $('review-back').disabled=stageActionInFlight;
+ for(const control of [...checks,$('review-inspection-enabled'),$('review-inspection-mode'),$('review-inspection-layer')])control.disabled=stageActionInFlight;
  const controlsAvailable=stageCapabilities?.enabled===true;
  const deliveryAvailable=item.status==='delivered_octoprint_local'||stageSnapshot?.usb_delivery_enabled===true;
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
@@ -421,10 +430,8 @@ function openReview(item){
 
 }
 function closeReview(){
- ++reviewDiagnosticGeneration;
- reviewStageId='';reviewStageSha='';reviewStep='selection';reviewError='';
- resetReviewChecks();
- archiveStageKey='';
+ if(stageActionInFlight)return;
+ resetReviewSession();
  if(stageSnapshot)renderArchiveStages(stageSnapshot,stageCapabilities);
  else{$('incoming-review-flow').hidden=true;$('incoming-selection').dataset.step='selection';}
 }
@@ -440,6 +447,8 @@ async function submitReviewedPrint(){
  const item=reviewStage();
  if(!item||stageActionInFlight||$('review-confirm').disabled)return;
  const stageId=item.id,sha=item.sha256,status=item.status;
+ const enabled=$('review-inspection-enabled').checked;
+ const afterLayer=enabled?Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value):null;
  if(!confirm('PHYSICAL PRINT START: This will initiate heating and motion. Confirm the exact G-code, build plate clearance, loaded filament, compatible slicer settings and supervision of the first layer. Continue?'))return;
  // Capture the selected stage before any asynchronous operation. Polling must never retarget it.
  stageActionInFlight=true;reviewError='';paintReview();
@@ -449,8 +458,7 @@ async function submitReviewedPrint(){
    const delivered=await postStageAction(stageId,'deliver',{confirmation:'DELIVER '+stageId,compatibility_acknowledged:true});
    if(delivered.selected||delivered.print_started)throw Error('Unexpected delivery side effect; inspect printer state');
   }else if(status!=='delivered_octoprint_local')throw Error('Submission no longer eligible for physical start');
-  const enabled=$('review-inspection-enabled').checked;
-  const afterLayer=enabled?Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value):null;
+  if(!reviewStage()||reviewStage().id!==stageId||reviewStage().sha256!==sha)throw Error('Submission changed before start');
   await postStageAction(stageId,'start',{confirmation:'START '+stageId,
    inspection:{enabled,after_layer:afterLayer}});
   reviewStep='monitoring';
@@ -618,7 +626,7 @@ function renderArchiveStages(data,capabilities){
   const preparations=(data.preparations||[]).map(p=>({...p,id:'prepare:'+p.package_sha,sha256:p.package_sha,status:'package_preparation'}));
   const items=[...preparations,...(data.items||[])];
   if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
-  if(reviewStageId&&!items.some(item=>item.id===reviewStageId&&item.sha256===reviewStageSha)){reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();}
+  if(reviewStageId&&!items.some(item=>item.id===reviewStageId&&item.sha256===reviewStageSha))resetReviewSession();
   const key=JSON.stringify([data,capabilities?.enabled===true,selectedStageId,stageActionInFlight,reviewStageId,reviewStep]);
   if(key===archiveStageKey){paintReview();return;}archiveStageKey=key;
   $('archive-stage-panel').hidden=!items.length&&!document.body.classList.contains('hmi');document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
@@ -696,7 +704,7 @@ function renderArchiveStages(data,capabilities){
     const entry=text('button','');entry.append(text('strong',item.filename),text('small',item.status.replaceAll('_',' ')));entry.type='button';entry.className='incoming-queue-item';entry.dataset.stageId=item.id;
     entry.setAttribute('aria-pressed',String(item.id===selectedStageId));
     entry.title=item.status.replaceAll('_',' ')+' · '+item.filename;
-    entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};
+    entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;resetReviewSession();selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};
     if(visibleIds.has(item.id))$('archive-stage-cards').append(entry);
     if(item.id===selectedStageId)selectedActions.append(...Array.from(card.querySelectorAll('button')).sort((a,b)=>Number(b.classList.contains('primary'))-Number(a.classList.contains('primary'))));
    }else $('archive-stage-cards').append(card);
