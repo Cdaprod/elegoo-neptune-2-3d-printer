@@ -324,7 +324,7 @@ body.hmi .review-footer button{height:44px;min-height:44px;box-sizing:border-box
 body.hmi #review-checks:not([hidden]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:auto;align-items:stretch;gap:0;padding:4px 0;border-block:1px solid var(--bay-line);min-height:0;overflow-y:auto;overscroll-behavior:contain}
 body.hmi #review-checks .review-check{display:grid;grid-template-columns:22px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;align-content:stretch;align-items:center;gap:4px 7px;padding:4px 10px;border:0;border-radius:0;background:transparent}
 body.hmi #review-checks .review-check+.review-check{border-inline-start:1px solid var(--bay-line)}
-body.hmi #review-checks .review-check::before{position:static;grid-column:1/-1;grid-row:1;z-index:0;width:100%;height:100%;background:#92c8de;opacity:.9;mask-position:center;mask-size:contain;-webkit-mask-position:center;-webkit-mask-size:contain}
+body.hmi #review-checks .review-check::before{position:static;grid-column:1/-1;grid-row:1;z-index:0;width:100%;height:100%;background:#92c8de;opacity:.9;mask-position:75% center;mask-size:contain;-webkit-mask-position:75% center;-webkit-mask-size:contain}
 body.hmi #review-checks .review-check:has(input:checked){background:#17463f}
 body.hmi #review-checks .review-check:has(input:checked)::before{background:#83dfbb;opacity:1}
 body.hmi #review-checks .review-check input{grid-column:1;grid-row:2}
