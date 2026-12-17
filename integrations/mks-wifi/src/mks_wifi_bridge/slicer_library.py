@@ -589,6 +589,30 @@ class SlicerLibrary:
         return json.loads(row["manifest"])
 
 
+    def plate_inventory(self, sha):
+        manifest = self.detail(sha)
+        with self.archive.db() as db:
+            rows = db.execute(
+                "SELECT a.sha256,a.filename,a.metadata FROM artifact_relationships r "
+                "JOIN fabrication_artifacts a ON a.sha256=r.parent_sha256 "
+                "JOIN artifact_custody c ON c.sha256=a.sha256 "
+                "WHERE r.child_sha256=? AND r.relationship='derived_from' "
+                "AND c.archived=1 AND c.artifact_kind='execution_gcode'", (sha,)
+            ).fetchall()
+        plates = []
+        for plate in manifest["plates"]:
+            identity = str(plate["id"])
+            executables = []
+            for row in rows:
+                for source in json.loads(row["metadata"]).get("slicer_package_sources", []):
+                    if isinstance(source, dict) and source.get("source_sha256") == sha and str(source.get("plate")) == identity:
+                        executables.append({"sha256": row["sha256"], "filename": row["filename"], "member": source.get("member")})
+            plates.append({**plate, "id": identity, "package_sha": sha,
+                           "geometry_sha": plate.get("sha256"), "executables": executables,
+                           "readiness": "executable_registered" if executables else "requires_slice"})
+        return {"schema_version": 1, "package_sha": sha, "processor": manifest.get("processor"), "plates": plates}
+
+
 def ingest_sliced_project(archive, sha):
     """Derive typed bodies and exact embedded G-code after canonical custody.
 
@@ -792,6 +816,13 @@ def install(app, read_auth, write_auth, archive):
     def project(sha: str):
         try:
             return library.detail(sha)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from error
+
+    @app.get("/api/fabrication/slicer-projects/{sha}/plates", dependencies=[Depends(read_auth)])
+    def project_plates(sha: str):
+        try:
+            return library.plate_inventory(sha)
         except ValueError as error:
             raise HTTPException(404, str(error)) from error
 

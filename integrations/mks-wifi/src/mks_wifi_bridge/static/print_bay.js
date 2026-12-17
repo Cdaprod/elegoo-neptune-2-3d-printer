@@ -455,7 +455,7 @@ async function refreshExecutableCandidates(){
   if(!archiveActive()||(hmiMode&&document.body.dataset.workspace!=='archive'))return;
   if(scope!==packageFilter)return;
   if(scope&&candidateProject?.sha!==scope){
-   const project=await fetch('/api/fabrication/slicer-projects/'+scope,{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
+   const project=await fetch('/api/fabrication/slicer-projects/'+scope+'/plates',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
    if(scope!==packageFilter)return;
    candidateProject=project?{sha:scope,plates:project.plates||[]}:null;
   }
@@ -484,7 +484,7 @@ function paintCandidates(rows){
    const all=document.createElement('button');all.textContent='All plates';all.setAttribute('aria-pressed',String(!plateFilter));all.onclick=()=>{plateFilter='';pages.archive=0;candidateKey='';paintCandidates(rows);};navigator.append(all);
    for(const plate of candidateProject.plates){
     const group=document.createElement('div');group.style.cssText='flex:0 0 auto;display:grid;gap:4px';
-    const select=document.createElement('button');select.textContent=plate.name||'Plate '+plate.id;select.setAttribute('aria-pressed',String(plateFilter===String(plate.id)));select.onclick=()=>{plateFilter=String(plate.id);pages.archive=0;candidateKey='';paintCandidates(rows);};group.append(select);
+    const select=document.createElement('button');select.textContent=(plate.name||'Plate '+plate.id)+' · '+(plate.executables?.length||0)+' sliced';select.setAttribute('aria-pressed',String(plateFilter===String(plate.id)));select.onclick=()=>{plateFilter=String(plate.id);pages.archive=0;candidateKey='';paintCandidates(rows);};group.append(select);
     if(plate.sha256){const image=document.createElement('img');image.loading='lazy';image.alt='Plate geometry';image.style.cssText='width:100px;height:60px;object-fit:contain';image.src='/api/fabrication/artifacts/'+plate.sha256+'/thumbnail?format=png';image.onerror=()=>image.remove();group.append(image);const inspect=document.createElement('button');inspect.textContent='3D plate';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(plate.sha256,select.textContent)).catch(e=>message(e.message));group.append(inspect);}
     navigator.append(group);
    }
