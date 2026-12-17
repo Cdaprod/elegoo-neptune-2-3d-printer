@@ -862,10 +862,17 @@ class FabricationArchive:
                     (execution_id,),
                 )
             ]
+            plate_sources = [dict(item) for item in db.execute(
+                "SELECT p.package_sha,p.plate_id,p.member,s.sha256 AS source_sha256 "
+                "FROM stage_inspection i JOIN stage_plate_sources p ON p.stage_id=i.stage_id "
+                "JOIN artifact_stages s ON s.id=i.stage_id WHERE i.execution_id=?",
+                (execution_id,),
+            )]
         for event in events:
             event["payload"] = json.loads(event["payload"])
         return {
             "execution": dict(row),
+            "plate_sources": plate_sources,
             "events": events,
             "quality_assessments": quality,
             "attachments": attachments,

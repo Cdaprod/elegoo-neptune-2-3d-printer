@@ -194,6 +194,8 @@
    if(file.archive&&(file.started_at||file.archive_collection==='history'))api('/api/fabrication/executions/'+encodeURIComponent(file.id)+'/detail',{signal:inspectorRequest.signal}).then(record=>{
     if(epoch!==inspectorEpoch)return;
     $('observation-list').replaceChildren(...(record.attachments||[]).map(item=>{const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+item.sha256+'/observation';link.textContent=item.kind+' · '+(item.filename||item.sha256.slice(0,12));link.style.display='block';return link;}));
+    const plateSources=record.plate_sources||[];
+    if(plateSources.length)text('inspector-details',plateSources.map(p=>'Exact source plate '+p.plate_id+' · '+p.package_sha.slice(0,16)).join(' · '));
     const latest=record.quality_assessments?.[0];$('quality-result').value=latest?.result||'unassessed';$('quality-notes').value=latest?.notes||'';
     text('execution-record','Observed events: '+(record.events||[]).slice(-8).map(event=>event.observed_at+' '+(event.payload?.state||event.event_type)).join(' · '));
    }).catch(error=>{if(epoch===inspectorEpoch&&error.name!=='AbortError')text('execution-record','Execution detail unavailable: '+error.message);});

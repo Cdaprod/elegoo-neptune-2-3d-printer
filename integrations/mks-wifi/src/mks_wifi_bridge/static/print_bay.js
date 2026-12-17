@@ -441,7 +441,7 @@ for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.
 for(const control of ['review-inspection-enabled','review-inspection-mode','review-inspection-layer'])
  $(''+control).addEventListener('change',()=>{reviewError='';paintReview();});
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad');}
-let candidateRows=null;
+let candidateRows=null, candidateProject=null;
 async function refreshExecutableCandidates(){
  if(!archiveActive()||candidatesRefreshing||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
  candidatesRefreshing=true;
@@ -454,6 +454,11 @@ async function refreshExecutableCandidates(){
   const data=await response.json(), rows=data.items||[];
   if(!archiveActive()||(hmiMode&&document.body.dataset.workspace!=='archive'))return;
   if(scope!==packageFilter)return;
+  if(scope&&candidateProject?.sha!==scope){
+   const project=await fetch('/api/fabrication/slicer-projects/'+scope,{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
+   if(scope!==packageFilter)return;
+   candidateProject=project?{sha:scope,plates:project.plates||[]}:null;
+  }
   candidateRows=rows;paintCandidates(rows);
  }catch(error){message('Archived candidates unavailable: '+error.message);}finally{candidatesRefreshing=false;}
 }
@@ -472,6 +477,18 @@ function paintCandidates(rows){
    :matched.length+' archived executable(s) · newest first';
   $('clear-candidate-filter').hidden=!packageFilter;
   const host=$('candidate-list');host.replaceChildren();
+  let navigator=$('archive-plate-navigation');
+  if(!navigator){navigator=document.createElement('nav');navigator.id='archive-plate-navigation';navigator.setAttribute('aria-label','Project build plates');navigator.style.cssText='display:flex;gap:8px;overflow-x:auto;align-items:center';host.before(navigator);}
+  navigator.replaceChildren();navigator.hidden=!packageFilter||candidateProject?.sha!==packageFilter;
+  if(!navigator.hidden){
+   const all=document.createElement('button');all.textContent='All plates';all.setAttribute('aria-pressed',String(!plateFilter));all.onclick=()=>{plateFilter='';pages.archive=0;candidateKey='';paintCandidates(rows);};navigator.append(all);
+   for(const plate of candidateProject.plates){
+    const group=document.createElement('div');group.style.cssText='flex:0 0 auto;display:grid;gap:4px';
+    const select=document.createElement('button');select.textContent=plate.name||'Plate '+plate.id;select.setAttribute('aria-pressed',String(plateFilter===String(plate.id)));select.onclick=()=>{plateFilter=String(plate.id);pages.archive=0;candidateKey='';paintCandidates(rows);};group.append(select);
+    if(plate.sha256){const image=document.createElement('img');image.loading='lazy';image.alt='Plate geometry';image.style.cssText='width:100px;height:60px;object-fit:contain';image.src='/api/fabrication/artifacts/'+plate.sha256+'/thumbnail?format=png';image.onerror=()=>image.remove();group.append(image);const inspect=document.createElement('button');inspect.textContent='3D plate';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(plate.sha256,select.textContent)).catch(e=>message(e.message));group.append(inspect);}
+    navigator.append(group);
+   }
+  }
   const visible=pageItems('archive',hmiMode?matched:matched.slice(0,60));host.style.setProperty('--page-columns',String(Math.max(1,visible.length)));
   if(!matched.length){
    host.append(text('p',packageFilter
