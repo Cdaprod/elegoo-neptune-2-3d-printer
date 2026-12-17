@@ -118,6 +118,15 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    control.y>=reviewGeometry.root.top-3&&control.bottom<=reviewGeometry.root.bottom+3,
    'Review control clipped '+JSON.stringify(control));
   assert.equal(await bay.locator('.incoming-head').isVisible(),false,'Review must reclaim queue space');
+  assert.equal(await bay.locator('#bay-mode-switch').isVisible(),false,'Review must reclaim navigation space');
+  const reviewPanel=await bay.locator('#archive-stage-panel').evaluate(panel=>{
+   const outer=panel.getBoundingClientRect(),main=panel.closest('main').getBoundingClientRect();
+   return {top:outer.top-main.top,height:outer.height,available:main.height,border:parseFloat(getComputedStyle(panel).borderTopWidth)};
+  });
+  assert.ok(reviewPanel.top<=8&&reviewPanel.height>=reviewPanel.available-12,'Review must occupy full workspace '+JSON.stringify(reviewPanel));
+  assert.ok(reviewPanel.border>0,'Review must preserve parent border');
+  await bay.locator('#bay-mode-archive').evaluate(button=>button.click());
+  assert.equal(await bay.locator('#incoming-selection').getAttribute('data-step'),'review','Background navigation cannot abandon review');
   if(process.env.HMI_SCREENSHOT_DIR){
    const fs=require('node:fs');fs.mkdirSync(process.env.HMI_SCREENSHOT_DIR,{recursive:true});
    await page.screenshot({path:process.env.HMI_SCREENSHOT_DIR+'/hmi-print-review-1280x400.png'});
@@ -126,6 +135,7 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   assert.deepEqual(writes,[],'Review and inspection selection must not contact the printer');
   await bay.locator('#review-back').click();
   await bay.locator('#incoming-selection[data-step="selection"]').waitFor();
+  assert.equal(await bay.locator('#bay-mode-switch').isVisible(),true,'Back restores workspace navigation');
   layerMode='stall';
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#review-inspection-status').filter({hasText:'Timed out after 10 seconds'}).waitFor({timeout:13000});

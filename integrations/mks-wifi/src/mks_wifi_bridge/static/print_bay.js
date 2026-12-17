@@ -45,6 +45,7 @@ window.addEventListener('resize',()=>{
 let presentationActive=window.parent===window||new URLSearchParams(location.search).get('presentation')!=='hmi';
 function setBayMode(mode){
  if(!document.body.classList.contains('hmi'))return;
+ if(mode!=='incoming'&&$('incoming-selection').dataset.step==='review')return;
  document.body.dataset.workspace=mode==='cad'?'cad':mode==='incoming'?'incoming':'archive';
  $('bay-mode-archive').setAttribute('aria-pressed',String(mode==='archive'));
  $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
@@ -56,6 +57,7 @@ function setBayMode(mode){
 window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==window.parent)return;
  if(event.data?.type==='neptune:focus-package'){
+  if($('incoming-selection').dataset.step==='review')return;
   const sha=event.data.sha256;
   if(typeof sha==='string'&&/^[0-9a-f]{64}$/.test(sha)){
    const selection=plateSelection(sha,event.data.plate);if(!selection)return;
