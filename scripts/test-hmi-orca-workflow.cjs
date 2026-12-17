@@ -23,7 +23,7 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   ];
   await page.route('**/api/fabrication/staging/queue',route=>failStageRefresh
    ?route.fulfill({status:503,json:{detail:'Transient read failure'}})
-   :route.fulfill({json:{items:emptyQueue?[]:[...stages,...(preparedStage?[preparedStage]:[])],preparations:preparation?[preparation]:[],usb_delivery_enabled:true}}));
+   :route.fulfill({json:{items:[...(emptyQueue?[]:stages),...(preparedStage?[preparedStage]:[])],preparations:preparation?[preparation]:[],usb_delivery_enabled:true}}));
   await page.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:controlsEnabled}}));
   await page.route('**/api/fabrication/inspection/capabilities',route=>route.fulfill({json:{scheduled_pause:false,automatic_parking:false}}));
   await page.route('**/api/fabrication/artifacts/*/layers',route=>layerMode==='stall'?new Promise(resolve=>setTimeout(()=>{route.abort().catch(()=>{}).finally(resolve);},15000)):route.fulfill({json:{layer_count:layerMode==='invalid'?0:366,scheme:'orca'}}));
@@ -286,6 +286,9 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   assert.deepEqual(preparationWrites,['prepare']);
   await page.locator('#prepare-package').click();
   await page.locator('#prepare-package:enabled').waitFor();
+  assert.deepEqual(preparationWrites,['prepare','prepare']);
+  await page.locator('#inspector-close').click();
+  await page.locator('#model-inspector').waitFor({state:'hidden'});
   await page.locator('nav [data-go="print-bay"]').click();
   await bay.locator('#incoming-title').filter({hasText:'V010_printed_parts.gcode.3mf'}).waitFor();
   const incomingBounds=()=>bay.locator('#incoming-selection').evaluate(el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];});
