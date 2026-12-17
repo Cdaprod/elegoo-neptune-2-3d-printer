@@ -118,6 +118,49 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   }));
   assert.ok(bounds.height<=bounds.viewportHeight+3,'Print Bay clips viewport: '+JSON.stringify(bounds));
   assert.ok(bounds.width<=bounds.viewportWidth+3,'Print Bay overflows horizontally: '+JSON.stringify(bounds));
+  // Modal regression: scoped archive retains its original grid during selection and dismissal.
+  const plateA='d'.repeat(64),plateB='f'.repeat(64),geometryRequests=[];
+  const fixtureGeometry=await (await page.request.get(base+'/api/hmi/model-geometry?path=Display-bracket.gcode')).json();
+  await page.route('**/api/fabrication/library/executables?package_sha='+packageSha,route=>route.fulfill({json:{items:[
+   {sha256:executable,filename,source_packages:[{source_sha256:packageSha,plate:'1'}]},
+   {sha256:legacy,filename:'Second plate.gcode',source_packages:[{source_sha256:packageSha,plate:'2'}]}
+  ]}}));
+  await page.route('**/api/fabrication/slicer-projects/'+packageSha+'/plates',route=>route.fulfill({json:{package_sha:packageSha,plates:[
+   {id:'1',name:'Enclosure',sha256:plateA,executables:[{sha256:executable}]},
+   {id:'2',name:'Knobs',sha256:plateB,executables:[{sha256:legacy}]}
+  ]}}));
+  await page.route('**/api/fabrication/artifacts/*/geometry',route=>{
+   geometryRequests.push(new URL(route.request().url()).pathname.split('/').at(-2));
+   return route.fulfill({json:fixtureGeometry});
+  });
+  await page.evaluate(sha=>document.querySelector('#print-bay-frame').contentWindow.postMessage({type:'neptune:focus-package',sha256:sha,plate:''},location.origin),packageSha);
+  await bay.locator('#browse-build-plates:visible').waitFor();
+  const layout=()=>bay.locator('body').evaluate(()=>Object.fromEntries(['main','#candidate-panel','#candidate-list','#candidate-scope'].map(selector=>{
+   const el=document.querySelector(selector),r=el.getBoundingClientRect();return [selector,[r.x,r.y,r.width,r.height].map(Math.round)];
+  })));
+  const archiveBefore=await layout();
+  const archiveText=await bay.locator('#candidate-list').innerText();
+  await bay.locator('#browse-build-plates').click();
+  const modal=bay.locator('dialog.project-plate-dialog[open]');
+  await modal.locator('canvas').waitFor();
+  assert.deepEqual(await layout(),archiveBefore,'Modal must not reflow archive layout');
+  assert.equal(await bay.locator('#archive-plate-navigation').count(),0);
+  await modal.getByRole('button',{name:'Plate 2 · Knobs',exact:true}).click();
+  await modal.locator('canvas').waitFor();
+  assert.equal(await modal.locator('canvas').count(),1);
+  assert.ok(geometryRequests.includes(plateA)&&geometryRequests.includes(plateB),'Each selected plate must request its exact geometry');
+  await modal.getByRole('button',{name:'Close',exact:true}).click();
+  await modal.waitFor({state:'detached'});
+  assert.deepEqual(await layout(),archiveBefore,'Closing modal must restore identical archive bounds');
+  assert.equal(await bay.locator('#candidate-list').innerText(),archiveText,'Dismissal must not apply selection');
+  await bay.locator('#browse-build-plates').click();
+  await modal.getByRole('button',{name:'Plate 2 · Knobs',exact:true}).click();
+  await modal.getByRole('button',{name:'Show sliced G-code',exact:true}).click();
+  await bay.locator('#candidate-scope').filter({hasText:'Plate 2'}).waitFor();
+  assert.match(await bay.locator('#candidate-list').innerText(),/Second plate/);
+  assert.deepEqual(writes,[],'Plate browsing and selection are read-only');
+  await bay.locator('#clear-candidate-filter').click();
+  await bay.locator('#browse-build-plates').waitFor({state:'hidden'});
   failStageRefresh=true;
   await bay.locator('#refresh-candidates').click();
   await bay.locator('#bay-mode-incoming').click();
