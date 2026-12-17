@@ -390,6 +390,19 @@ jobs:
               /usr/local/bin/python3 -c '"'"'import yaml; d=yaml.safe_load(open("/tmp/neptune-rawtcp-ci/config.yaml")); assert d["plugins"]["unrelated"]["option"] == "keep"; assert d["serial"]["port"] == "/dev/ttyUSB0"; assert len(d["plugins"]["remote_connection"]["remotes"]) == 1'"'"'
             '
 
+      - name: Record successful validation
+        if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        working-directory: .
+        run: |
+          printf '%s\n' '${{ steps.fingerprint.outputs.digest }}' > /tmp/neptune-validation-receipt
+      - name: Save exact successful validation receipt
+        if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/neptune-validation-receipt
+          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-octoprint-plugin-image-${{ steps.fingerprint.outputs.digest }}
+
+
   observatory-arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
@@ -418,7 +431,6 @@ jobs:
           path: /tmp/neptune-validation-receipt
           key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-observatory-arm64-${{ steps.fingerprint.outputs.digest }}
 
-        if: steps.qualification.outputs.cache-hit != 'true'
       - name: Build native ARM64 appliance backend
         if: steps.qualification.outputs.cache-hit != 'true'
         run: docker build -t neptune-observatory-arm64 integrations/mks-wifi
@@ -426,18 +438,6 @@ jobs:
         if: steps.qualification.outputs.cache-hit != 'true'
         run: |
           docker run --rm --network none --mount type=volume,dst=/data/manufacturing --entrypoint python neptune-observatory-arm64 -c "import platform; from pathlib import Path; from mks_wifi_bridge.observatory import create_app; from mks_wifi_bridge.gcode_fabrication import FabricationPreviewService; from mks_wifi_bridge.manufacturing.controller import Controller; assert platform.machine() == 'aarch64'; Controller(Path('/data/manufacturing'),Path('/data/manufacturing/projects')); print('ARM64 application imports and non-root registry passed')"
-
-      - name: Record successful validation
-        if: steps.qualification.outputs.cache-hit != 'true' && (success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch')
-        working-directory: .
-        run: |
-          printf '%s\n' '${{ steps.fingerprint.outputs.digest }}' > /tmp/neptune-validation-receipt
-      - name: Save exact successful validation receipt
-        if: steps.qualification.outputs.cache-hit != 'true' && (success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch')
-        uses: actions/cache/save@v4
-        with:
-          path: /tmp/neptune-validation-receipt
-          key: qualification-v1-${{ runner.os }}-${{ runner.arch }}-octoprint-plugin-image-${{ steps.fingerprint.outputs.digest }}
 
       - name: Record successful validation
         if: success() && steps.qualification.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
