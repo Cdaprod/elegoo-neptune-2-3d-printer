@@ -43,7 +43,14 @@ def resolve_plate_instances(build, plates):
     for row in build:
         by_object.setdefault(str(row["object_id"]), []).append(row)
     claimed = set()
+    plate_ids = set()
     for plate in plates:
+        plate_id = str(plate.get("id", ""))
+        if not plate_id.isascii() or not plate_id.isdigit() or not 1 <= int(plate_id) <= 100 or str(int(plate_id)) != plate_id:
+            raise ValueError("Invalid plate identity")
+        if plate_id in plate_ids:
+            raise ValueError("Duplicate plate identity")
+        plate_ids.add(plate_id)
         selected = []
         for member in plate["instances"]:
             candidates = by_object.get(str(member.get("object_id")), [])
@@ -53,7 +60,7 @@ def resolve_plate_instances(build, plates):
                     raise ValueError("Ambiguous plate instance membership")
                 row = candidates[0]
             else:
-                if not str(ordinal).isdigit() or int(ordinal) >= len(candidates):
+                if not str(ordinal).isascii() or not str(ordinal).isdigit() or len(str(ordinal)) > 10 or int(ordinal) >= len(candidates):
                     raise ValueError("Invalid plate instance ordinal")
                 row = candidates[int(ordinal)]
             index = row["instance"]
@@ -62,6 +69,9 @@ def resolve_plate_instances(build, plates):
             claimed.add(index)
             selected.append(index)
         plate["build_indices"] = selected
+        plate["unassigned_build_count"] = 0
+    for plate in plates:
+        plate["unassigned_build_count"] = len(build) - len(claimed)
     return plates
 
 
@@ -291,7 +301,7 @@ def extract_project(source, output):
                     "plate-" + hashlib.sha256(str(plate["id"]).encode()).hexdigest()[:12] + ".stl"
                 )
                 write_stl(output / filename, points, triangles)
-                plate.update(geometry_file=filename, display=lod)
+                plate.update(geometry_file=filename, display=lod, instance_count=len(indices))
         project_settings = {}
         if "Metadata/project_settings.config" in names:
             raw = json.loads(package.read("Metadata/project_settings.config"))

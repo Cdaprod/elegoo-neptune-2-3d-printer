@@ -197,6 +197,33 @@ def test_repeated_object_plate_membership_is_instance_specific():
               {"id": "2", "instances": [{"object_id": "7", "instance_id": "1"}]}]
     assert [p["build_indices"] for p in resolve_plate_instances(build, plates)] == [[0], [1]]
     with pytest.raises(ValueError, match="Ambiguous"):
-        resolve_plate_instances(build, [{"instances": [{"object_id": "7"}]}])
+        resolve_plate_instances(build, [{"id": "1", "instances": [{"object_id": "7"}]}])
     with pytest.raises(ValueError, match="more than once"):
-        resolve_plate_instances(build, [plates[0], plates[0]])
+        resolve_plate_instances(build, [plates[0], {**plates[0], "id": "3"}])
+
+
+def test_repeated_object_transforms_are_isolated_in_extracted_plate_meshes(tmp_path):
+    from mks_wifi_bridge.manufacturing.orca import stl_mesh
+
+    source = tmp_path / "base.3mf"
+    project(source)
+    with ZipFile(source) as package:
+        entries = {name: package.read(name) for name in package.namelist()}
+    entries["3D/3dmodel.model"] = entries["3D/3dmodel.model"].replace(
+        b'<item objectid="1"/>', b'<item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 0 0"/>')
+    entries["Metadata/model_settings.config"] = b"""<config>
+      <plate><metadata key="plater_id" value="1"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="0"/></model_instance></plate>
+      <plate><metadata key="plater_id" value="2"/><model_instance><metadata key="object_id" value="2"/><metadata key="instance_id" value="1"/></model_instance></plate>
+    </config>"""
+    with ZipFile(source, "w") as package:
+        for name, content in entries.items():
+            package.writestr(name, content)
+    output = tmp_path / "output"
+    result = extract_project(source, output)
+    first, second = result["plates"]
+    assert first["build_indices"] == [0] and second["build_indices"] == [1]
+    a, faces_a = stl_mesh(output / first["geometry_file"])
+    b, faces_b = stl_mesh(output / second["geometry_file"])
+    assert len(faces_a) == len(faces_b) == 1
+    assert set(a) == {(20.,30.,0.),(30.,30.,0.),(20.,40.,0.)}
+    assert set(b) == {(120.,0.,0.),(130.,0.,0.),(120.,10.,0.)}
