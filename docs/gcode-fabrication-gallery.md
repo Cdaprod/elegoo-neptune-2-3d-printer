@@ -149,3 +149,13 @@ native file picker and device permissions require final on-Pi acceptance.
 If the picker is inaccessible, `make sd-import` remains the headless fallback.
 
 Native Robin Nano SD retrieval is documented in [the native SD integration guide](native-robin-sd.md). Stock firmware remains unsupported for byte retrieval; experimental firmware is isolated and never flashed by `make deploy`.
+
+## Multi-plate preparation handoff
+
+Gallery Send to Print Bay records a package-only preparation, not a physical
+print or an executable stage. Incoming jobs resolve a selected build plate
+against archived package provenance; the exact executable SHA-256 and plate
+association must be verified before review. Repeated pending package requests
+are deduplicated; closing the independent plate dialog leaves the intent intact.
+See the [authoritative component and state contract](waveshare-hmi.md#authoritative-print-bay-component-and-state-contract-63-65)
+for DOM ownership, diagnostic recovery, and operator safety gates.
