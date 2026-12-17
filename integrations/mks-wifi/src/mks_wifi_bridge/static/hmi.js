@@ -209,12 +209,13 @@
    document.querySelectorAll('[data-view-angle]').forEach(button=>button.disabled=!hasGeometry(file,source));
    if(!hasGeometry(file,source)){text('inspector-status','Metadata only · no reconstructed model');text('inspector-details','Directory or history observation · original bytes not acquired');}
    const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
-   $("print-again").hidden=!executableFile;
+   $("print-again").hidden=!executableFile||!!file.source_project_sha;
    $("print-again").textContent=file.started_at?"Prepare reprint":"Prepare exact G-code in Print Bay";
    const packageSha=file.source_project_sha||file.metadata?.source_3mf||
      (/\.gcode\.3mf$|\.3mf$/i.test(file.filename||"")?file.sha256:null);
    $("prepare-package").hidden=!packageSha||!/^[a-f0-9]{64}$/.test(packageSha);
    $("prepare-package").dataset.packageSha=packageSha||"";
+   $("prepare-package").dataset.plate=file.selected_plate||"";
 
    if(file.archive)text("inspector-details",[file.state||"No recorded executions",file.started_at||file.ingested_at,file.ended_at||"Outcome not recorded",file.source||"Archived bytes"].join(" · "));
    $("factory-select-file").hidden=!["printer","printer_native"].includes(source);
@@ -229,7 +230,12 @@
    if(sourceProject)api('/api/fabrication/slicer-projects/'+sourceProject,{signal:inspectorRequest.signal}).then(project=>{
     if(epoch!==inspectorEpoch)return;
     const root=$('slicer-metadata');const description=document.createElement('p');description.textContent=project.bodies.length+' extracted bodies · '+project.plates.length+' plates · '+project.units+' · Original 3MF archived; model identity/authority unresolved';root.append(description);
-    for(const plate of project.plates){const row=document.createElement('p');row.textContent=plate.name+' · '+plate.instances.length+' placed instances';root.append(row);}
+    for(const plate of project.plates){
+     const row=document.createElement('button');row.type='button';row.textContent=plate.name+' · '+plate.instances.length+' placed instances';
+     row.disabled=!plate.sha256;row.setAttribute('aria-pressed',String(String(file.selected_plate||'')===String(plate.id)));
+     row.onclick=()=>openInspector({...file,sha256:plate.sha256,selected_plate:String(plate.id),source_project_sha:sourceProject,engineering:false,archive:true,source_present:true,display_name:(project.source_name||file.filename)+' · '+plate.name},'archive');
+     root.append(row);
+    }
     const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+sourceProject+'/original';link.textContent='Download original 3MF';root.append(link);
     const settings=document.createElement('pre');settings.style.cssText='font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere';settings.textContent=JSON.stringify(project.settings,null,2);root.append(settings);
    }).catch(error=>{if(error.name!=='AbortError')text('slicer-metadata',error.message);});
@@ -594,10 +600,11 @@
  $('archive-files').addEventListener('click',async()=>{try{const result=await api('/api/fabrication/reconcile',{method:'POST'});text('model-count',result.archived+' immutable artifacts preserved');}catch(error){text('model-count',error.message);}});
  $('prepare-package').addEventListener('click',()=>{
   const sha=$('prepare-package').dataset.packageSha;
+  const plate=$('prepare-package').dataset.plate;
   if(!sha||!/^[a-f0-9]{64}$/.test(sha))return;
   closeInspector();route('print-bay');
   const frame=$('print-bay-frame');
-  const focus=()=>frame.contentWindow?.postMessage({type:'neptune:focus-package',sha256:sha},location.origin);
+  const focus=()=>frame.contentWindow?.postMessage({type:'neptune:focus-package',sha256:sha,plate},location.origin);
   if(frame.contentDocument?.readyState==='complete')focus();
   else frame.addEventListener('load',focus,{once:true});
  });

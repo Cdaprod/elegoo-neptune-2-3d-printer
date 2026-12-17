@@ -1529,7 +1529,9 @@ def create_app(
             raise HTTPException(422, str(error)) from error
 
     @app.get("/api/fabrication/library/executables", dependencies=[Depends(require_auth)])
-    def archived_executables():
+    def archived_executables(package_sha: str | None = None):
+        if package_sha is not None and (len(package_sha) != 64 or any(c not in "0123456789abcdef" for c in package_sha)):
+            raise HTTPException(422, "Invalid package SHA-256")
         # Exact executable hashes, not inferred project identities or filename matches.
         # Older archived G-code without typed custody remains discoverable by extension;
         # the staging and delivery gates independently verify its bytes.
@@ -1542,12 +1544,20 @@ def create_app(
                 "OR (c.sha256 IS NULL AND "
                 "(lower(a.filename) LIKE '%.gcode' OR lower(a.filename) LIKE '%.gco' "
                 "OR lower(a.filename) LIKE '%.gc' OR lower(a.filename) LIKE '%.g')) "
-                "ORDER BY a.ingested_at DESC,a.sha256 DESC LIMIT 1000"
+                "ORDER BY a.ingested_at DESC,a.sha256 DESC"
+                + ("" if package_sha else " LIMIT 1000")
             ).fetchall()
         items = []
         for row in rows:
             metadata = json.loads(row["metadata"])
             packages = metadata.get("slicer_package_sources", [])
+            if package_sha and not (
+                isinstance(packages, list) and any(
+                    isinstance(source, dict) and source.get("source_sha256") == package_sha
+                    for source in packages
+                )
+            ):
+                continue
             items.append(
                 {
                     "sha256": row["sha256"],

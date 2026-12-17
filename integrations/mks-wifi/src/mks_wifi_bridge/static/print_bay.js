@@ -4,7 +4,7 @@ import {OrbitControls} from '/static/vendor/OrbitControls.js';
 const $ = id => document.getElementById(id);
 const text = (tag, value) => {const e=document.createElement(tag);e.textContent=value;return e;};
 let projects=[], artifacts=[], selectedPlate=null, views=[], generation=0, worker={online:false}, jobs=[], renderKey=null, refreshing=false, deliveryInFlight=false;
-let packageFilter='';
+let packageFilter='',plateFilter='';
 const hmiMode=document.body.classList.contains('hmi');
 const pages={incoming:0,archive:0,cad:0};
 if(hmiMode)$('bay-mode-switch').insertBefore($('message'),$('inspection-action'));
@@ -56,7 +56,7 @@ window.addEventListener('message',event=>{
  if(event.data?.type==='neptune:focus-package'){
   const sha=event.data.sha256;
   if(typeof sha==='string'&&/^[0-9a-f]{64}$/.test(sha)){
-   packageFilter=sha;pages.archive=0;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
+   packageFilter=sha;plateFilter=/^[1-9][0-9]*$/.test(String(event.data.plate||''))?String(event.data.plate):'';pages.archive=0;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
   }
   return;
  }
@@ -446,22 +446,24 @@ async function refreshExecutableCandidates(){
  if(!archiveActive()||candidatesRefreshing||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
  candidatesRefreshing=true;
  try{
-  const response=await fetch('/api/fabrication/library/executables',{credentials:'same-origin'});
+  const scope=packageFilter;
+  const response=await fetch('/api/fabrication/library/executables'+(scope?'?package_sha='+encodeURIComponent(scope):''),{credentials:'same-origin'});
   if(response.status===401){$('login').hidden=false;message('Operator authentication required to browse archived prints.');return;}
   if(!response.ok)throw Error('Archived executable inventory unavailable ('+response.status+')');
   $('login').hidden=true;
   const data=await response.json(), rows=data.items||[];
   if(!archiveActive()||(hmiMode&&document.body.dataset.workspace!=='archive'))return;
+  if(scope!==packageFilter)return;
   candidateRows=rows;paintCandidates(rows);
  }catch(error){message('Archived candidates unavailable: '+error.message);}finally{candidatesRefreshing=false;}
 }
 function paintCandidates(rows){
   const query=($('candidate-query').value||'').trim().toLowerCase();
   if(!archiveActive()||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
-  const nextKey=JSON.stringify([rows,packageFilter,query,pages.archive,pendingStages.map(stage=>[stage.sha256,stage.status])]);
+  const nextKey=JSON.stringify([rows,packageFilter,plateFilter,query,pages.archive,pendingStages.map(stage=>[stage.sha256,stage.status])]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
-  const scoped=rows.filter(item=>!packageFilter||(item.source_packages||[]).some(source=>source.source_sha256===packageFilter));
+  const scoped=rows.filter(item=>!packageFilter||(item.source_packages||[]).some(source=>source.source_sha256===packageFilter&&(!plateFilter||String(source.plate)===plateFilter)));
   const pendingSha=new Set(pendingStages.filter(stage=>stage.status==='staged_requires_compatibility_confirmation').map(stage=>stage.sha256));
   const matched=scoped.filter(item=>!query||String(item.filename).toLowerCase().includes(query)||item.sha256.includes(query));
   matched.sort((a,b)=>Number(pendingSha.has(b.sha256))-Number(pendingSha.has(a.sha256))||String(b.ingested_at||'').localeCompare(String(a.ingested_at||'')));
@@ -480,7 +482,8 @@ function paintCandidates(rows){
   for(const item of visible){
    const card=document.createElement('button');card.type='button';card.className='candidate-item';
    const label=text('span','');label.className='candidate-identity';
-   const source=(item.source_packages||[])[0];
+   const source=(item.source_packages||[]).find(s=>!packageFilter||(s.source_sha256===packageFilter&&(!plateFilter||String(s.plate)===plateFilter)));
+   const image=document.createElement('img');image.loading='lazy';image.alt='Archived G-code extrusion preview';image.style.cssText='width:100%;max-height:100px;object-fit:contain';image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail?format=png';image.onerror=()=>image.remove();card.append(image);
    label.append(
     text('strong',item.filename),
     text('small','SHA-256 '+item.sha256.slice(0,16)+(source?' · 3MF plate '+source.plate:' · archived G-code'))
@@ -623,7 +626,7 @@ async function refreshLiveJob(){
 }
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 $('candidate-query').oninput=()=>{pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
-$('clear-candidate-filter').onclick=()=>{packageFilter='';pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
+$('clear-candidate-filter').onclick=()=>{packageFilter='';plateFilter='';pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
 $('bay-mode-incoming').onclick=()=>setBayMode('incoming');
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');
