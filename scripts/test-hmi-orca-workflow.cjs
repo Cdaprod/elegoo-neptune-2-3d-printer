@@ -247,6 +247,15 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    width:el.scrollWidth,clientWidth:el.clientWidth,height:el.scrollHeight,clientHeight:el.clientHeight
   }));
   assert.ok(panes.width<=panes.clientWidth+2&&panes.height<=panes.clientHeight+2,JSON.stringify(panes));
+  const candidateControls=await inspection.locator('#candidate-list').evaluate(el=>{
+   const bounds=el.getBoundingClientRect();
+   return [...el.querySelectorAll('.candidate-preview-group>button')].map(button=>{
+    const rect=button.getBoundingClientRect();
+    return {label:button.textContent,inside:rect.left>=bounds.left-2&&rect.right<=bounds.right+2&&rect.top>=bounds.top-2&&rect.bottom<=bounds.bottom+2,height:rect.height};
+   });
+  });
+  assert.ok(candidateControls.length>0);
+  assert.ok(candidateControls.every(control=>control.inside&&control.height>=44),JSON.stringify(candidateControls));
   await inspection.locator('#bay-mode-incoming').click();
   const menu=inspection.locator('#inspection-schedule-menu');
   await menu.waitFor({state:'visible'});
