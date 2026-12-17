@@ -169,3 +169,65 @@ the cinematic screenshot alongside the existing HMI preview artifacts. Physical
 Pi GPU performance and real touch wake remain on-device acceptance checks.
 
 Native Robin Nano SD retrieval is documented in [the native SD integration guide](native-robin-sd.md). Stock firmware remains unsupported for byte retrieval; experimental firmware is isolated and never flashed by `make deploy`.
+
+## Authoritative Print Bay component and state contract (#63, #65)
+
+The HMI owns top-level navigation and Gallery inspection; the same-origin
+`#print-bay-frame` owns the manufacturing workspace. The authoritative DOM
+hierarchy in `static/print_bay.html` is:
+
+- `body.hmi > main`: workspace navigation (`#bay-mode-switch`), incoming
+  queue (`#archive-stage-panel`), archive candidates (`#candidate-panel`),
+  and existing CAD preparation panels.
+- `#archive-stage-panel > .incoming-head`: queue cards, pagination and
+  queue refresh status; sibling `#incoming-selection` owns selected submission.
+- `#incoming-selection`: `.incoming-preview` (exact executable thumbnail),
+  `.incoming-review` (identity, provenance and actions), and
+  `#incoming-review-flow` (dedicated operator preflight).
+- `#incoming-review-flow`: scrollable `.review-content` containing heading,
+  inspection controls, four readiness checks and monitoring message;
+  `.review-footer` owns Back, readiness status and explicit start.
+- `dialog.project-plate-dialog`: independent top-layer build-plate viewer
+  managed by `fabrication_plate_viewer.js`; not a queue or archive grid child.
+  Closing it does not resolve a preparation or change archive filtering.
+
+| DOM attribute | Contract |
+| --- | --- |
+| `body[data-workspace]` | `incoming`, `archive`, or `cad`; review blocks background navigation. |
+| `body[data-rendering]` | `active` or `suspended` from parent presentation messages. |
+| `#incoming-selection[data-step]` | `selection` or `review`; review hides queue, workspace switch and selection panes, occupying the full workspace. |
+| `[data-stage-id]`, `aria-pressed` | Queue identity and selected state; pagination does not redefine executable identity. |
+| `[data-review-check]` | `plate`, `filament`, `settings`, `supervision`; all four required for start. |
+| `#review-inspection-status[data-state]` | `loading`, `failed`, `ready`, `unavailable`; retry is read-only. |
+| `[data-tone]` on review status | Presentation only; never execution authorization. |
+| `hidden`, `disabled` | Visibility and interaction state; server-side authorization remains mandatory. |
+
+At 1280×400 the readiness checks form one horizontal four-column region.
+Below 650px the region may wrap to two columns. Review is not an overlay
+on the executable preview; the build-plate dialog is a separate modal.
+
+### Workflow state and safety
+
+Gallery Send to Print Bay persists a package-only intent. Repeated requests
+for the same package deduplicate while pending. Incoming Review & Print
+opens the independent plate selector for a package intent; dismissal is
+read-only. Applying a plate resolves the intent atomically to one eligible
+executable stage. The client waits for the exact stage ID, executable SHA-256,
+package SHA-256 and plate ID in the queue before opening review. It must
+not silently select another job while awaiting that identity.
+
+`print_bay.js` owns review session state (selection, review, monitoring),
+queue refresh generations, diagnostic generations and submission locks.
+Transient queue failures preserve the visible context but inhibit execution.
+Diagnostics are bounded to ten seconds; failed reads can be retried without
+discarding the review. Stale responses cannot authorize a different review.
+Start requires current queue health, eligible stage, delivery availability,
+enabled controls, four physical confirmations, valid inspection configuration
+when requested, and a separate explicit physical-start confirmation.
+Delivery must not select or start a print. Monitoring indicates acceptance
+of the start request, not proof of physical motion.
+
+Browser coverage lives in `scripts/test-hmi-orca-workflow.cjs`; archive
+transaction coverage lives in `tests/test_fabrication_archive.py` under
+`integrations/mks-wifi`. Simulated requests and layout assertions do not
+constitute physical-device acceptance. Depth theming is outside this contract.
