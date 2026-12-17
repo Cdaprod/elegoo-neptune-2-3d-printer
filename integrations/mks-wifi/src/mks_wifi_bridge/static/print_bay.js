@@ -333,7 +333,7 @@ let candidatesRefreshing=false, telemetryRefreshing=false;
 let stageRefreshPromise=null,stageRefreshGeneration=0,stageRefreshHealthy=false;
 
 const DIAGNOSTIC_TIMEOUT_MS=10000;
-let reviewDiagnosticGeneration=0,reviewCapabilityError='';
+let reviewDiagnosticGeneration=0,reviewCapabilityError='',reviewDiagnosticsPending=false;
 let previewIdentity='',previewTimer=null;
 async function boundedDiagnostic(url){
  const controller=new AbortController();
@@ -358,7 +358,7 @@ function resetReviewChecks(){
 function resetReviewSession(){
  ++reviewDiagnosticGeneration;
  reviewStageId='';reviewStageSha='';reviewStep='selection';reviewError='';
- inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';
+ inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';reviewDiagnosticsPending=false;
  resetReviewChecks();
  archiveStageKey='';
 }
@@ -377,7 +377,7 @@ function paintReview(){
  $('review-inspection-layer').hidden=!wantsInspection||$('review-inspection-mode').value!=='specified';
  const layer=Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value);
  const validLayer=!!reviewLayerMetadata&&Number.isInteger(layer)&&layer>=1&&layer<reviewLayerMetadata.layer_count;
- const inspectionReady=inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
+ const inspectionReady=!reviewDiagnosticsPending&&inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
  $('review-inspection-status').textContent=!wantsInspection
   ?reviewLayerMetadata?.layer_count===1?'Single layer · finish normally':'Uninterrupted print'
   :reviewLayerError||reviewCapabilityError||
@@ -385,6 +385,10 @@ function paintReview(){
    !inspectionCapability?'Checking inspection capability…':!inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
  $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
  const monitoring=reviewStep==='monitoring';
+ const retry=$('review-diagnostic-retry');
+ retry.hidden=monitoring||!(reviewLayerError||reviewCapabilityError);
+ retry.disabled=stageActionInFlight||reviewDiagnosticsPending;
+ $('review-inspection-status').dataset.state=reviewDiagnosticsPending?'loading':reviewLayerError||reviewCapabilityError?'failed':inspectionReady?'ready':'unavailable';
  $('review-checks').hidden=monitoring;
  const checks=[...document.querySelectorAll('[data-review-check]')];
  const checked=checks.length===4&&checks.every(input=>input.checked);
@@ -418,19 +422,23 @@ function openReview(item){
  selectedStageId=item.id;resetReviewChecks();
  archiveStageKey='';
  renderArchiveStages(stageSnapshot,stageCapabilities);
+ loadReviewDiagnostics(item);
+}
+function loadReviewDiagnostics(item){
  const generation=++reviewDiagnosticGeneration;
  const current=()=>generation===reviewDiagnosticGeneration&&reviewStageId===item.id&&reviewStageSha===item.sha256;
- boundedDiagnostic('/api/fabrication/inspection/capabilities').then(cap=>{
-  if(current()){inspectionCapability=cap;paintReview();}
+ reviewDiagnosticsPending=true;inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';paintReview();
+ const capabilityRequest=boundedDiagnostic('/api/fabrication/inspection/capabilities').then(cap=>{
+  if(current()){if(!cap||typeof cap.scheduled_pause!=='boolean'||typeof cap.automatic_parking!=='boolean')throw Error('Invalid inspection capability');inspectionCapability=cap;paintReview();}
  }).catch(error=>{if(current()){inspectionCapability=null;reviewCapabilityError='Inspection capability: '+error.message;paintReview();}});
- boundedDiagnostic('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers').then(meta=>{
+ const layerRequest=boundedDiagnostic('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers').then(meta=>{
   if(!current())return;
   if(!Number.isInteger(meta.layer_count)||meta.layer_count<1)throw Error('Invalid layer count');
   reviewLayerMetadata=meta;
   if(meta.layer_count===1)$('review-inspection-enabled').checked=false;
   $('review-inspection-layer').max=String(Math.max(1,meta.layer_count-1));paintReview();
  }).catch(error=>{if(current()){reviewLayerError='Layer metadata: '+error.message;paintReview();}});
-
+ Promise.allSettled([capabilityRequest,layerRequest]).then(()=>{if(current()){reviewDiagnosticsPending=false;paintReview();}});
 }
 function closeReview(){
  if(stageActionInFlight)return;
@@ -475,6 +483,7 @@ async function submitReviewedPrint(){
   await refreshArchiveStages({fresh:true});
  }
 }
+$('review-diagnostic-retry').onclick=()=>{const item=reviewStage();if(item&&!stageActionInFlight&&!reviewDiagnosticsPending)loadReviewDiagnostics(item);};
 $('review-back').onclick=closeReview;
 $('review-confirm').onclick=submitReviewedPrint;
 for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.addEventListener('change',()=>{reviewError='';paintReview();});
