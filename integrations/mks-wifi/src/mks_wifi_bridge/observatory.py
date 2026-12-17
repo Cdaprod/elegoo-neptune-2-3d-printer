@@ -1593,6 +1593,16 @@ def create_app(
         except (OSError, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
 
+    @app.post(
+        "/api/fabrication/slicer-projects/{sha}/prepare/{plate_id}",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def archive_resolve_preparation(sha: str, plate_id: str):
+        try:
+            return await asyncio.to_thread(fabrication_archive.resolve_preparation, sha, plate_id)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.get("/api/fabrication/staging/queue", dependencies=[Depends(require_auth)])
     async def archive_stages():
         return {

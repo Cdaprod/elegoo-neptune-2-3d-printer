@@ -967,6 +967,37 @@ class FabricationArchive:
             )
         return {"package_sha": sha, "physical_execution": False}
 
+    def resolve_preparation(self, sha, plate_id):
+        self.verified(sha)
+        if not str(plate_id).isdigit() or not 1 <= int(plate_id) <= 100:
+            raise ValueError("Invalid build plate")
+        with self.db() as db:
+            if not db.execute("SELECT 1 FROM package_preparations WHERE package_sha=?", (sha,)).fetchone():
+                raise ValueError("Package preparation no longer exists")
+            rows = db.execute(
+                "SELECT a.sha256,a.metadata FROM fabrication_artifacts a "
+                "JOIN artifact_custody c ON c.sha256=a.sha256 "
+                "JOIN artifact_relationships r ON r.parent_sha256=a.sha256 "
+                "WHERE c.artifact_kind='execution_gcode' AND r.child_sha256=? "
+                "AND r.relationship='derived_from'", (sha,)
+            ).fetchall()
+        matches = {
+            (row["sha256"], source["member"])
+            for row in rows
+            for source in json.loads(row["metadata"]).get("slicer_package_sources", [])
+            if isinstance(source, dict) and source.get("source_sha256") == sha
+            and str(source.get("plate")) == str(plate_id) and source.get("member")
+        }
+        if len(matches) != 1:
+            raise ValueError("Selected plate has no unique archived executable")
+        executable, _ = next(iter(matches))
+        result = self.stage_slicer_submission(executable, sha, str(plate_id))
+        if result["status"] not in ("staged_requires_compatibility_confirmation", "delivered_octoprint_local"):
+            raise ValueError("Existing submission is not eligible for review")
+        with self.db() as db:
+            db.execute("DELETE FROM package_preparations WHERE package_sha=?", (sha,))
+        return result
+
     def package_preparations(self):
         with self.db() as db:
             return [

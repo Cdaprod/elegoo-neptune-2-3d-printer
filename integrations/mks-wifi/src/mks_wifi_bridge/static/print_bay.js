@@ -568,6 +568,31 @@ async function refreshArchiveStages(){
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button'))button.disabled=true;
  }finally{stagesRefreshing=false;}
 }
+async function choosePreparedPlate(item){
+ const sha=item.package_sha,identity=item.id;
+ try{
+  const inventory=await fetchPlateInventory(plateSelection(sha));
+  const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+  if(selectedStageId!==identity||!archiveActive())return;
+  openProjectPlateViewer({sha,name:item.filename,plates:inventory.plates},'',async id=>{
+   if(selectedStageId!==identity||!archiveActive()||stageActionInFlight)return;
+   const selection=plateSelection(sha,id);if(!selection?.plateId)return;
+   stageActionInFlight=true;
+   try{
+    const response=await fetch('/api/fabrication/slicer-projects/'+sha+'/prepare/'+encodeURIComponent(selection.plateId),{method:'POST',credentials:'same-origin'});
+    const body=await response.json();
+    if(!response.ok)throw Error(body.detail||'Plate preparation rejected');
+    closePlateViewer();
+    selectedStageId=body.id;archiveStageKey='';
+    await refreshArchiveStages();
+    const stage=stageSnapshot?.items?.find(s=>s.id===body.id&&s.sha256===body.sha256);
+    if(!stage)throw Error('Exact stage not yet visible; refresh incoming jobs');
+    openReview(stage);
+   }catch(error){message(error.message);}
+   finally{stageActionInFlight=false;paintReview();}
+  });
+ }catch(error){message(error.message);}
+}
 function renderArchiveStages(data,capabilities){
   const preparations=(data.preparations||[]).map(p=>({...p,id:'prepare:'+p.package_sha,sha256:p.package_sha,status:'package_preparation'}));
   const items=[...preparations,...(data.items||[])];
@@ -617,6 +642,10 @@ function renderArchiveStages(data,capabilities){
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
     button.disabled=true;try{const result=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});const body=await result.json();if(!result.ok)throw Error(body.detail||'Delivery rejected');message('Verified archived copy delivered to OctoPrint local storage. No print selected or started.');}catch(error){message(error.message);}finally{archiveStageKey='';refreshArchiveStages();}};
    card.append(image,text('h3',item.filename),text('p',item.status.replaceAll('_',' ')));
+   if(item.status==='package_preparation'){
+    const review=text('button','Review & Print');review.className='primary';review.type='button';
+    review.onclick=()=>choosePreparedPlate(item);card.append(review);
+   }
    if(['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status)){
     const review=text('button','Review & Print');review.className='primary';review.type='button';
     review.title='Open the exact-submission preflight screen; no physical printer commands';
