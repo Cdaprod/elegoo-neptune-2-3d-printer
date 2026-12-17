@@ -106,7 +106,7 @@ export function openProjectPlateViewer(project,selectedId,onSelect){
     apply.disabled=!count;host.textContent='Loading exact plate geometry…';
     if(!plate.sha256){host.textContent='No registered geometry for this plate';return;}
     try{
-      const response=await fetch('/api/fabrication/artifacts/'+plate.sha256+'/geometry',{credentials:'same-origin',signal});
+      const response=await fetch('/api/model-registry/artifacts/'+plate.sha256+'/geometry',{credentials:'same-origin',signal});
       if(!response.ok)throw new Error('Geometry unavailable ('+response.status+')');
       const model=await response.json();const {mountViewer}=await import('/static/hmi_model_viewer.js');
       if(active!==current||signal.aborted||generation!==epoch)return;
@@ -117,7 +117,7 @@ export function openProjectPlateViewer(project,selectedId,onSelect){
   for(const plate of project.plates){
     const card=button('Plate '+plate.id+' · '+(plate.name||''),()=>select(plate));
     card.style.cssText='flex:1 0 140px;max-width:240px;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden';
-    if(plate.sha256){const image=document.createElement('img');image.alt='';image.loading='lazy';image.style.cssText='height:36px;max-width:100%;object-fit:contain';image.src='/api/fabrication/artifacts/'+plate.sha256+'/thumbnail?format=png';image.onerror=()=>image.remove();card.prepend(image);}
+    if(plate.sha256){const image=document.createElement('img');image.alt='';image.loading='lazy';image.style.cssText='height:36px;max-width:100%;object-fit:contain';image.src='/api/model-registry/artifacts/'+plate.sha256+'/thumbnail';image.onerror=()=>image.remove();card.prepend(image);}
     cards.push([plate,card]);rail.append(card);
   }
   dialog.addEventListener('cancel',event=>{event.preventDefault();closePlateViewer();});

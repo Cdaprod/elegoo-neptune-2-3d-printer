@@ -600,7 +600,7 @@
  $('prepare-package').addEventListener('click',async()=>{
   const sha=$('prepare-package').dataset.packageSha;
   const plate=$('prepare-package').dataset.plate;
-  const original=inspected,epoch=inspectorEpoch;
+  const original=inspected,epoch=inspectorEpoch,disclosure=$('slicer-detail').open;
   const trigger=$('prepare-package');trigger.disabled=true;
   try{
    const {plateSelection,focusMessage,fetchPlateInventory}=await import('/static/fabrication_plate_state.js');
@@ -614,7 +614,7 @@
    const restore=event=>{
     if(event.detail.open)return;
     window.removeEventListener('neptune:plate-viewer',restore);
-    queueMicrotask(()=>{if(!applied&&!document.hidden&&state.view==='models'&&original)openInspector(original.file,original.source);});
+    queueMicrotask(async()=>{if(!applied&&!document.hidden&&state.view==='models'&&original){await openInspector(original.file,original.source);$('slicer-detail').open=disclosure;}});
    };
    window.addEventListener('neptune:plate-viewer',restore);
    try{

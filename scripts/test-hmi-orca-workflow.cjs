@@ -129,7 +129,7 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    {id:'1',name:'Enclosure',sha256:plateA,executables:[{sha256:executable}]},
    {id:'2',name:'Knobs',sha256:plateB,executables:[{sha256:legacy}]}
   ]}}));
-  await page.route('**/api/fabrication/artifacts/*/geometry',route=>{
+  await page.route('**/api/model-registry/artifacts/*/geometry',route=>{
    geometryRequests.push(new URL(route.request().url()).pathname.split('/').at(-2));
    return route.fulfill({json:fixtureGeometry});
   });

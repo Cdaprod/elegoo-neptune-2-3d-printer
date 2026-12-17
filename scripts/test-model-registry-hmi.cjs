@@ -79,7 +79,9 @@ const crypto=require('node:crypto');
   const before=await inspectorLayout();
   await actual.locator('#slicer-metadata').getByRole('button',{name:'Browse build plates'}).click();
   const plateModal=actual.locator('dialog.project-plate-dialog[open]');
-  await plateModal.locator('canvas').waitFor();
+  await plateModal.waitFor();
+  try{await plateModal.locator('canvas').waitFor();}
+  catch(error){throw new Error('Project plate preview failed: '+await plateModal.innerText(),{cause:error});}
   assert.equal(await actual.locator('#model-viewer-host canvas').count(),0,'Original WebGL context must be released');
   assert.equal(await plateModal.locator('canvas').count(),1);
   await plateModal.getByRole('button',{name:'Close',exact:true}).click();
