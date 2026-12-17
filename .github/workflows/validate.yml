@@ -3,7 +3,14 @@ name: Validate
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
+    inputs:
+      browser_scope:
+        description: Browser validation scope
+        type: choice
+        options: [full, fabrication]
+        default: full
 
 permissions:
   contents: read
@@ -94,7 +101,45 @@ jobs:
           print("Root stack: OctoPrint is sole MKS WiFi client, Observatory uses OctoPrint API")
           PY
 
-  dashboard-browser:
+  browser-plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select browser coverage
+        id: plan
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MODE: ${{ inputs.browser_scope }}
+        run: |
+          python - <<'PY'
+          import json, os, re, subprocess
+          groups = json.loads('[{"name":"fabrication","suites":"scripts/test-hmi-orca-workflow.cjs scripts/test-native-sd-hmi.cjs scripts/test-fabrication-lifecycle-hmi.cjs scripts/test-model-registry-hmi.cjs"},{"name":"core","suites":"scripts/test-hmi-navigation.cjs scripts/test-hmi-3d-gallery.cjs scripts/test-hmi-gcode-import.cjs"},{"name":"appliance","suites":"scripts/test-appliance-hmi.cjs scripts/test-hmi-operator.cjs"},{"name":"rendering","suites":"scripts/test-hmi-three-performance.cjs scripts/test-sculpture-browser.cjs"},{"name":"cinematic","suites":"scripts/test-hmi-cinematic.cjs"}]')
+          selected = groups
+          if os.environ.get("MODE") == "fabrication":
+              selected = groups[:1]
+          elif os.environ.get("DRAFT") == "true":
+              paths = subprocess.check_output(["git", "diff", "--name-only", os.environ["BASE_SHA"]+"..."+os.environ["HEAD_SHA"]], text=True).splitlines()
+              pattern = re.compile(r"^(integrations/mks-wifi/src/mks_wifi_bridge/static/(print_bay\.(html|js)|fabrication_plate_(viewer|state)\.js)|scripts/test-hmi-orca-workflow\.cjs|scripts/test-model-registry-hmi\.cjs)$")
+              if paths and all(pattern.fullmatch(path) for path in paths):
+                  selected = groups[:1]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("shards="+json.dumps(selected, separators=(",", ":")), file=output)
+          print("Browser shards:", ", ".join(group["name"] for group in selected))
+          PY
+
+  browser-shards:
+    needs: browser-plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.browser-plan.outputs.shards) }}
+    name: Browser / ${{ matrix.name }}
     # Playwright's pinned Chromium build supports Ubuntu 24.04, not runner 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -160,6 +205,7 @@ jobs:
           cat /tmp/observatory-browser.log
           exit 1
       - name: Verify every dashboard sidebar view in Chromium
+        if: matrix.name == 'core'
         run: node scripts/test-dashboard-navigation.cjs
       - name: Verify Waveshare 3D HMI at 1280 by 400
         env:
@@ -167,19 +213,7 @@ jobs:
           HMI_SCREENSHOT_DIR: /tmp/neptune-appliance-screenshots
           SCULPTURE_SCREENSHOT_DIR: /tmp/neptune-sculpture-previews
         run: |
-          for suite in \
-            scripts/test-hmi-navigation.cjs \
-            scripts/test-hmi-3d-gallery.cjs \
-            scripts/test-hmi-three-performance.cjs \
-            scripts/test-appliance-hmi.cjs \
-            scripts/test-hmi-cinematic.cjs \
-            scripts/test-sculpture-browser.cjs \
-            scripts/test-hmi-operator.cjs \
-            scripts/test-hmi-gcode-import.cjs \
-            scripts/test-hmi-orca-workflow.cjs \
-            scripts/test-native-sd-hmi.cjs \
-            scripts/test-fabrication-lifecycle-hmi.cjs \
-            scripts/test-model-registry-hmi.cjs; do
+          for suite in ${{ matrix.suites }}; do
             echo "::group::$suite"
             /usr/bin/time -f 'Browser suite elapsed: %e seconds' node "$suite"
             echo "::endgroup::"
@@ -188,13 +222,24 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: neptune-hmi-3d-gallery-1280x400
+          name: neptune-hmi-3d-gallery-1280x400-${{ matrix.name }}
           path: |
             /tmp/neptune-hmi-models-1280x400.png
             /tmp/neptune-appliance-screenshots/*.png
             /tmp/neptune-sculpture-previews/*.png
           if-no-files-found: ignore
 
+
+  dashboard-browser:
+    if: always()
+    needs: [browser-plan, browser-shards]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all selected browser shards
+        env:
+          PLAN: ${{ needs.browser-plan.result }}
+          BROWSER: ${{ needs.browser-shards.result }}
+        run: test "$PLAN" = success && test "$BROWSER" = success
 
   octoprint-plugin-image:
     runs-on: ubuntu-latest
