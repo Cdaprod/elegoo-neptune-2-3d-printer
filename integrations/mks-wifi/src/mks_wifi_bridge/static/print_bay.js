@@ -569,7 +569,8 @@ async function refreshArchiveStages(){
  }finally{stagesRefreshing=false;}
 }
 function renderArchiveStages(data,capabilities){
-  const items=data.items||[];
+  const preparations=(data.preparations||[]).map(p=>({...p,id:'prepare:'+p.package_sha,sha256:p.package_sha,status:'package_preparation'}));
+  const items=[...preparations,...(data.items||[])];
   if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
   if(reviewStageId&&!items.some(item=>item.id===reviewStageId&&item.sha256===reviewStageSha)){reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();}
   const key=JSON.stringify([data,capabilities?.enabled===true,selectedStageId,stageActionInFlight,reviewStageId,reviewStep]);
@@ -591,7 +592,11 @@ function renderArchiveStages(data,capabilities){
   selectedProvenance.textContent='Source 3MF relationship unverified';
   selectedProvenance.title='';
   caption.textContent='Waiting for an executable preview';
-  if(selected&&/^[0-9a-f]{64}$/.test(selected.sha256)){
+  if(selected?.status==='package_preparation'){
+   selectedStatus.textContent='Incoming preparation · build plate not selected';
+   selectedProvenance.textContent='Exact 3MF · '+selected.package_sha.slice(0,16);
+   caption.textContent='Select a printable build plate before executable review';
+  }else if(selected&&/^[0-9a-f]{64}$/.test(selected.sha256)){
    // The server constructs the submission key after validating the exact package/executable relationship.
    const match=/^orca:([0-9a-f]{64}):([0-9a-f]{64})$/.exec(selected.slicer_submission_key||'');
    const packageSha=selected.package_sha||(match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null);
@@ -607,7 +612,7 @@ function renderArchiveStages(data,capabilities){
   const visible=pageItems('incoming',items);
   const visibleIds=new Set(visible.map(item=>item.id));
   for(const item of items){if(hmiMode&&!visibleIds.has(item.id)&&item.id!==selectedStageId)continue;const card=text('article','');card.className='plate';
-   const image=document.createElement('img');if(!document.body.classList.contains('hmi'))image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
+   const image=document.createElement('img');if(item.status!=='package_preparation'&&!document.body.classList.contains('hmi'))image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
     button.disabled=true;try{const result=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});const body=await result.json();if(!result.ok)throw Error(body.detail||'Delivery rejected');message('Verified archived copy delivered to OctoPrint local storage. No print selected or started.');}catch(error){message(error.message);}finally{archiveStageKey='';refreshArchiveStages();}};

@@ -1583,10 +1583,21 @@ def create_app(
             )
         return {"items": items}
 
+    @app.post(
+        "/api/fabrication/slicer-projects/{sha}/prepare",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def archive_prepare_package(sha: str):
+        try:
+            return await asyncio.to_thread(fabrication_archive.prepare_package, sha)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.get("/api/fabrication/staging/queue", dependencies=[Depends(require_auth)])
     async def archive_stages():
         return {
             "items": await asyncio.to_thread(fabrication_archive.stages),
+            "preparations": await asyncio.to_thread(fabrication_archive.package_preparations),
             "usb_delivery_enabled": app.state.hmi_import_enabled,
             "native_sd_delivery": "unsupported_unverified_write_transport",
         }

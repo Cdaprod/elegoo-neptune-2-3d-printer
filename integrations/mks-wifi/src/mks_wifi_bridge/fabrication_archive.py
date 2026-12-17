@@ -42,6 +42,9 @@ class FabricationArchive:
                     observed_at TEXT NOT NULL, PRIMARY KEY(provider,path,sha256),
                     FOREIGN KEY(sha256) REFERENCES fabrication_artifacts(sha256));
                 INSERT OR IGNORE INTO fabrication_schema VALUES(7);
+                CREATE TABLE IF NOT EXISTS package_preparations(
+                    package_sha TEXT PRIMARY KEY REFERENCES fabrication_artifacts(sha256),
+                    created_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS artifact_custody(
                     sha256 TEXT PRIMARY KEY REFERENCES fabrication_artifacts(sha256),
                     archived INTEGER NOT NULL, artifact_kind TEXT NOT NULL);
@@ -949,6 +952,31 @@ class FabricationArchive:
             "replay": "Recorded telemetry is separate from inferred G-code movement",
             "telemetry_url": "/api/timeline/sessions/" + execution_id,
         }
+
+    def prepare_package(self, sha):
+        """Persist a package-only intent; never create an executable stage."""
+        self.verified(sha)
+        with self.db() as db:
+            row = db.execute(
+                "SELECT filename FROM fabrication_artifacts WHERE sha256=?", (sha,)
+            ).fetchone()
+            if not row or not row["filename"].lower().endswith(".3mf"):
+                raise ValueError("An archived 3MF package is required")
+            db.execute(
+                "INSERT OR IGNORE INTO package_preparations VALUES(?,?)", (sha, now())
+            )
+        return {"package_sha": sha, "physical_execution": False}
+
+    def package_preparations(self):
+        with self.db() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT p.package_sha,p.created_at,a.filename "
+                    "FROM package_preparations p JOIN fabrication_artifacts a "
+                    "ON a.sha256=p.package_sha ORDER BY p.created_at DESC"
+                )
+            ]
 
     def stages(self):
         with self.db() as db:

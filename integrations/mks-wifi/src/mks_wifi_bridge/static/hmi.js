@@ -234,7 +234,7 @@
    if(sourceProject)api('/api/fabrication/slicer-projects/'+sourceProject,{signal:inspectorRequest.signal}).then(project=>{
     if(epoch!==inspectorEpoch)return;
     const root=$('slicer-metadata');const description=document.createElement('p');description.textContent=project.bodies.length+' extracted bodies · '+project.plates.length+' plates · '+project.units+' · Original 3MF archived; model identity/authority unresolved';root.append(description);
-    const browse=document.createElement('button');browse.type='button';browse.textContent='Browse build plates';browse.onclick=()=>$('prepare-package').click();root.append(browse);
+    const browse=document.createElement('button');browse.type='button';browse.textContent='Browse build plates';browse.onclick=()=>browsePackagePlates();root.append(browse);
     const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+sourceProject+'/original';link.textContent='Download original 3MF';root.append(link);
     const settings=document.createElement('pre');settings.style.cssText='font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere';settings.textContent=JSON.stringify(project.settings,null,2);root.append(settings);
    }).catch(error=>{if(error.name!=='AbortError')text('slicer-metadata',error.message);});
@@ -597,7 +597,7 @@
  };
  $('save-quality').addEventListener('click',async()=>{if(!(inspected?.file?.started_at||inspected?.file?.archive_collection==='history'))return;try{const result=await api('/api/fabrication/executions/'+encodeURIComponent(inspected.file.id)+'/quality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:$('quality-result').value,notes:$('quality-notes').value})});text('execution-record','Physical quality '+result.result+' · operator supplied; machine outcome unchanged');}catch(error){text('execution-record',error.message);}});
  $('archive-files').addEventListener('click',async()=>{try{const result=await api('/api/fabrication/reconcile',{method:'POST'});text('model-count',result.archived+' immutable artifacts preserved');}catch(error){text('model-count',error.message);}});
- $('prepare-package').addEventListener('click',async()=>{
+ async function browsePackagePlates(){
   const sha=$('prepare-package').dataset.packageSha;
   const plate=$('prepare-package').dataset.plate;
   const original=inspected,epoch=inspectorEpoch,disclosure=$('slicer-detail').open;
@@ -629,6 +629,15 @@
     });
    }catch(error){window.removeEventListener('neptune:plate-viewer',restore);if(original)await openInspector(original.file,original.source);throw error;}
   }catch(error){if(error.name!=='AbortError')text('inspector-status',error.message);}
+  finally{trigger.disabled=false;}
+ }
+ $('prepare-package').addEventListener('click',async()=>{
+  const trigger=$('prepare-package'),sha=trigger.dataset.packageSha,epoch=inspectorEpoch;
+  trigger.disabled=true;
+  try{
+   await api('/api/fabrication/slicer-projects/'+encodeURIComponent(sha)+'/prepare',{method:'POST'});
+   if(epoch===inspectorEpoch)text('inspector-status','Sent to Incoming Print Jobs. Open Print Bay to continue.');
+  }catch(error){if(epoch===inspectorEpoch)text('inspector-status',error.message);}
   finally{trigger.disabled=false;}
  });
  $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
