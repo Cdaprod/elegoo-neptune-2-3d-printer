@@ -47,7 +47,7 @@ window.addEventListener('message',event=>{
 });
 
 /* Project selection is a separate top-layer workspace, never an archive grid row. */
-export function openProjectPlateViewer(project,selectedId,onSelect){
+export function openProjectPlateViewer(project,selectedId,onSelect,options={}){
   if(typeof onSelect!=='function')throw new Error('Plate selection handler required');
   if(!/^[0-9a-f]{64}$/.test(project.sha)||!Array.isArray(project.plates))throw new Error('Invalid project inventory');
   const ids=new Set();
@@ -84,7 +84,7 @@ export function openProjectPlateViewer(project,selectedId,onSelect){
   const host=document.createElement('div');host.style.cssText='min-height:0;min-width:0;overflow:hidden;background:#0a131c';
   const info=document.createElement('div');info.style.cssText='display:flex;flex-direction:column;gap:5px;min-height:0;overflow:auto';
   const name=document.createElement('strong'),status=document.createElement('span'),meta=document.createElement('span');name.className='plate-name';meta.className='plate-meta';status.setAttribute('role','status');
-  const apply=button('Show sliced G-code',()=>{const id=selected?.id;if(id==null)return;closePlateViewer();onSelect(String(id));});
+  const apply=button(options.applyLabel||'Show sliced G-code',()=>{const id=selected?.id;if(id==null)return;closePlateViewer();onSelect(String(id));});
   apply.className='plate-apply';info.append(name,status,meta,apply);stage.append(host,info);
   const rail=document.createElement('div');rail.className='plate-rail';rail.setAttribute('role','group');rail.setAttribute('aria-label','Select build plate');rail.style.cssText='display:flex;gap:6px;overflow-x:auto;min-height:0';
   root.append(header,stage,rail);dialog.append(root);document.body.append(dialog);
@@ -103,17 +103,17 @@ export function openProjectPlateViewer(project,selectedId,onSelect){
     status.style.color=count?'#76d8ad':'#efc38c';
     const instances=plate.instance_count??plate.build_indices?.length;
     meta.textContent='Plate '+plate.id+(Number.isInteger(instances)?' · '+instances+' placed instances':'')+(plate.sha256?' · Geometry '+plate.sha256.slice(0,12):' · Geometry unavailable');
-    apply.disabled=!count;host.textContent='Loading exact plate geometry…';
+    apply.disabled=!count||(options.lockedPlateId!=null&&String(plate.id)!==String(options.lockedPlateId));host.textContent='Loading exact plate geometry…';
     if(!plate.sha256){host.textContent='No registered geometry for this plate';return;}
     try{
-      const response=await fetch('/api/model-registry/artifacts/'+plate.sha256+'/geometry',{credentials:'same-origin',signal});
-      if(!response.ok)throw new Error('Geometry unavailable ('+response.status+')');
-      const model=await response.json();const {mountViewer}=await import('/static/hmi_model_viewer.js');
+      const response=plate.geometry?null:await fetch((plate.executableGeometry?'/api/fabrication/artifacts/':'/api/model-registry/artifacts/')+plate.sha256+'/geometry',{credentials:'same-origin',signal});
+      if(response&&!response.ok)throw new Error('Geometry unavailable ('+response.status+')');
+      const model=plate.geometry||await response.json();const {mountViewer}=await import('/static/hmi_model_viewer.js');
       if(active!==current||signal.aborted||generation!==epoch)return;
       host.replaceChildren();current.viewer=mountViewer(host,model);await current.viewer.ready;
     }catch(error){if(active===current&&!signal.aborted&&generation===epoch){current.viewer?.dispose();current.viewer=null;host.textContent=error.message;}}
   }
-  rail.append(button('All plates',()=>{closePlateViewer();onSelect('');}));
+  if(!options.requirePlate)rail.append(button('All plates',()=>{closePlateViewer();onSelect('');}));
   for(const plate of project.plates){
     const card=button('Plate '+plate.id+' · '+(plate.name||''),()=>select(plate));
     card.style.cssText='flex:1 0 140px;max-width:240px;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden';
