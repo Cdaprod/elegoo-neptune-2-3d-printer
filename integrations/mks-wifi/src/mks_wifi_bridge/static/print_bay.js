@@ -409,7 +409,8 @@ function paintReview(){
  syncInlineGeometry();
  publishReviewPresentation(active);
  $('incoming-review-flow').hidden=!active;
- if(!active)return;
+ if(!active){closeLayerPad();return;}
+ if($('review-layer-keypad').open){if(layerPadIdentity!==layerPadCurrent()||stageActionInFlight)closeLayerPad();else paintLayerPad();}
  $('review-title').textContent=item.filename;
  $('review-title').title=item.filename;
  $('review-artifact').textContent='Exact G-code · SHA-256 '+item.sha256.slice(0,20)+' · '+item.status.replaceAll('_',' ');
@@ -530,6 +531,42 @@ $('review-confirm').onclick=submitReviewedPrint;
 for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.addEventListener('change',()=>{reviewError='';paintReview();});
 for(const control of ['review-inspection-enabled','review-inspection-mode','review-inspection-layer'])
  $(''+control).addEventListener('change',()=>{reviewError='';paintReview();});
+// Contextual touchscreen input; only Apply mutates the existing inspection field.
+const layerField=$('review-inspection-layer'),layerPad=$('review-layer-keypad');
+let layerDraft='',layerPadIdentity='';
+function layerPadMaximum(){return Math.max(0,(reviewLayerMetadata?.layer_count||0)-1);}
+function layerPadCurrent(){return reviewStageId+':'+reviewStageSha;}
+function paintLayerPad(){
+ const max=layerPadMaximum(),value=Number(layerDraft);
+ $('review-layer-draft').textContent=layerDraft||'—';
+ $('review-layer-range').textContent=max?'Completed layers 1–'+max:'Layer metadata unavailable';
+ layerPad.querySelector('[data-key="apply"]').disabled=!Number.isInteger(value)||value<1||value>max||stageActionInFlight||layerPadIdentity!==layerPadCurrent();
+}
+function closeLayerPad(){if(layerPad.open)layerPad.close();}
+if(hmiMode){
+ layerField.readOnly=true;layerField.inputMode='none';
+ layerField.addEventListener('click',()=>{
+  if(layerField.disabled||layerField.hidden||!layerPadMaximum()||layerPad.open)return;
+  layerDraft=String(layerField.value);layerPadIdentity=layerPadCurrent();paintLayerPad();layerPad.showModal();
+ });
+ layerPad.addEventListener('click',event=>{
+  const key=event.target.closest('button[data-key]')?.dataset.key;if(!key)return;
+  if(key==='cancel'){closeLayerPad();return;}
+  if(key==='apply'){
+   paintLayerPad();if(layerPad.querySelector('[data-key="apply"]').disabled)return;
+   layerField.value=String(Number(layerDraft));closeLayerPad();layerField.dispatchEvent(new Event('change',{bubbles:true}));return;
+  }
+  if(key==='clear')layerDraft='';
+  else if(key==='backspace')layerDraft=layerDraft.slice(0,-1);
+  else if(key==='minus'||key==='plus')layerDraft=String(Math.min(layerPadMaximum(),Math.max(1,Number(layerDraft||0)+(key==='plus'?1:-1))));
+  else if(/^\d$/.test(key))layerDraft=(layerDraft+key).replace(/^0+(?=\d)/,'').slice(0,Math.max(1,String(layerPadMaximum()).length));
+  paintLayerPad();
+ });
+ layerPad.addEventListener('cancel',event=>{event.preventDefault();closeLayerPad();});
+ window.addEventListener('pagehide',closeLayerPad);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)closeLayerPad();});
+ window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===window.parent&&event.data?.type==='neptune:presentation'&&event.data.active===false)closeLayerPad();});
+}
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad');}
 let candidateRows=null, candidateProject=null;
 async function refreshExecutableCandidates(){
