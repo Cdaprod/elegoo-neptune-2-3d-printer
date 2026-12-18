@@ -89,6 +89,7 @@
  let inspectorViewer=null;
  let inspectorRequest=null;
  let inspectorEpoch=0;
+ const galleryGeometryCache=new Map();
  let inspected=null;
  const geometrySource=source=>["local","native_cache","archive"].includes(source);
  const hasGeometry=(file,source)=>geometrySource(source)&&file.source_present!==false&&(source!=="native_cache"||file.geometry_available===true);
@@ -251,6 +252,7 @@
      if(epoch!==inspectorEpoch)return;
      const host=$("model-viewer-host");
      host.hidden=false;
+     if(/^[0-9a-f]{64}$/.test(file.sha256||'')){galleryGeometryCache.clear();galleryGeometryCache.set(file.sha256,{geometry,exact:source==='archive'&&!file.engineering});}
      const viewer=inspectorViewer=module.mountViewer(host,geometry);
      const ready=await viewer.ready;
      if(epoch!==inspectorEpoch||!ready)return;
@@ -633,6 +635,8 @@
   finally{trigger.disabled=false;}
  }
  function focusIncoming(target){
+  const visual=galleryGeometryCache.get(target.sha256);
+  if(visual)target={...target,visual};
   closeInspector();route('print-bay');
   const frame=$('print-bay-frame');
   const send=()=>{updateEmbeddedRendering();frame.contentWindow?.postMessage({type:'neptune:focus-incoming',...target},location.origin);};
