@@ -474,7 +474,7 @@ function paintReview(){
   ?reviewLayerMetadata?.layer_count===1?'Single layer · finish normally':'Uninterrupted print'
   :reviewLayerError||reviewCapabilityError||
   (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
-   !inspectionCapability?'Checking inspection capability…':!inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
+   !inspectionCapability?'Checking inspection capability…':!inspectionReady?(reviewDiagnosticsPending?'Checking inspection diagnostics…':inspectionCapability.scheduled_pause!==true?'Scheduled pause unavailable':inspectionCapability.automatic_parking!==true?'Automatic parking unavailable':'Inspection unavailable on this host'):'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
  $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
  const monitoring=reviewStep==='monitoring';
  const retry=$('review-diagnostic-retry');
@@ -502,7 +502,7 @@ function paintReview(){
     ?'OctoPrint operator controls are disabled · review remains available'
     :!deliveryAvailable?'OctoPrint delivery is unavailable'
     :!validStatus?'Stage is no longer eligible for starting'
-    :wantsInspection&&!inspectionReady?'Layer inspection is unavailable; disable it for an uninterrupted print'
+    :wantsInspection&&!inspectionReady?'Inspection blocked: '+$('review-inspection-status').textContent
     :!checked?'Confirm all four physical readiness checks'
     :'Ready for explicit physical start confirmation');
 }
@@ -546,13 +546,29 @@ async function postStageAction(stageId,operation,payload){
  if(!response.ok)throw Error(body.detail||operation+' rejected ('+response.status+')');
  return body;
 }
+function confirmPhysicalStart(item){
+ return new Promise(resolve=>{
+  if(document.getElementById('physical-start-dialog')){resolve(false);return;}
+  const dialog=document.createElement('dialog');dialog.id='physical-start-dialog';
+  dialog.style.cssText='width:min(460px,92vw);padding:16px;background:var(--bay-surface,#101419);color:var(--bay-text,#f1f5f9);border:1px solid var(--bay-line,#35414c);border-radius:9px';
+  const heading=text('h3','Confirm physical print start');
+  const description=text('p',item.filename+' · '+item.sha256.slice(0,16)+' · Heating and motion will begin. Confirm build plate clearance, filament, slicer compatibility and first-layer supervision.');
+  const cancel=text('button','Cancel'),start=text('button','Start print');start.className='primary';
+  for(const button of [cancel,start]){button.type='button';button.style.cssText='min-height:44px;margin:6px';}
+  let accepted=false;
+  cancel.onclick=()=>dialog.close();start.onclick=()=>{accepted=true;dialog.close();};
+  dialog.addEventListener('close',()=>{dialog.remove();resolve(accepted);},{once:true});
+  dialog.append(heading,description,cancel,start);document.body.append(dialog);dialog.showModal();cancel.focus();
+ });
+}
 async function submitReviewedPrint(){
  const item=reviewStage();
  if(!item||stageActionInFlight||$('review-confirm').disabled)return;
  const stageId=item.id,sha=item.sha256,status=item.status;
  const enabled=$('review-inspection-enabled').checked;
  const afterLayer=enabled?Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value):null;
- if(!confirm('PHYSICAL PRINT START: This will initiate heating and motion. Confirm the exact G-code, build plate clearance, loaded filament, compatible slicer settings and supervision of the first layer. Continue?'))return;
+ if(!await confirmPhysicalStart(item))return;
+ if(stageActionInFlight||$('review-confirm').disabled||reviewStage()?.id!==stageId||reviewStage()?.sha256!==sha||$('review-inspection-enabled').checked!==enabled||(enabled&&Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value)!==afterLayer))return;
  // Capture the selected stage before any asynchronous operation. Polling must never retarget it.
  stageActionInFlight=true;reviewError='';paintReview();
  try{
