@@ -632,18 +632,24 @@
   }catch(error){if(error.name!=='AbortError')text('inspector-status',error.message);}
   finally{trigger.disabled=false;}
  }
+ function focusIncoming(target){
+  closeInspector();route('print-bay');
+  const frame=$('print-bay-frame');
+  const send=()=>{updateEmbeddedRendering();frame.contentWindow?.postMessage({type:'neptune:focus-incoming',...target},location.origin);};
+  if(frame.contentDocument?.readyState==='complete')send();else frame.addEventListener('load',send,{once:true});
+ }
  $('prepare-package').addEventListener('click',async()=>{
   const trigger=$('prepare-package'),sha=trigger.dataset.packageSha,epoch=inspectorEpoch;
   trigger.disabled=true;
   try{
    await api('/api/fabrication/slicer-projects/'+encodeURIComponent(sha)+'/prepare',{method:'POST'});
-   if(epoch===inspectorEpoch)text('inspector-status','Sent to Incoming Print Jobs. Open Print Bay to continue.');
+   if(epoch===inspectorEpoch)focusIncoming({sha256:sha,preparation:true});
   }catch(error){if(epoch===inspectorEpoch)text('inspector-status',error.message);}
   finally{trigger.disabled=false;}
  });
  $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
   const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
-  await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});closeInspector();route('print-bay');
+  const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});focusIncoming({sha256:result?.sha256||file.sha256,stageId:result?.stage_id||result?.stage?.id});
  }catch(error){text('inspector-status',error.message);}});
 
  const updateGeometryPresentation=()=>inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);
