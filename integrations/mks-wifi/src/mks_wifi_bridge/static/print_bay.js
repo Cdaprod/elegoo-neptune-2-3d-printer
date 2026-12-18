@@ -47,6 +47,7 @@ function setBayMode(mode){
  if(!document.body.classList.contains('hmi'))return;
  if(stageActionInFlight||mode!=='incoming'&&$('incoming-selection').dataset.step==='review')return;
  document.body.dataset.workspace=mode==='cad'?'cad':mode==='incoming'?'incoming':'archive';
+ syncInlineGeometry();
  $('bay-mode-archive').setAttribute('aria-pressed',String(mode==='archive'));
  $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
@@ -72,6 +73,7 @@ window.addEventListener('message',event=>{
  }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
+ syncInlineGeometry();
  if(presentationActive)publishReviewPresentation($('incoming-selection').dataset.step==='review');
  if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace!=='cad'){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();}else {renderPlates();schedulePreviewFrame();}if(presentationActive)refreshWorkspace();}
 });
@@ -209,11 +211,12 @@ function animate(now){
  }
 }schedulePreviewFrame();
 window.addEventListener('neptune:plate-viewer',event=>{
+ inlineModalOpen=event.detail.open;syncInlineGeometry();
  if(event.detail.open){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();renderKey=null;}
  else if(previewCanRender()||presentationActive&&document.body.dataset.workspace==='cad'){renderKey=null;renderPlates();}
 });
-window.addEventListener('pagehide',()=>{closePlateViewer();if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();renderKey=null;}else if(presentationActive&&document.body.dataset.workspace==='cad')renderPlates();schedulePreviewFrame();});
+window.addEventListener('pagehide',()=>{stopInlineGeometry();closePlateViewer();if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();});
+document.addEventListener('visibilitychange',()=>{syncInlineGeometry();if(document.hidden){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();renderKey=null;}else if(presentationActive&&document.body.dataset.workspace==='cad')renderPlates();schedulePreviewFrame();});
 
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
@@ -336,6 +339,40 @@ let stageRefreshPromise=null,stageRefreshGeneration=0,stageRefreshHealthy=false;
 const DIAGNOSTIC_TIMEOUT_MS=10000;
 let reviewDiagnosticGeneration=0,reviewCapabilityError='',reviewDiagnosticsPending=false;
 let previewIdentity='',previewTimer=null;
+let inlineGeometry=null,inlineModalOpen=false;
+function stopInlineGeometry(){
+ const current=inlineGeometry;inlineGeometry=null;
+ if(current){current.abort.abort();current.viewer?.dispose();}
+ const host=$('incoming-geometry');host.hidden=true;host.replaceChildren();
+ const image=$('incoming-thumbnail');image.hidden=!image.getAttribute('src');
+}
+function syncInlineGeometry(){
+ const host=$('incoming-geometry');
+ const sha=previewIdentity.split(':').at(-1);
+ const eligible=presentationActive&&!document.hidden&&!inlineModalOpen&&document.body.dataset.workspace==='incoming'&&$('incoming-selection').dataset.step!=='review'&&/^[0-9a-f]{64}$/.test(sha);
+ if(!eligible){stopInlineGeometry();return;}
+ if(inlineGeometry?.identity===previewIdentity)return;
+ stopInlineGeometry();
+ const current={identity:previewIdentity,abort:new AbortController(),viewer:null};inlineGeometry=current;
+ const signal=current.abort.signal;
+ const timer=setTimeout(()=>current.abort.abort(),60000);
+ (async()=>{
+  try{
+   const response=await fetch('/api/fabrication/artifacts/'+sha+'/geometry',{credentials:'same-origin',signal});
+   if(!response.ok)throw Error('Geometry unavailable');
+   const model=await response.json();
+   const {mountViewer}=await import('/static/hmi_model_viewer.js');
+   if(inlineGeometry!==current||signal.aborted)return;
+   host.hidden=false;$('incoming-thumbnail').hidden=true;
+   current.viewer=mountViewer(host,model);
+   await current.viewer.ready;
+   if(inlineGeometry===current&&!signal.aborted){$('incoming-preview-caption').textContent='Interactive exact G-code deposition approximation';}
+  }catch(error){
+   if(inlineGeometry===current){current.viewer?.dispose();current.viewer=null;host.hidden=true;host.replaceChildren();const image=$('incoming-thumbnail');image.hidden=!image.getAttribute('src');}
+  }finally{clearTimeout(timer);}
+ })();
+}
+
 async function boundedDiagnostic(url){
  const controller=new AbortController();
  let timer;
@@ -369,6 +406,7 @@ function paintReview(){
  const active=!!item&&selectedStageId===reviewStageId;
  const host=$('incoming-selection');
  host.dataset.step=active?'review':'selection';
+ syncInlineGeometry();
  publishReviewPresentation(active);
  $('incoming-review-flow').hidden=!active;
  if(!active)return;
@@ -674,7 +712,7 @@ function renderArchiveStages(data,capabilities){
   const previewChanged=nextPreviewIdentity!==previewIdentity;
   if(previewChanged||!nextPreviewIdentity){
    clearTimeout(previewTimer);selectedImage.onload=null;selectedImage.onerror=null;
-   selectedImage.hidden=true;selectedImage.removeAttribute('src');previewIdentity=nextPreviewIdentity;
+   selectedImage.hidden=true;selectedImage.removeAttribute('src');previewIdentity=nextPreviewIdentity;stopInlineGeometry();
   }
   selectedTitle.textContent=selected?.filename||(pendingPreparedStage?'Waiting for prepared plate':'No incoming submission');
   selectedTitle.title=selected?.filename||'';
@@ -706,9 +744,9 @@ function renderArchiveStages(data,capabilities){
       if(settled||previewIdentity!==identity)return;
       settled=true;clearTimeout(previewTimer);
       probe.onload=null;probe.onerror=null;
-      selectedImage.hidden=!ok;
+      selectedImage.hidden=!ok||!!inlineGeometry?.viewer;
       if(ok)selectedImage.src=probe.src;
-      caption.textContent=detail;
+      if(!inlineGeometry?.viewer)caption.textContent=detail;
       if(!ok){
        probe.removeAttribute('src');
        const retry=document.createElement('button');
