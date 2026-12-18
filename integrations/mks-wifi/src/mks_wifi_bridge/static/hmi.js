@@ -13,8 +13,11 @@
  }
  let routeAnimation=null,leaveAnimation=null,departingPanel=null;
  function finishDeparture(){if(departingPanel){for(const key of ['display','position','inset','zIndex','pointerEvents'])departingPanel.style[key]='';departingPanel.inert=false;departingPanel=null;}}
- function updateEmbeddedRendering(){const frame=$("print-bay-frame");frame?.contentWindow?.postMessage({type:"neptune:presentation",active:state.view==="print-bay"},location.origin);}
- $("print-bay-frame").addEventListener("load",updateEmbeddedRendering);
+ function updateEmbeddedRendering(){const frame=$("print-bay-frame");frame?.contentWindow?.postMessage({type:"neptune:presentation",active:state.view==="print-bay"&&!$("model-inspector")?.open},location.origin);}
+ window.addEventListener("message",event=>{if(event.origin!==location.origin||event.source!==$("print-bay-frame").contentWindow||event.data?.type!=="neptune:print-review"||typeof event.data.active!=="boolean")return;$("app").dataset.printReview=String(event.data.active);});
+ $("print-bay-frame").addEventListener("load",()=>{$("app").dataset.printReview="false";updateEmbeddedRendering();});
+ window.addEventListener("hmi:inspector",updateEmbeddedRendering);
+ window.addEventListener("pagehide",()=>closeInspector());
  function route(view){if(!["overview","print-bay","models","observations","controls","settings"].includes(view))return;leaveAnimation?.cancel();finishDeparture();const prior=state.view,oldPanel=$('view-'+prior),oldDisplay=getComputedStyle(oldPanel).display;state.view=view;$('app').classList.toggle('operations-menu',view==='controls');document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active",el.id==="view-"+view));document.querySelectorAll("[data-go]").forEach(el=>{if(el.tagName==="BUTTON"){if(el.dataset.go===view)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");}});if(prior!==view&&!matchMedia('(prefers-reduced-motion: reduce)').matches){routeAnimation?.cancel();const panel=$('view-'+view);const order=['overview','print-bay','models','observations','controls'];const direction=order.indexOf(view)>order.indexOf(prior)?1:-1;departingPanel=oldPanel;Object.assign(oldPanel.style,{display:oldDisplay,position:'absolute',inset:'0',zIndex:'2',pointerEvents:'none'});oldPanel.inert=true;leaveAnimation=oldPanel.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${-direction*22}px,-4px,0) scale(.985)`}],{duration:230,easing:'cubic-bezier(.4,0,1,1)'});leaveAnimation.finished.then(finishDeparture,()=>{});routeAnimation=panel.animate([{opacity:0,transform:`translate3d(${direction*34}px,8px,0) scale(.975)`,filter:'blur(3px)'},{opacity:1,transform:'translate3d(0,0,0) scale(1)',filter:'blur(0)'}],{duration:480,easing:'cubic-bezier(.16,1,.3,1)'});}window.dispatchEvent(new CustomEvent('hmi:view',{detail:{view}}));updateEmbeddedRendering();if(view==="models")loadFiles();if(view==="controls"&&!$("operations-frame").getAttribute("src"))$("operations-frame").src="/?presentation=hmi-operations&view=machine";}
  document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>route(b.dataset.go)));
  const operationsViews=[['machine','Machine'],['macros','Macros'],['calibration','Calibration'],['motion','Motion'],['history','Print history'],['sdcard','SD card'],['console','Console']];
@@ -86,6 +89,7 @@
  let inspectorViewer=null;
  let inspectorRequest=null;
  let inspectorEpoch=0;
+ const galleryGeometryCache=new Map();
  let inspected=null;
  const geometrySource=source=>["local","native_cache","archive"].includes(source);
  const hasGeometry=(file,source)=>geometrySource(source)&&file.source_present!==false&&(source!=="native_cache"||file.geometry_available===true);
@@ -194,6 +198,8 @@
    if(file.archive&&(file.started_at||file.archive_collection==='history'))api('/api/fabrication/executions/'+encodeURIComponent(file.id)+'/detail',{signal:inspectorRequest.signal}).then(record=>{
     if(epoch!==inspectorEpoch)return;
     $('observation-list').replaceChildren(...(record.attachments||[]).map(item=>{const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+item.sha256+'/observation';link.textContent=item.kind+' · '+(item.filename||item.sha256.slice(0,12));link.style.display='block';return link;}));
+    const plateSources=record.plate_sources||[];
+    if(plateSources.length)text('inspector-details',plateSources.map(p=>'Exact source plate '+p.plate_id+' · '+p.package_sha.slice(0,16)).join(' · '));
     const latest=record.quality_assessments?.[0];$('quality-result').value=latest?.result||'unassessed';$('quality-notes').value=latest?.notes||'';
     text('execution-record','Observed events: '+(record.events||[]).slice(-8).map(event=>event.observed_at+' '+(event.payload?.state||event.event_type)).join(' · '));
    }).catch(error=>{if(epoch===inspectorEpoch&&error.name!=='AbortError')text('execution-record','Execution detail unavailable: '+error.message);});
@@ -209,12 +215,13 @@
    document.querySelectorAll('[data-view-angle]').forEach(button=>button.disabled=!hasGeometry(file,source));
    if(!hasGeometry(file,source)){text('inspector-status','Metadata only · no reconstructed model');text('inspector-details','Directory or history observation · original bytes not acquired');}
    const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
-   $("print-again").hidden=!executableFile;
+   $("print-again").hidden=!executableFile||!!file.source_project_sha;
    $("print-again").textContent=file.started_at?"Prepare reprint":"Prepare exact G-code in Print Bay";
    const packageSha=file.source_project_sha||file.metadata?.source_3mf||
      (/\.gcode\.3mf$|\.3mf$/i.test(file.filename||"")?file.sha256:null);
    $("prepare-package").hidden=!packageSha||!/^[a-f0-9]{64}$/.test(packageSha);
    $("prepare-package").dataset.packageSha=packageSha||"";
+   $("prepare-package").dataset.plate=file.selected_plate||"";
 
    if(file.archive)text("inspector-details",[file.state||"No recorded executions",file.started_at||file.ingested_at,file.ended_at||"Outcome not recorded",file.source||"Archived bytes"].join(" · "));
    $("factory-select-file").hidden=!["printer","printer_native"].includes(source);
@@ -229,7 +236,7 @@
    if(sourceProject)api('/api/fabrication/slicer-projects/'+sourceProject,{signal:inspectorRequest.signal}).then(project=>{
     if(epoch!==inspectorEpoch)return;
     const root=$('slicer-metadata');const description=document.createElement('p');description.textContent=project.bodies.length+' extracted bodies · '+project.plates.length+' plates · '+project.units+' · Original 3MF archived; model identity/authority unresolved';root.append(description);
-    for(const plate of project.plates){const row=document.createElement('p');row.textContent=plate.name+' · '+plate.instances.length+' placed instances';root.append(row);}
+    const browse=document.createElement('button');browse.type='button';browse.textContent='Browse build plates';browse.onclick=()=>browsePackagePlates();root.append(browse);
     const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+sourceProject+'/original';link.textContent='Download original 3MF';root.append(link);
     const settings=document.createElement('pre');settings.style.cssText='font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere';settings.textContent=JSON.stringify(project.settings,null,2);root.append(settings);
    }).catch(error=>{if(error.name!=='AbortError')text('slicer-metadata',error.message);});
@@ -245,6 +252,7 @@
      if(epoch!==inspectorEpoch)return;
      const host=$("model-viewer-host");
      host.hidden=false;
+     if(/^[0-9a-f]{64}$/.test(file.sha256||'')){galleryGeometryCache.clear();galleryGeometryCache.set(file.sha256,{geometry,exact:source==='archive'&&!file.engineering});}
      const viewer=inspectorViewer=module.mountViewer(host,geometry);
      const ready=await viewer.ready;
      if(epoch!==inspectorEpoch||!ready)return;
@@ -592,18 +600,62 @@
  };
  $('save-quality').addEventListener('click',async()=>{if(!(inspected?.file?.started_at||inspected?.file?.archive_collection==='history'))return;try{const result=await api('/api/fabrication/executions/'+encodeURIComponent(inspected.file.id)+'/quality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:$('quality-result').value,notes:$('quality-notes').value})});text('execution-record','Physical quality '+result.result+' · operator supplied; machine outcome unchanged');}catch(error){text('execution-record',error.message);}});
  $('archive-files').addEventListener('click',async()=>{try{const result=await api('/api/fabrication/reconcile',{method:'POST'});text('model-count',result.archived+' immutable artifacts preserved');}catch(error){text('model-count',error.message);}});
- $('prepare-package').addEventListener('click',()=>{
+ async function browsePackagePlates(){
   const sha=$('prepare-package').dataset.packageSha;
-  if(!sha||!/^[a-f0-9]{64}$/.test(sha))return;
+  const plate=$('prepare-package').dataset.plate;
+  const original=inspected,epoch=inspectorEpoch,disclosure=$('slicer-detail').open;
+  const trigger=$('prepare-package');trigger.disabled=true;
+  try{
+   const {plateSelection,focusMessage,fetchPlateInventory}=await import('/static/fabrication_plate_state.js');
+   const selection=plateSelection(sha,plate);if(!selection)return;
+   const inventory=await fetchPlateInventory(selection,inspectorRequest?.signal);
+   const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+   if(epoch!==inspectorEpoch||!$('model-inspector').open)return;
+   // Release the inspector WebGL context before opening the independent workspace.
+   closeInspector();
+   let applied=false;
+   const restore=event=>{
+    if(event.detail.open)return;
+    window.removeEventListener('neptune:plate-viewer',restore);
+    queueMicrotask(async()=>{if(!applied&&!document.hidden&&state.view==='models'&&original){await openInspector(original.file,original.source);$('slicer-detail').open=disclosure;}});
+   };
+   window.addEventListener('neptune:plate-viewer',restore);
+   try{
+    openProjectPlateViewer({sha,plates:inventory.plates,name:original?.file?.display_name||original?.file?.filename},plate,id=>{
+     applied=true;
+     const chosen=plateSelection(sha,id);if(!chosen)return;
+     route('print-bay');
+     const frame=$('print-bay-frame');
+     const focus=()=>frame.contentWindow?.postMessage(focusMessage(chosen),location.origin);
+     if(frame.contentDocument?.readyState==='complete')focus();
+     else frame.addEventListener('load',focus,{once:true});
+    });
+   }catch(error){window.removeEventListener('neptune:plate-viewer',restore);if(original)await openInspector(original.file,original.source);throw error;}
+  }catch(error){if(error.name!=='AbortError')text('inspector-status',error.message);}
+  finally{trigger.disabled=false;}
+ }
+ function focusIncoming(target){
+  const sourceSha=target.sourceSha||target.sha256;
+  const visual=galleryGeometryCache.get(sourceSha);
+  if(visual&&sourceSha!==target.sha256)target={...target,visual:{...visual,exact:false}};
+  if(visual&&!target.visual)target={...target,visual};
   closeInspector();route('print-bay');
   const frame=$('print-bay-frame');
-  const focus=()=>frame.contentWindow?.postMessage({type:'neptune:focus-package',sha256:sha},location.origin);
-  if(frame.contentDocument?.readyState==='complete')focus();
-  else frame.addEventListener('load',focus,{once:true});
+  const send=()=>{updateEmbeddedRendering();frame.contentWindow?.postMessage({type:'neptune:focus-incoming',...target},location.origin);};
+  if(frame.contentDocument?.readyState==='complete')send();else frame.addEventListener('load',send,{once:true});
+ }
+ $('prepare-package').addEventListener('click',async()=>{
+  const trigger=$('prepare-package'),sha=trigger.dataset.packageSha,epoch=inspectorEpoch;
+  trigger.disabled=true;
+  try{
+   await api('/api/fabrication/slicer-projects/'+encodeURIComponent(sha)+'/prepare',{method:'POST'});
+   if(epoch===inspectorEpoch)focusIncoming({sha256:sha,preparation:true});
+  }catch(error){if(epoch===inspectorEpoch)text('inspector-status',error.message);}
+  finally{trigger.disabled=false;}
  });
  $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
   const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
-  await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});closeInspector();route('print-bay');
+  const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});focusIncoming({sha256:result?.sha256||file.sha256,sourceSha:file.sha256,stageId:result?.stage_id||result?.stage?.id});
  }catch(error){text('inspector-status',error.message);}});
 
  const updateGeometryPresentation=()=>inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);

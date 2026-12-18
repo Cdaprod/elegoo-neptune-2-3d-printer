@@ -11,7 +11,7 @@ from zipfile import BadZipFile, ZipFile
 from .manufacturing.orca import CORE, PROD, metadata
 from .manufacturing.preview import transform
 
-VERSION = "3mf-bodies-v1"
+VERSION = "3mf-bodies-v2"
 NS = {"c": CORE}
 IDENTITY = "1 0 0 0 1 0 0 0 1 0 0 0"
 UNITS = {
@@ -35,6 +35,54 @@ def safe_member(name):
     if path.is_absolute() or "\\" in name or any(p in {"..", "."} for p in name.split("/")):
         raise ValueError("Unsafe package member")
     return name
+
+
+def resolve_plate_instances(build, plates):
+    """Resolve Orca per-object instance ordinals without duplicating shared objects."""
+    by_object = {}
+    for row in build:
+        by_object.setdefault(str(row["object_id"]), []).append(row)
+    claimed = set()
+    plate_ids = set()
+    for plate in plates:
+        plate_id = str(plate.get("id", ""))
+        if (
+            not plate_id.isascii()
+            or not plate_id.isdigit()
+            or not 1 <= int(plate_id) <= 100
+            or str(int(plate_id)) != plate_id
+        ):
+            raise ValueError("Invalid plate identity")
+        if plate_id in plate_ids:
+            raise ValueError("Duplicate plate identity")
+        plate_ids.add(plate_id)
+        selected = []
+        for member in plate["instances"]:
+            candidates = by_object.get(str(member.get("object_id")), [])
+            ordinal = member.get("instance_id")
+            if ordinal is None:
+                if len(candidates) != 1:
+                    raise ValueError("Ambiguous plate instance membership")
+                row = candidates[0]
+            else:
+                if (
+                    not str(ordinal).isascii()
+                    or not str(ordinal).isdigit()
+                    or len(str(ordinal)) > 10
+                    or int(ordinal) >= len(candidates)
+                ):
+                    raise ValueError("Invalid plate instance ordinal")
+                row = candidates[int(ordinal)]
+            index = row["instance"]
+            if index in claimed:
+                raise ValueError("Build instance assigned more than once")
+            claimed.add(index)
+            selected.append(index)
+        plate["build_indices"] = selected
+        plate["unassigned_build_count"] = 0
+    for plate in plates:
+        plate["unassigned_build_count"] = len(build) - len(claimed)
+    return plates
 
 
 def write_stl(path, vertices, triangles):
@@ -237,14 +285,17 @@ def extract_project(source, output):
                     "id": "1",
                     "name": "Build plate",
                     "instances": [{"object_id": row["object_id"]} for row in build],
+                    "build_indices": [row["instance"] for row in build],
                 }
             ]
+        else:
+            resolve_plate_instances(build, plates)
         for plate in plates:
-            ids = {item.get("object_id") for item in plate["instances"]}
+            indices = set(plate["build_indices"])
             points = []
             triangles = []
             for item in build:
-                if item["object_id"] not in ids:
+                if item["instance"] not in indices:
                     continue
                 for ref in item["bodies"]:
                     vertices, faces = meshes[(ref["resource"], ref["object_id"])]
@@ -260,7 +311,7 @@ def extract_project(source, output):
                     "plate-" + hashlib.sha256(str(plate["id"]).encode()).hexdigest()[:12] + ".stl"
                 )
                 write_stl(output / filename, points, triangles)
-                plate.update(geometry_file=filename, display=lod)
+                plate.update(geometry_file=filename, display=lod, instance_count=len(indices))
         project_settings = {}
         if "Metadata/project_settings.config" in names:
             raw = json.loads(package.read("Metadata/project_settings.config"))
@@ -508,10 +559,21 @@ class SlicerLibrary:
                 result.append({"model_id": identity, "revision_id": revision})
             for plate in plates:
                 if plate.get("sha256"):
+                    custody = db.execute(
+                        "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+                        (plate["sha256"],),
+                    ).fetchone()
+                    if not custody or custody[0] != "manufacturing_geometry":
+                        raise ValueError("Plate must reference archived geometry")
                     db.execute(
                         "INSERT OR IGNORE INTO artifact_relationships VALUES(?,?,'derived_from')",
                         (plate["sha256"], sha),
                     )
+            # Refresh only older manifests after canonical body checks succeed.
+            db.execute(
+                "UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=? AND processor!=?",
+                (VERSION, json.dumps(manifest), sha, VERSION),
+            )
         return {
             "source_sha256": sha,
             "bodies": result,
@@ -556,6 +618,53 @@ class SlicerLibrary:
             if row is None:
                 raise ValueError("Project has not been processed")
         return json.loads(row["manifest"])
+
+    def plate_inventory(self, sha):
+        manifest = self.detail(sha)
+        with self.archive.db() as db:
+            rows = db.execute(
+                "SELECT a.sha256,a.filename,a.metadata FROM artifact_relationships r "
+                "JOIN fabrication_artifacts a ON a.sha256=r.parent_sha256 "
+                "JOIN artifact_custody c ON c.sha256=a.sha256 "
+                "WHERE r.child_sha256=? AND r.relationship='derived_from' "
+                "AND c.archived=1 AND c.artifact_kind='execution_gcode'",
+                (sha,),
+            ).fetchall()
+        plates = []
+        for plate in manifest["plates"]:
+            identity = str(plate["id"])
+            executables = []
+            seen = set()
+            for row in rows:
+                for source in json.loads(row["metadata"]).get("slicer_package_sources", []):
+                    if (
+                        isinstance(source, dict)
+                        and source.get("source_sha256") == sha
+                        and str(source.get("plate")) == identity
+                    ):
+                        key = (row["sha256"], source.get("member"))
+                        if not key[1] or key in seen:
+                            continue
+                        seen.add(key)
+                        executables.append(
+                            {"sha256": row["sha256"], "filename": row["filename"], "member": key[1]}
+                        )
+            plates.append(
+                {
+                    **plate,
+                    "id": identity,
+                    "package_sha": sha,
+                    "geometry_sha": plate.get("sha256"),
+                    "executables": executables,
+                    "readiness": "executable_registered" if executables else "requires_slice",
+                }
+            )
+        return {
+            "schema_version": 1,
+            "package_sha": sha,
+            "processor": manifest.get("processor"),
+            "plates": plates,
+        }
 
 
 def ingest_sliced_project(archive, sha):
@@ -656,9 +765,9 @@ def ingest_sliced_project(archive, sha):
                     plate = next((p for p in manifest["plates"] if str(p["id"]) == plate_id), None)
                     keys = set()
                     if plate:
-                        ids = {str(i.get("object_id")) for i in plate["instances"]}
+                        indices = set(plate.get("build_indices", []))
                         for instance in manifest["build"]:
-                            if str(instance["object_id"]) in ids:
+                            if instance["instance"] in indices:
                                 keys.update(
                                     (b["resource"], b["object_id"]) for b in instance["bodies"]
                                 )
@@ -761,6 +870,13 @@ def install(app, read_auth, write_auth, archive):
     def project(sha: str):
         try:
             return library.detail(sha)
+        except ValueError as error:
+            raise HTTPException(404, str(error)) from error
+
+    @app.get("/api/fabrication/slicer-projects/{sha}/plates", dependencies=[Depends(read_auth)])
+    def project_plates(sha: str):
+        try:
+            return library.plate_inventory(sha)
         except ValueError as error:
             raise HTTPException(404, str(error)) from error
 

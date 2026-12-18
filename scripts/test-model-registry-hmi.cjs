@@ -63,14 +63,35 @@ const crypto=require('node:crypto');
   assert.equal(await ingest('Simulated-Orca.3mf','slicer_project'),fixture.source_sha256);
   const mesh=await ingest('body.stl','manufacturing_geometry');for(const body of fixture.bodies)body.sha256=mesh;
   fixture.plates[0].sha256=await ingest('plate.stl','manufacturing_geometry');
-  const registered=await page.request.post(base+'/api/fabrication/slicer-projects/'+fixture.source_sha256+'/register',{data:fixture});assert.equal(registered.status(),200);
+  const registered=await page.request.post(base+'/api/fabrication/slicer-projects/'+fixture.source_sha256+'/register',{data:fixture});assert.equal(registered.status(),200,await registered.text());
   const registration=await registered.json();assert.equal(registration.bodies.length,2);assert.equal(registration.identity,'candidate');
-  const repeated=await page.request.post(base+'/api/fabrication/slicer-projects/'+fixture.source_sha256+'/register',{data:fixture});assert.deepEqual(await repeated.json(),registration);
+  const repeated=await page.request.post(base+'/api/fabrication/slicer-projects/'+fixture.source_sha256+'/register',{data:fixture});assert.equal(repeated.status(),200,await repeated.text());assert.deepEqual(await repeated.json(),registration);
   const original=await page.request.get(base+'/api/fabrication/artifacts/'+fixture.source_sha256+'/original');assert.equal(crypto.createHash('sha256').update(await original.body()).digest('hex'),fixture.source_sha256);
   const actual=await browser.newPage({viewport:{width:1280,height:400},hasTouch:true});
   actual.on('pageerror',e=>errors.push(e.message));await actual.goto(base+'/hmi');await actual.locator('nav [data-go=models]').tap();await actual.locator('#gallery-quick').selectOption('advanced');await actual.locator('#storage-provider').selectOption('slicer_projects');
   await actual.locator('.model').filter({hasText:'Simulated-Orca.3mf'}).tap();await actual.locator('#model-viewer-host canvas').waitFor();
   await actual.locator('#slicer-detail summary').tap();await actual.locator('#slicer-metadata').filter({hasText:'2 extracted bodies'}).waitFor();
+  const inspectorLayout=()=>actual.locator('#model-inspector').evaluate(el=>{
+   const rect=node=>{const r=node.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round);};
+   return [rect(el),rect(document.querySelector('#model-viewer-host')),rect(document.querySelector('#inspector-close'))];
+  });
+  const originalTitle=await actual.locator('#inspector-title').innerText();
+  const before=await inspectorLayout();
+  await actual.locator('#slicer-metadata').getByRole('button',{name:'Browse build plates'}).click();
+  const plateModal=actual.locator('dialog.project-plate-dialog[open]');
+  await plateModal.waitFor();
+  try{await plateModal.locator('canvas').waitFor();}
+  catch(error){throw new Error('Project plate preview failed: '+await plateModal.innerText(),{cause:error});}
+  assert.equal(await actual.locator('#model-viewer-host canvas').count(),0,'Original WebGL context must be released');
+  assert.equal(await plateModal.locator('canvas').count(),1);
+  await plateModal.getByRole('button',{name:'Close',exact:true}).click();
+  await actual.locator('#model-inspector[open] #model-viewer-host canvas').waitFor();
+  assert.equal(await actual.locator('#inspector-title').innerText(),originalTitle);
+  // The restored inspector starts with collapsed metadata; restore the same disclosure state.
+  if(!await actual.locator('#slicer-detail').evaluate(el=>el.open))await actual.locator('#slicer-detail summary').click();
+  await actual.locator('#slicer-metadata').filter({hasText:'2 extracted bodies'}).waitFor();
+  assert.deepEqual(await inspectorLayout(),before,'Original inspector layout must survive modal round trip');
+  assert.equal(await actual.locator('.project-plate-dialog').count(),0);
   if(process.env.HMI_SCREENSHOT_DIR)await actual.screenshot({path:process.env.HMI_SCREENSHOT_DIR+'/hmi-3mf-plate-1280x400.png'});
   await actual.locator('#inspector-close').tap();await actual.locator('#storage-provider').selectOption('models');await actual.locator('#model-filter').fill('Simulated 3MF body');
   await actual.locator('.model:not([hidden])').first().tap();await actual.locator('#model-viewer-host canvas').waitFor();

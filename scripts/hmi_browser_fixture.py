@@ -39,7 +39,7 @@ def fixture_stl(path, offsets):
                 values=[value for index in face for value in (vertices[index][0]+offset,*vertices[index][1:])]
                 output.write(struct.pack('<12fH',0,0,0,*values,0))
 fixture_stl(slicer/'body.stl',[0]);fixture_stl(slicer/'plate.stl',[0,20])
-manifest = {'schema_version':1,'processor':'3mf-bodies-v1','source_sha256':hashlib.sha256(project.read_bytes()).hexdigest(),'source_name':project.name,'units':'mm','settings':{'layer_height':'0.2'},'build':[],
+manifest = {'schema_version':1,'processor':'3mf-bodies-v2','source_sha256':hashlib.sha256(project.read_bytes()).hexdigest(),'source_name':project.name,'units':'mm','settings':{'layer_height':'0.2'},'build':[{'object_id':'1','instance':0,'transform':'1 0 0 0 1 0 0 0 1 0 0 0'},{'object_id':'2','instance':1,'transform':'1 0 0 0 1 0 0 0 1 20 0 0'}],
             'bodies':[{'name':f'Simulated 3MF body {i}','object_id':str(i),'resource':'3D/3dmodel.model','mesh_fingerprint':hashlib.sha256((slicer/'body.stl').read_bytes()).hexdigest(),'display':{'method':'full_mesh'},'geometry_file':'body.stl','instances':[]} for i in (1,2)],
-            'plates':[{'id':'1','name':'Simulated plate','geometry_file':'plate.stl','instances':[{'object_id':'1'},{'object_id':'2'}]}]}
+            'plates':[{'id':'1','name':'Simulated plate','geometry_file':'plate.stl','build_indices':[0,1],'instance_count':2,'unassigned_build_count':0,'instances':[{'object_id':'1'},{'object_id':'2'}]}]}
 (slicer/'manifest.json').write_text(json.dumps(manifest))

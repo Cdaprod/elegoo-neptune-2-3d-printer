@@ -103,3 +103,17 @@ plugins:
 ### Wide appliance presentation refinement
 
 The existing cards, masked artwork, gradients and three Print Bay workspaces are retained. HMI-only near-black neutral surfaces use cyan for selection/navigation, vivid orange for service and inspection, green for start/resume and red for failures. Existing desktop styling is unchanged. The pause options popover uses the available width for service and checkpoint columns, with 44px action targets. Incoming jobs, archived executables and CAD plates use explicit page navigation rather than scrolling, preserving the selected job review and limiting displayed CAD previews. Browser geometry assertions cover the shorter 1280×240 fixture as well as the 1280×400 parent HMI. These are presentation changes only; physical commissioning remains locked.
+
+## Multi-plate preflight integration (PR #64)
+
+The dedicated full-width review is bound to the exact resolved executable, not
+package geometry or the selected filename alone. Layer metadata and inspection
+capability reads each have a ten-second deadline. Failed or invalid responses
+inhibit inspection-enabled start; Retry inspection diagnostics repeats only
+read operations and retains the current review and readiness acknowledgments.
+A stale response from another review cannot authorize this stage. A single-layer
+artifact defaults to uninterrupted printing. An operator may explicitly disable
+inspection for an ordinary print, subject to all remaining readiness and server
+control gates. Queue refresh failure inhibits start independently of inspection.
+The native resume release blocker and physical commissioning requirements above
+remain unchanged. Browser fixtures are simulated and not commissioning evidence.

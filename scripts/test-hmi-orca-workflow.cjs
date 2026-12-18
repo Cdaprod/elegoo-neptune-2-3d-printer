@@ -14,24 +14,27 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   const executable='a'.repeat(64),packageSha='b'.repeat(64),legacy='c'.repeat(64);
   const filename='Neptune 2(V010_printed_parts.3mf)_0.2.gcode';
   let failStageRefresh=false, emptyQueue=false, controlsEnabled=false;
+  let layerMode='valid', thumbnailRequests=0;
+  let preparation=null,preparedStage=null;
+  const preparationWrites=[];
   const stages=[
    {id:'1'.repeat(32),sha256:executable,filename,created_at:'2026-12-01T19:00:00Z',status:'staged_requires_compatibility_confirmation',slicer_submission_key:'orca:'+packageSha+':'+executable},
    {id:'2'.repeat(32),sha256:legacy,filename:'Legacy.gcode',created_at:'2026-11-30T19:00:00Z',status:'delivered_octoprint_local'},
   ];
   await page.route('**/api/fabrication/staging/queue',route=>failStageRefresh
    ?route.fulfill({status:503,json:{detail:'Transient read failure'}})
-   :route.fulfill({json:{items:emptyQueue?[]:stages,usb_delivery_enabled:true}}));
+   :route.fulfill({json:{items:[...(emptyQueue?[]:stages),...(preparedStage?[preparedStage]:[])],preparations:preparation?[preparation]:[],usb_delivery_enabled:true}}));
   await page.route('**/api/octoprint/control/capabilities',route=>route.fulfill({json:{enabled:controlsEnabled}}));
   await page.route('**/api/fabrication/inspection/capabilities',route=>route.fulfill({json:{scheduled_pause:false,automatic_parking:false}}));
-  await page.route('**/api/fabrication/artifacts/*/layers',route=>route.fulfill({json:{layer_count:366,scheme:'orca'}}));
-  await page.route('**/api/fabrication/artifacts/*/thumbnail',route=>route.fulfill({status:404,body:'No preview'}));
+  await page.route('**/api/fabrication/artifacts/*/layers',route=>layerMode==='stall'?new Promise(resolve=>setTimeout(()=>{route.abort().catch(()=>{}).finally(resolve);},15000)):route.fulfill({json:{layer_count:layerMode==='invalid'?0:366,scheme:'orca'}}));
+  await page.route('**/api/fabrication/artifacts/*/thumbnail',route=>{thumbnailRequests++;return route.fulfill({status:404,body:'No preview'});});
   await page.route('**/api/fabrication/library/executables',route=>route.fulfill({json:{items:[
    {sha256:executable,filename,ingested_at:'2026-12-01T19:00:00Z',source_packages:[{source_sha256:packageSha,plate:'1'}]},
    {sha256:legacy,filename:'Legacy.gcode',ingested_at:'2026-11-30T19:00:00Z',source_packages:[]}
   ]}}));
   await page.route('**/api/fabrication/slicer-projects',route=>route.fulfill({json:{items:[
    {sha256:packageSha,preview_sha256:'d'.repeat(64),filename:'V010_printed_parts.gcode.3mf',
-    body_count:8,instance_count:11,plate_count:1,executable_count:1,
+    body_count:8,instance_count:11,plate_count:2,executable_count:2,
     processing_state:'complete',registered_at:'2026-12-01T19:00:00Z'}
   ]}}));
   await page.route('**/api/printer/status',route=>route.fulfill({json:{
@@ -51,7 +54,11 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   assert.match(await bay.locator('#incoming-title').innerText(),/V010/);
   assert.match(await bay.locator('#incoming-provenance').innerText(),/Exact submitted 3MF/);
   await bay.locator('#incoming-preview-caption').filter({hasText:'Preview unavailable'}).waitFor();
-  assert.equal(await bay.locator('#incoming-actions button').count(),2);
+  assert.equal(await bay.locator('#incoming-actions button').count(),3);
+  const inspectExact=bay.locator('#incoming-actions').getByRole('button',{name:'Inspect exact G-code in 3D',exact:true});
+  assert.equal(await inspectExact.count(),1,'Incoming submission exposes its exact archived geometry');
+  assert.equal(await inspectExact.isEnabled(),true);
+  assert.deepEqual(writes,[],'Geometry inspection availability does not authorize printer writes');
   assert.equal(await bay.locator('#incoming-actions .primary').isDisabled(),false);
   const incomingGeometry=await bay.locator('body').evaluate(()=>{
    const root=document.querySelector('main'),panels=['#archive-stage-cards','.incoming-preview','.incoming-review','#incoming-actions .primary'];
@@ -66,12 +73,37 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    assert.ok(part.left>=incomingGeometry.root.left-3&&part.right<=incomingGeometry.root.right+3&&part.top>=incomingGeometry.root.top-3&&part.bottom<=incomingGeometry.root.bottom+3,
     'Incoming control clipped: '+JSON.stringify(part));
   }
+  const previewCount=thumbnailRequests;
+  await page.waitForTimeout(4500);
+  assert.equal(thumbnailRequests,previewCount,'Polling must not restart a settled preview');
+  layerMode='invalid';
   // Review is an actual in-HMI transition, regardless of OctoPrint control readiness.
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
   assert.match(await bay.locator('#review-title').innerText(),/V010/);
   assert.equal(await bay.locator('#review-inspection-enabled').isChecked(),true);
-  assert.equal(await bay.locator('[data-review-check]').count(),0);
+  assert.equal(await bay.locator('[data-review-check]').count(),4);
+  const visualChecks=await bay.locator('#review-checks .review-check').evaluateAll(labels=>labels.map(label=>{
+   const art=getComputedStyle(label,'::before');
+   const style=getComputedStyle(label);
+   return {visual:label.dataset.visual,check:label.querySelector('input').dataset.reviewCheck,
+    mask:art.maskImage,artHeight:parseFloat(art.height),artRow:art.gridRowStart,
+    borderRadius:style.borderRadius,checkRow:getComputedStyle(label.querySelector('input')).gridRowStart};
+  }));
+  assert.deepEqual(visualChecks.map(item=>item.visual),['plate','filament','settings','supervision']);
+  for(const item of visualChecks){
+   assert.equal(item.visual,item.check);
+   assert.match(item.mask,/data:image/);
+   assert.ok(item.artHeight>=38,'Readiness illustration must have visible height');
+   assert.equal(item.artRow,'1');
+   assert.equal(item.checkRow,'2');
+   assert.equal(item.borderRadius,'0px','Readiness region must not become separate cards');
+  }
+  const firstCheck=bay.locator('[data-review-check="plate"]');
+  await firstCheck.check();
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Partial readiness cannot enable execution');
+  await firstCheck.uncheck();
+  assert.equal(await bay.locator('.incoming-preview').isVisible(),false);
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
   assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Review does not bypass disabled execution controls');
   const reviewGeometry=await bay.locator('body').evaluate(()=>{
@@ -88,13 +120,34 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    control.y>=reviewGeometry.root.top-3&&control.bottom<=reviewGeometry.root.bottom+3,
    'Review control clipped '+JSON.stringify(control));
   assert.equal(await bay.locator('.incoming-head').isVisible(),false,'Review must reclaim queue space');
+  assert.equal(await bay.locator('#bay-mode-switch').isVisible(),false,'Review must reclaim navigation space');
+  const reviewPanel=await bay.locator('#archive-stage-panel').evaluate(panel=>{
+   const outer=panel.getBoundingClientRect(),main=panel.closest('main').getBoundingClientRect();
+   return {top:outer.top-main.top,height:outer.height,available:main.height,border:parseFloat(getComputedStyle(panel).borderTopWidth)};
+  });
+  assert.ok(reviewPanel.top<=8&&reviewPanel.height>=reviewPanel.available-12,'Review must occupy full workspace '+JSON.stringify(reviewPanel));
+  assert.ok(reviewPanel.border>0,'Review must preserve parent border');
+  await bay.locator('#bay-mode-archive').evaluate(button=>button.click());
+  assert.equal(await bay.locator('#incoming-selection').getAttribute('data-step'),'review','Background navigation cannot abandon review');
   if(process.env.HMI_SCREENSHOT_DIR){
    const fs=require('node:fs');fs.mkdirSync(process.env.HMI_SCREENSHOT_DIR,{recursive:true});
    await page.screenshot({path:process.env.HMI_SCREENSHOT_DIR+'/hmi-print-review-1280x400.png'});
   }
+  await bay.locator('#review-inspection-status').filter({hasText:'Invalid layer count'}).waitFor();
   assert.deepEqual(writes,[],'Review and inspection selection must not contact the printer');
   await bay.locator('#review-back').click();
   await bay.locator('#incoming-selection[data-step="selection"]').waitFor();
+  assert.equal(await bay.locator('#bay-mode-switch').isVisible(),true,'Back restores workspace navigation');
+  layerMode='stall';
+  await bay.locator('#incoming-actions .primary').click();
+  await bay.locator('#review-inspection-status').filter({hasText:'Timed out after 10 seconds'}).waitFor({timeout:13000});
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
+  layerMode='valid';
+  await bay.locator('#review-diagnostic-retry:enabled').click();
+  await bay.locator('#review-inspection-status[data-state="unavailable"]').waitFor();
+  assert.equal(await bay.locator('#review-diagnostic-retry').isVisible(),false);
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
+  await bay.locator('#review-back').click();
   if(await bay.locator('#archive-stage-cards .incoming-queue-item').count()<2){
    await bay.locator('#incoming-next').click();
    await bay.locator('#archive-stage-cards .incoming-queue-item').first().click();
@@ -114,6 +167,49 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   }));
   assert.ok(bounds.height<=bounds.viewportHeight+3,'Print Bay clips viewport: '+JSON.stringify(bounds));
   assert.ok(bounds.width<=bounds.viewportWidth+3,'Print Bay overflows horizontally: '+JSON.stringify(bounds));
+  // Modal regression: scoped archive retains its original grid during selection and dismissal.
+  const plateA='d'.repeat(64),plateB='f'.repeat(64),geometryRequests=[];
+  const fixtureGeometry=await (await page.request.get(base+'/api/hmi/model-geometry?path=Display-bracket.gcode')).json();
+  await page.route('**/api/fabrication/library/executables?package_sha='+packageSha,route=>route.fulfill({json:{items:[
+   {sha256:executable,filename,source_packages:[{source_sha256:packageSha,plate:'1'}]},
+   {sha256:legacy,filename:'Second plate.gcode',source_packages:[{source_sha256:packageSha,plate:'2'}]}
+  ]}}));
+  await page.route('**/api/fabrication/slicer-projects/'+packageSha+'/plates',route=>route.fulfill({json:{package_sha:packageSha,plates:[
+   {id:'1',name:'Enclosure',sha256:plateA,executables:[{sha256:executable}]},
+   {id:'2',name:'Knobs',sha256:plateB,executables:[{sha256:legacy}]}
+  ]}}));
+  await page.route('**/api/model-registry/artifacts/*/geometry',route=>{
+   geometryRequests.push(new URL(route.request().url()).pathname.split('/').at(-2));
+   return route.fulfill({json:fixtureGeometry});
+  });
+  await page.evaluate(sha=>document.querySelector('#print-bay-frame').contentWindow.postMessage({type:'neptune:focus-package',sha256:sha,plate:''},location.origin),packageSha);
+  await bay.locator('#browse-build-plates:visible').waitFor();
+  const layout=()=>bay.locator('body').evaluate(()=>Object.fromEntries(['main','#candidate-panel','#candidate-list','#candidate-scope'].map(selector=>{
+   const el=document.querySelector(selector),r=el.getBoundingClientRect();return [selector,[r.x,r.y,r.width,r.height].map(Math.round)];
+  })));
+  const archiveBefore=await layout();
+  const archiveText=await bay.locator('#candidate-list').innerText();
+  await bay.locator('#browse-build-plates').click();
+  const modal=bay.locator('dialog.project-plate-dialog[open]');
+  await modal.locator('canvas').waitFor();
+  assert.deepEqual(await layout(),archiveBefore,'Modal must not reflow archive layout');
+  assert.equal(await bay.locator('#archive-plate-navigation').count(),0);
+  await modal.getByRole('button',{name:'Plate 2 · Knobs',exact:true}).click();
+  await modal.locator('canvas').waitFor();
+  assert.equal(await modal.locator('canvas').count(),1);
+  assert.ok(geometryRequests.includes(plateA)&&geometryRequests.includes(plateB),'Each selected plate must request its exact geometry');
+  await modal.getByRole('button',{name:'Close',exact:true}).click();
+  await modal.waitFor({state:'detached'});
+  assert.deepEqual(await layout(),archiveBefore,'Closing modal must restore identical archive bounds');
+  assert.equal(await bay.locator('#candidate-list').innerText(),archiveText,'Dismissal must not apply selection');
+  await bay.locator('#browse-build-plates').click();
+  await modal.getByRole('button',{name:'Plate 2 · Knobs',exact:true}).click();
+  await modal.getByRole('button',{name:'Show sliced G-code',exact:true}).click();
+  await bay.locator('#candidate-scope').filter({hasText:'Plate 2'}).waitFor();
+  assert.match(await bay.locator('#candidate-list').innerText(),/Second plate/);
+  assert.deepEqual(writes,[],'Plate browsing and selection are read-only');
+  await bay.locator('#clear-candidate-filter').click();
+  await bay.locator('#browse-build-plates').waitFor({state:'hidden'});
   failStageRefresh=true;
   await bay.locator('#refresh-candidates').click();
   await bay.locator('#bay-mode-incoming').click();
@@ -128,6 +224,8 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
   await bay.locator('#review-inspection-enabled').uncheck();
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Physical readiness is required');
+  for(const check of await bay.locator('[data-review-check]').all())await check.check();
   await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   controlsEnabled=false;
   await bay.locator('#review-confirm:disabled').waitFor({timeout:12000});
@@ -167,6 +265,58 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   assert.match(await page.locator('#models .model:visible').first().innerText(),/Legacy/);
   assert.deepEqual(writes,[],'Browser tests must not dispatch any printer or archive mutation');
   assert.deepEqual(errors,[]);
+  // Real Gallery control -> simulated persistent preparation -> independent incoming modal.
+  await page.route('**/api/fabrication/slicer-projects/'+packageSha+'/prepare',route=>{
+   preparationWrites.push('prepare');
+   preparation={package_sha:packageSha,filename:'V010_printed_parts.gcode.3mf',created_at:'2026-12-17T00:00:00Z'};
+   return route.fulfill({json:preparation});
+  });
+  await page.route('**/api/fabrication/slicer-projects/'+packageSha+'/prepare/*',route=>{
+   assert.equal(route.request().url().split('/').at(-1),'2');
+   preparationWrites.push('plate:2');
+   preparedStage={id:'3'.repeat(32),sha256:legacy,package_sha:packageSha,plate_id:'2',filename:'Second plate.gcode',status:'staged_requires_compatibility_confirmation',created_at:'2026-12-17T00:00:00Z'};
+   preparation=null;
+   return route.fulfill({json:preparedStage});
+  });
+  await page.locator('#gallery-source').selectOption('archive');
+  await page.locator('#gallery-type').selectOption('project');
+  await page.locator('#models .model:visible').first().click();
+  await page.locator('#prepare-package:visible').click();
+  await page.locator('#inspector-status').filter({hasText:'Sent to Incoming Print Jobs'}).waitFor();
+  assert.deepEqual(preparationWrites,['prepare']);
+  await page.locator('#prepare-package').click();
+  await page.locator('#prepare-package:enabled').waitFor();
+  assert.deepEqual(preparationWrites,['prepare','prepare']);
+  await page.locator('#inspector-close').click();
+  await page.locator('#model-inspector').waitFor({state:'hidden'});
+  await page.locator('nav [data-go="print-bay"]').click();
+  await bay.locator('#incoming-title').filter({hasText:'V010_printed_parts.gcode.3mf'}).waitFor();
+  const incomingBounds=()=>bay.locator('#incoming-selection').evaluate(el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height];});
+  assert.equal(await bay.locator('[data-stage-id="prepare:'+packageSha+'"]').count(),1,'Repeated intent must render one queue entry');
+  const beforeModal=await incomingBounds();
+  await bay.locator('#incoming-actions .primary').click();
+  await modal.waitFor();
+  assert.deepEqual(await incomingBounds(),beforeModal);
+  await modal.getByRole('button',{name:'Plate 2 · Knobs',exact:true}).click();
+  await modal.getByRole('button',{name:'Close',exact:true}).click();
+  await modal.waitFor({state:'detached'});
+  assert.deepEqual(await incomingBounds(),beforeModal);
+  assert.deepEqual(preparationWrites,['prepare','prepare'],'Cancellation must not resolve preparation');
+  await bay.locator('#incoming-actions .primary').click();
+  await modal.getByRole('button',{name:'Plate 2 · Knobs',exact:true}).click();
+  await modal.getByRole('button',{name:'Show sliced G-code',exact:true}).click();
+  await bay.locator('#incoming-selection[data-step="review"]').waitFor();
+  assert.match(await bay.locator('#review-title').innerText(),/Second plate/);
+  assert.match(await bay.locator('#review-artifact').innerText(),new RegExp(legacy.slice(0,20)));
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true);
+  assert.deepEqual(preparationWrites,['prepare','prepare','plate:2']);
+  assert.equal(await bay.locator('[data-stage-id="prepare:'+packageSha+'"]').count(),0);
+  assert.equal(await bay.locator('[data-review-check]:checked').count(),0);
+  assert.equal(await bay.locator('#review-inspection-enabled').isChecked(),true);
+  assert.ok(writes.every(url=>url.includes('/slicer-projects/'+packageSha+'/prepare')),'Only simulated preparation writes are allowed');
+  await bay.locator('#review-back').click();
+  assert.match(await bay.locator('#incoming-provenance').innerText(),/Plate 2/);
+  preparedStage=null;
   // Positive execution lifecycle uses mocked HTTP responses ONLY; no physical printer is reachable.
   const stageWrites=[];
   await page.route('**/api/fabrication/staging/*/deliver',route=>{
@@ -179,10 +329,13 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
   });
   emptyQueue=false;controlsEnabled=true;
   await page.locator('nav [data-go="print-bay"]').click();
+  await bay.locator('#incoming-title').filter({hasText:'V010'}).waitFor({timeout:12000});
   await bay.locator('#archive-stage-cards .incoming-queue-item').first().waitFor({timeout:12000});
   await bay.locator('#incoming-actions .primary').click();
   await bay.locator('#incoming-selection[data-step="review"]').waitFor();
   await bay.locator('#review-inspection-enabled').uncheck();
+  assert.equal(await bay.locator('#review-confirm').isDisabled(),true,'Physical readiness is required');
+  for(const check of await bay.locator('[data-review-check]').all())await check.check();
   await bay.locator('#review-confirm:enabled').waitFor({timeout:12000});
   assert.deepEqual(stageWrites,[],'Readiness acknowledgment alone must not start printing');
   page.once('dialog',dialog=>dialog.accept());
@@ -243,6 +396,15 @@ const base=process.env.HMI_BASE_URL||'http://127.0.0.1:8000';
    width:el.scrollWidth,clientWidth:el.clientWidth,height:el.scrollHeight,clientHeight:el.clientHeight
   }));
   assert.ok(panes.width<=panes.clientWidth+2&&panes.height<=panes.clientHeight+2,JSON.stringify(panes));
+  const candidateControls=await inspection.locator('#candidate-list').evaluate(el=>{
+   const bounds=el.getBoundingClientRect();
+   return [...el.querySelectorAll('.candidate-preview-group>button')].map(button=>{
+    const rect=button.getBoundingClientRect();
+    return {label:button.textContent,inside:rect.left>=bounds.left-2&&rect.right<=bounds.right+2&&rect.top>=bounds.top-2&&rect.bottom<=bounds.bottom+2,height:rect.height};
+   });
+  });
+  assert.ok(candidateControls.length>0);
+  assert.ok(candidateControls.every(control=>control.inside&&control.height>=44),JSON.stringify(candidateControls));
   await inspection.locator('#bay-mode-incoming').click();
   const menu=inspection.locator('#inspection-schedule-menu');
   await menu.waitFor({state:'visible'});

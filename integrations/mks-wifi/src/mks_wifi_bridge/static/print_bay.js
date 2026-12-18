@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import {plateSelection,matchingSources,fetchPlateInventory} from '/static/fabrication_plate_state.js';
+import {closePlateViewer} from '/static/fabrication_plate_viewer.js';
 import {preparationState} from '/static/print_bay_state.js';
 import {OrbitControls} from '/static/vendor/OrbitControls.js';
 const $ = id => document.getElementById(id);
 const text = (tag, value) => {const e=document.createElement(tag);e.textContent=value;return e;};
 let projects=[], artifacts=[], selectedPlate=null, views=[], generation=0, worker={online:false}, jobs=[], renderKey=null, refreshing=false, deliveryInFlight=false;
-let packageFilter='';
+let packageFilter='',plateFilter='';
 const hmiMode=document.body.classList.contains('hmi');
 const pages={incoming:0,archive:0,cad:0};
 if(hmiMode)$('bay-mode-switch').insertBefore($('message'),$('inspection-action'));
@@ -43,20 +45,32 @@ window.addEventListener('resize',()=>{
 let presentationActive=window.parent===window||new URLSearchParams(location.search).get('presentation')!=='hmi';
 function setBayMode(mode){
  if(!document.body.classList.contains('hmi'))return;
+ if(stageActionInFlight||mode!=='incoming'&&$('incoming-selection').dataset.step==='review')return;
  document.body.dataset.workspace=mode==='cad'?'cad':mode==='incoming'?'incoming':'archive';
+ syncInlineGeometry();
  $('bay-mode-archive').setAttribute('aria-pressed',String(mode==='archive'));
  $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
  if(mode==='cad'){inspectionSnapshot=null;paintInspection();}
- if(mode!=='incoming'){reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();}
- if(mode==='cad'){renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();if(mode==='archive')refreshExecutableCandidates();}
+ if(mode!=='incoming'){++preparationGeneration;pendingPreparedStage=null;closePlateViewer();resetReviewSession();}
+ if(mode==='cad'){closePlateViewer();renderKey=null;renderPlates();refresh();}else{dispose();refreshArchiveStages();if(mode==='archive')refreshExecutableCandidates();}
 }
 window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==window.parent)return;
+ if(event.data?.type==='neptune:focus-incoming'){
+  const target=event.data;
+  if(stageActionInFlight||$('incoming-selection').dataset.step==='review')return;
+  if(!/^[0-9a-f]{64}$/.test(target.sha256||'')&&!target.stageId)return;
+  incomingFocus={sha256:target.sha256,stageId:target.stageId,preparation:target.preparation===true};
+  if(target.visual?.geometry&&/^[0-9a-f]{64}$/.test(target.sha256||'')){incomingVisualCache.clear();incomingVisualCache.set(target.sha256,target.visual);}
+  setBayMode('incoming');refreshArchiveStages({fresh:true});return;
+ }
  if(event.data?.type==='neptune:focus-package'){
+  if($('incoming-selection').dataset.step==='review')return;
   const sha=event.data.sha256;
   if(typeof sha==='string'&&/^[0-9a-f]{64}$/.test(sha)){
-   packageFilter=sha;pages.archive=0;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
+   const selection=plateSelection(sha,event.data.plate);if(!selection)return;
+   packageFilter=selection.packageSha;plateFilter=selection.plateId;candidateRows=null;candidateProject=null;pages.archive=0;candidateKey='';setBayMode('archive');refreshExecutableCandidates();
   }
   return;
  }
@@ -67,6 +81,8 @@ window.addEventListener('message',event=>{
  }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
+ syncInlineGeometry();
+ if(presentationActive)publishReviewPresentation($('incoming-selection').dataset.step==='review');
  if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace!=='cad'){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();}else {renderPlates();schedulePreviewFrame();}if(presentationActive)refreshWorkspace();}
 });
 async function api(path, body) {
@@ -202,12 +218,21 @@ function animate(now){
   v.renderer.render(v.scene,v.camera);v.drawn=true;
  }
 }schedulePreviewFrame();
-document.addEventListener('visibilitychange',schedulePreviewFrame);
+window.addEventListener('neptune:plate-viewer',event=>{
+ inlineModalOpen=event.detail.open;syncInlineGeometry();
+ if(event.detail.open){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();renderKey=null;}
+ else if(previewCanRender()||presentationActive&&document.body.dataset.workspace==='cad'){renderKey=null;renderPlates();}
+});
+window.addEventListener('pagehide',()=>{stopInlineGeometry();closePlateViewer();if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();});
+document.addEventListener('visibilitychange',()=>{syncInlineGeometry();if(document.hidden){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();renderKey=null;}else if(presentationActive&&document.body.dataset.workspace==='cad')renderPlates();schedulePreviewFrame();});
 
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
-let pendingStages=[];
+let pendingStages=[],incomingFocus=null;
+const incomingVisualCache=new Map();
 let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
+let preparationGeneration=0,pendingPreparedStage=null;
+const preparedPlateChoices=new Map();
 let reviewStageId='',reviewStageSha='',reviewStep='selection',reviewError='';
 let inspectionCapability=null,reviewLayerMetadata=null,reviewLayerError='';
 let lastParentTelemetry=0;
@@ -317,21 +342,125 @@ $('inspection-action').onclick=()=>inspectPrint();
 for(const button of document.querySelectorAll('[data-pause-mode]')){
  button.onclick=()=>{ $('inspection-schedule-menu').open=false;inspectPrint(button.dataset.pauseMode); };
 }
-let candidatesRefreshing=false, stagesRefreshing=false, telemetryRefreshing=false;
+let candidatesRefreshing=false, telemetryRefreshing=false;
+let stageRefreshPromise=null,stageRefreshGeneration=0,stageRefreshHealthy=false;
 
+const DIAGNOSTIC_TIMEOUT_MS=10000;
+let reviewDiagnosticGeneration=0,reviewCapabilityError='',reviewDiagnosticsPending=false;
+let previewIdentity='',previewTimer=null;
+let inlineGeometry=null,inlineModalOpen=false;
+function stopInlineGeometry(){
+ const current=inlineGeometry;inlineGeometry=null;
+ if(current){current.abort.abort();current.viewer?.dispose();if(current.objectUrl)URL.revokeObjectURL(current.objectUrl);}
+ const host=$('incoming-geometry');host.hidden=true;host.replaceChildren();
+ const image=$('incoming-thumbnail');image.hidden=true;image.removeAttribute('src');
+}
+function syncInlineGeometry(){
+ const host=$('incoming-geometry'),image=$('incoming-thumbnail'),caption=$('incoming-preview-caption');
+ const sha=previewIdentity.split(':').at(-1);
+ const eligible=presentationActive&&!document.hidden&&!inlineModalOpen&&(!hmiMode||document.body.dataset.workspace==='incoming')&&$('incoming-selection').dataset.step!=='review'&&/^[0-9a-f]{64}$/.test(sha);
+ if(!eligible){if(inlineGeometry)stopInlineGeometry();return;}
+ if(inlineGeometry?.identity===previewIdentity)return;
+ stopInlineGeometry();
+ const current={identity:previewIdentity,abort:new AbortController(),viewer:null,objectUrl:null};inlineGeometry=current;
+ const live=()=>inlineGeometry===current&&!current.abort.signal.aborted;
+ async function request(suffix,decode){
+  const controller=new AbortController();
+  const cancel=()=>controller.abort();
+  current.abort.signal.addEventListener('abort',cancel,{once:true});
+  const timer=setTimeout(cancel,60000);
+  try{
+   const response=await fetch('/api/fabrication/artifacts/'+sha+suffix,{credentials:'same-origin',signal:controller.signal});
+   if(!response.ok)throw Error('HTTP '+response.status);
+   return await decode(response);
+  }catch(error){throw Error(controller.signal.aborted?'Request timed out or cancelled':error.message);}
+  finally{clearTimeout(timer);current.abort.signal.removeEventListener('abort',cancel);}
+ }
+ function retry(detail){
+  if(!live())return;
+  caption.textContent=detail+' · original retained';
+  const button=document.createElement('button');button.type='button';button.textContent='Retry preview';button.style.cssText='margin-left:8px;min-height:44px';
+  button.onclick=()=>{stopInlineGeometry();syncInlineGeometry();};caption.append(button);
+ }
+ (async()=>{
+  caption.textContent='Loading asset geometry…';
+  let reason;
+  try{
+   const cached=incomingVisualCache.get(sha);
+   const selected=stageSnapshot?.items?.find(item=>item.id===selectedStageId);
+   const packageSha=selected?.package_sha;
+   const sourceSha=/^[0-9a-f]{64}$/.test(packageSha||'')&&packageSha!==sha?packageSha:null;
+   let sourceVisual=!!cached&&!cached.exact;
+   let model=cached?.geometry;
+   if(!model&&sourceSha){
+    try{
+     const response=await fetch('/api/fabrication/artifacts/'+sourceSha+'/geometry',{credentials:'same-origin',signal:current.abort.signal});
+     if(response.ok){model=await response.json();sourceVisual=true;}
+    }catch(error){if(!live())return;}
+   }
+   if(!model)model=await request('/geometry',r=>r.json());
+   const {mountViewer}=await import('/static/hmi_model_viewer.js');
+   if(!live())return;
+   host.hidden=false;
+   current.viewer=mountViewer(host,model);
+   await current.viewer.ready;
+   if(live())caption.textContent=sourceVisual?'Gallery source geometry · not executable verification':'Interactive exact G-code deposition approximation';
+   return;
+  }catch(error){
+   if(!live())return;
+   reason=error.message;current.viewer?.dispose();current.viewer=null;host.hidden=true;host.replaceChildren();
+  }
+  caption.textContent='Geometry: '+reason+' · loading PNG fallback…';
+  try{
+   const blob=await request('/thumbnail?format=png',r=>r.blob());
+   if(!live())return;
+   current.objectUrl=URL.createObjectURL(blob);
+   image.src=current.objectUrl;
+   await image.decode();
+   if(!live())return;
+   image.hidden=false;caption.textContent='G-code PNG approximation · 3D unavailable: '+reason;
+  }catch(error){if(live()){image.hidden=true;retry('Geometry: '+reason+' · PNG: '+error.message);}}
+ })();
+}
+
+async function boundedDiagnostic(url){
+ const controller=new AbortController();
+ let timer;
+ try{
+  return await Promise.race([
+   (async()=>{
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    return await response.json();
+   })(),
+   new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error('Timed out after 10 seconds'));controller.abort();},DIAGNOSTIC_TIMEOUT_MS);})
+  ]);
+ }finally{clearTimeout(timer);}
+}
 function reviewStage(){
  return stageSnapshot?.items?.find(item=>item.id===reviewStageId&&item.sha256===reviewStageSha);
 }
 function resetReviewChecks(){
  for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.checked=false;
 }
+function resetReviewSession(){
+ ++reviewDiagnosticGeneration;
+ reviewStageId='';reviewStageSha='';reviewStep='selection';reviewError='';
+ inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';reviewDiagnosticsPending=false;
+ resetReviewChecks();
+ archiveStageKey='';
+}
+function publishReviewPresentation(active){if(hmiMode&&window.parent!==window)window.parent.postMessage({type:'neptune:print-review',active},location.origin);}
 function paintReview(){
  const item=reviewStage();
  const active=!!item&&selectedStageId===reviewStageId;
  const host=$('incoming-selection');
  host.dataset.step=active?'review':'selection';
+ syncInlineGeometry();
+ publishReviewPresentation(active);
  $('incoming-review-flow').hidden=!active;
- if(!active)return;
+ if(!active){closeLayerPad();return;}
+ if($('review-layer-keypad').open){if(layerPadIdentity!==layerPadCurrent()||stageActionInFlight)closeLayerPad();else paintLayerPad();}
  $('review-title').textContent=item.filename;
  $('review-title').title=item.filename;
  $('review-artifact').textContent='Exact G-code · SHA-256 '+item.sha256.slice(0,20)+' · '+item.status.replaceAll('_',' ');
@@ -340,64 +469,74 @@ function paintReview(){
  $('review-inspection-layer').hidden=!wantsInspection||$('review-inspection-mode').value!=='specified';
  const layer=Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value);
  const validLayer=!!reviewLayerMetadata&&Number.isInteger(layer)&&layer>=1&&layer<reviewLayerMetadata.layer_count;
- const inspectionReady=inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
+ const inspectionReady=!reviewDiagnosticsPending&&inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
  $('review-inspection-status').textContent=!wantsInspection
   ?reviewLayerMetadata?.layer_count===1?'Single layer · finish normally':'Uninterrupted print'
-  :reviewLayerError||
+  :reviewLayerError||reviewCapabilityError||
   (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
-   !inspectionReady?'Inspection unavailable on this host':'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
+   !inspectionCapability?'Checking inspection capability…':!inspectionReady?(inspectionCapability.reason|| (reviewDiagnosticsPending?'Checking inspection diagnostics…':inspectionCapability.scheduled_pause!==true?'Scheduled pause unavailable':inspectionCapability.automatic_parking!==true?'Automatic parking unavailable':'Inspection unavailable on this host')):'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
  $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
  const monitoring=reviewStep==='monitoring';
+ const retry=$('review-diagnostic-retry');
+ retry.hidden=monitoring||!(reviewLayerError||reviewCapabilityError);
+ retry.disabled=stageActionInFlight||reviewDiagnosticsPending;
+ $('review-inspection-status').dataset.state=reviewDiagnosticsPending?'loading':reviewLayerError||reviewCapabilityError?'failed':inspectionReady?'ready':'unavailable';
  $('review-checks').hidden=monitoring;
- $('review-checks').textContent=wantsInspection
-  ?'The complete original G-code remains archived. A scheduled checkpoint pauses after the selected layer and waits for your Resume or Cancel action.'
-  :'This job will print continuously. Pause, Resume and Cancel remain available during execution.';
+ const checks=[...document.querySelectorAll('[data-review-check]')];
+ const checked=checks.length===4&&checks.every(input=>input.checked);
  $('review-monitor').hidden=!monitoring;
  $('review-confirm').hidden=monitoring;
  $('review-back').textContent=monitoring?'Back to queue':'Back to selection';
+ $('review-back').disabled=stageActionInFlight;
+ for(const control of [...checks,$('review-inspection-enabled'),$('review-inspection-mode'),$('review-inspection-layer')])control.disabled=stageActionInFlight;
  const controlsAvailable=stageCapabilities?.enabled===true;
  const deliveryAvailable=item.status==='delivered_octoprint_local'||stageSnapshot?.usb_delivery_enabled===true;
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
- const authorized=controlsAvailable&&deliveryAvailable&&validStatus;
- $('review-confirm').disabled=monitoring||stageActionInFlight||!authorized||(wantsInspection&&!inspectionReady);
- $('review-readiness').dataset.tone=authorized&&!reviewError&&(!wantsInspection||inspectionReady)&&!monitoring?'ready':'warning';
+ const authorized=stageRefreshHealthy&&controlsAvailable&&deliveryAvailable&&validStatus;
+ $('review-confirm').disabled=monitoring||stageActionInFlight||!checked||!authorized||(wantsInspection&&!inspectionReady);
+ $('review-readiness').dataset.tone=authorized&&checked&&!reviewError&&(!wantsInspection||inspectionReady)&&!monitoring?'ready':'warning';
  $('review-confirm').textContent=wantsInspection&&inspectionReady?'Start · inspect after layer '+layer:'Confirm & Start Print';
  $('review-readiness').textContent=monitoring
   ?'Start requested · verify live printer telemetry'
-  :reviewError||(!controlsAvailable
+  :reviewError||(!stageRefreshHealthy?'Queue refresh unavailable · waiting for current inventory':!controlsAvailable
     ?'OctoPrint operator controls are disabled · review remains available'
     :!deliveryAvailable?'OctoPrint delivery is unavailable'
     :!validStatus?'Stage is no longer eligible for starting'
-    :wantsInspection&&!inspectionReady?'Layer inspection is unavailable; disable it for an uninterrupted print'
+    :wantsInspection&&!inspectionReady?'Inspection blocked: '+$('review-inspection-status').textContent
+    :!checked?'Confirm all four physical readiness checks'
     :'Ready for explicit physical start confirmation');
 }
 function openReview(item){
  if(!item||!['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status))return;
  reviewStageId=item.id;reviewStageSha=item.sha256;reviewStep='review';reviewError='';
- inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';
+ inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';
  $('review-inspection-enabled').checked=true;$('review-inspection-mode').value='first';$('review-inspection-layer').value='1';
  selectedStageId=item.id;resetReviewChecks();
  archiveStageKey='';
  renderArchiveStages(stageSnapshot,stageCapabilities);
- Promise.all([
-  fetch('/api/fabrication/inspection/capabilities',{credentials:'same-origin',cache:'no-store'}),
-  fetch('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers',{credentials:'same-origin',cache:'no-store'})
- ]).then(async ([capabilities,layers])=>{
-  const cap=await capabilities.json(),meta=await layers.json();
-  if(reviewStageId!==item.id||reviewStageSha!==item.sha256)return;
-  inspectionCapability=capabilities.ok?cap:null;
-  reviewLayerMetadata=layers.ok?meta:null;
-  reviewLayerError=layers.ok?'':meta.detail||'Layer metadata unavailable';
-  if(layers.ok&&meta.layer_count===1)$('review-inspection-enabled').checked=false;
-  $('review-inspection-layer').max=String(Math.max(1,(meta.layer_count||1)-1));paintReview();
- }).catch(()=>{if(reviewStageId===item.id){reviewLayerError='Layer metadata unavailable';paintReview();}});
+ loadReviewDiagnostics(item);
+}
+function loadReviewDiagnostics(item){
+ const generation=++reviewDiagnosticGeneration;
+ const current=()=>generation===reviewDiagnosticGeneration&&reviewStageId===item.id&&reviewStageSha===item.sha256;
+ reviewDiagnosticsPending=true;inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';paintReview();
+ const capabilityRequest=boundedDiagnostic('/api/fabrication/inspection/capabilities').then(cap=>{
+  if(current()){if(!cap||typeof cap.scheduled_pause!=='boolean'||typeof cap.automatic_parking!=='boolean')throw Error('Invalid inspection capability');inspectionCapability=cap;paintReview();}
+ }).catch(error=>{if(current()){inspectionCapability=null;reviewCapabilityError='Inspection capability: '+error.message;paintReview();}});
+ const layerRequest=boundedDiagnostic('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers').then(meta=>{
+  if(!current())return;
+  if(!Number.isInteger(meta.layer_count)||meta.layer_count<1)throw Error('Invalid layer count');
+  reviewLayerMetadata=meta;
+  if(meta.layer_count===1)$('review-inspection-enabled').checked=false;
+  $('review-inspection-layer').max=String(Math.max(1,meta.layer_count-1));paintReview();
+ }).catch(error=>{if(current()){reviewLayerError='Layer metadata: '+error.message;paintReview();}});
+ Promise.allSettled([capabilityRequest,layerRequest]).then(()=>{if(current()){reviewDiagnosticsPending=false;paintReview();}});
 }
 function closeReview(){
- reviewStageId='';reviewStageSha='';reviewStep='selection';reviewError='';
- resetReviewChecks();
- archiveStageKey='';
+ if(stageActionInFlight)return;
+ resetReviewSession();
  if(stageSnapshot)renderArchiveStages(stageSnapshot,stageCapabilities);
- else{$('incoming-review-flow').hidden=true;$('incoming-selection').dataset.step='selection';}
+ else{$('incoming-review-flow').hidden=true;$('incoming-selection').dataset.step='selection';publishReviewPresentation(false);}
 }
 async function postStageAction(stageId,operation,payload){
  const response=await fetch('/api/fabrication/staging/'+encodeURIComponent(stageId)+'/'+operation,{
@@ -407,23 +546,41 @@ async function postStageAction(stageId,operation,payload){
  if(!response.ok)throw Error(body.detail||operation+' rejected ('+response.status+')');
  return body;
 }
+function confirmPhysicalStart(item){
+ return new Promise(resolve=>{
+  if(document.getElementById('physical-start-dialog')){resolve(false);return;}
+  const dialog=document.createElement('dialog');dialog.id='physical-start-dialog';
+  dialog.style.cssText='width:min(460px,92vw);padding:16px;background:var(--bay-surface,#101419);color:var(--bay-text,#f1f5f9);border:1px solid var(--bay-line,#35414c);border-radius:9px';
+  const heading=text('h3','Confirm physical print start');
+  const description=text('p',item.filename+' · '+item.sha256.slice(0,16)+' · Heating and motion will begin. Confirm build plate clearance, filament, slicer compatibility and first-layer supervision.');
+  const cancel=text('button','Cancel'),start=text('button','Start print');start.className='primary';
+  for(const button of [cancel,start]){button.type='button';button.style.cssText='min-height:44px;margin:6px';}
+  let accepted=false;
+  cancel.onclick=()=>dialog.close();start.onclick=()=>{accepted=true;dialog.close();};
+  dialog.addEventListener('close',()=>{dialog.remove();resolve(accepted);},{once:true});
+  dialog.append(heading,description,cancel,start);document.body.append(dialog);dialog.showModal();cancel.focus();
+ });
+}
 async function submitReviewedPrint(){
  const item=reviewStage();
  if(!item||stageActionInFlight||$('review-confirm').disabled)return;
  const stageId=item.id,sha=item.sha256,status=item.status;
- if(!confirm('PHYSICAL PRINT START: This will initiate heating and motion. Confirm the exact G-code, build plate clearance, loaded filament, compatible slicer settings and supervision of the first layer. Continue?'))return;
+ const enabled=$('review-inspection-enabled').checked;
+ const afterLayer=enabled?Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value):null;
+ if(!await confirmPhysicalStart(item))return;
+ if(stageActionInFlight||$('review-confirm').disabled||reviewStage()?.id!==stageId||reviewStage()?.sha256!==sha||$('review-inspection-enabled').checked!==enabled||(enabled&&Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value)!==afterLayer))return;
  // Capture the selected stage before any asynchronous operation. Polling must never retarget it.
  stageActionInFlight=true;reviewError='';paintReview();
  try{
   if(!reviewStage()||reviewStage().id!==stageId||reviewStage().sha256!==sha)throw Error('Submission changed during review');
   if(status==='staged_requires_compatibility_confirmation'){
    const delivered=await postStageAction(stageId,'deliver',{confirmation:'DELIVER '+stageId,compatibility_acknowledged:true});
-   if(delivered.selected||delivered.print_started)throw Error('Unexpected delivery side effect; inspect printer state');
+   if(delivered.stage_id!==stageId||delivered.sha256!==sha||delivered.selected!==false||delivered.print_started!==false)throw Error('Delivery acknowledgement unverified; inspect printer state before retrying');
   }else if(status!=='delivered_octoprint_local')throw Error('Submission no longer eligible for physical start');
-  const enabled=$('review-inspection-enabled').checked;
-  const afterLayer=enabled?Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value):null;
-  await postStageAction(stageId,'start',{confirmation:'START '+stageId,
+  if(!stageRefreshHealthy||!reviewStage()||reviewStage().id!==stageId||reviewStage().sha256!==sha)throw Error('Submission changed before start');
+  const started=await postStageAction(stageId,'start',{confirmation:'START '+stageId,
    inspection:{enabled,after_layer:afterLayer}});
+  if(started.stage_id!==stageId||started.sha256!==sha||started.accepted!==true||started.print_start_requested!==true)throw Error('Start acknowledgement unverified; inspect printer and OctoPrint before retrying');
   reviewStep='monitoring';
   message('Start request accepted. Physical print activity is not yet verified; supervise the first layer.');
  }catch(error){
@@ -432,44 +589,110 @@ async function submitReviewedPrint(){
  }finally{
   stageActionInFlight=false;archiveStageKey='';
   paintReview();
-  await refreshArchiveStages();
+  await refreshArchiveStages({fresh:true});
  }
 }
+$('review-diagnostic-retry').onclick=()=>{const item=reviewStage();if(item&&!stageActionInFlight&&!reviewDiagnosticsPending)loadReviewDiagnostics(item);};
 $('review-back').onclick=closeReview;
 $('review-confirm').onclick=submitReviewedPrint;
 for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.addEventListener('change',()=>{reviewError='';paintReview();});
 for(const control of ['review-inspection-enabled','review-inspection-mode','review-inspection-layer'])
  $(''+control).addEventListener('change',()=>{reviewError='';paintReview();});
+// Contextual touchscreen input; only Apply mutates the existing inspection field.
+const layerField=$('review-inspection-layer'),layerPad=$('review-layer-keypad');
+let layerDraft='',layerPadIdentity='',layerDraftFresh=false;
+function layerPadMaximum(){return Math.max(0,(reviewLayerMetadata?.layer_count||0)-1);}
+function layerPadCurrent(){return reviewStageId+':'+reviewStageSha;}
+function paintLayerPad(){
+ const max=layerPadMaximum(),value=Number(layerDraft);
+ $('review-layer-draft').textContent=layerDraft||'—';
+ $('review-layer-range').textContent=max?'Completed layers 1–'+max:'Layer count pending · entry allowed; preflight still requires verification';
+ layerPad.querySelector('[data-key="apply"]').disabled=!Number.isSafeInteger(value)||value<1||(max>0&&value>max)||stageActionInFlight||layerPadIdentity!==layerPadCurrent();
+}
+function closeLayerPad(){if(layerPad.open)layerPad.close();}
+if(hmiMode){
+ layerField.type='text';layerField.readOnly=true;layerField.inputMode='none';layerField.setAttribute('role','button');layerField.setAttribute('aria-haspopup','dialog');
+ layerField.addEventListener('click',()=>{
+  if(layerField.disabled||layerField.hidden||layerPad.open)return;
+  layerDraft=String(layerField.value);layerDraftFresh=true;layerPadIdentity=layerPadCurrent();paintLayerPad();layerPad.showModal();
+ });
+ layerField.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();layerField.click();}});
+ layerPad.addEventListener('click',event=>{
+  const key=event.target.closest('button[data-key]')?.dataset.key;if(!key)return;
+  if(key==='cancel'){closeLayerPad();return;}
+  if(key==='apply'){
+   paintLayerPad();if(layerPad.querySelector('[data-key="apply"]').disabled)return;
+   layerField.value=String(Number(layerDraft));closeLayerPad();layerField.dispatchEvent(new Event('change',{bubbles:true}));return;
+  }
+  if(layerDraftFresh&&/^\d$/.test(key))layerDraft='';
+  layerDraftFresh=false;
+  if(key==='clear')layerDraft='';
+  else if(key==='backspace')layerDraft=layerDraft.slice(0,-1);
+  else if(key==='minus'||key==='plus')layerDraft=String(Math.max(1,Math.min(layerPadMaximum()||999999,Number(layerDraft||0)+(key==='plus'?1:-1))));
+  else if(/^\d$/.test(key))layerDraft=(layerDraft+key).replace(/^0+(?=\d)/,'').slice(0,Math.max(1,String(layerPadMaximum()||999999).length));
+  paintLayerPad();
+ });
+ layerPad.addEventListener('cancel',event=>{event.preventDefault();closeLayerPad();});
+ window.addEventListener('pagehide',closeLayerPad);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)closeLayerPad();});
+ window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===window.parent&&event.data?.type==='neptune:presentation'&&event.data.active===false)closeLayerPad();});
+}
 function archiveActive(){return presentationActive&&!document.hidden&&(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad');}
-let candidateRows=null;
+let candidateRows=null, candidateProject=null;
 async function refreshExecutableCandidates(){
  if(!archiveActive()||candidatesRefreshing||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
  candidatesRefreshing=true;
  try{
-  const response=await fetch('/api/fabrication/library/executables',{credentials:'same-origin'});
+  const scope=packageFilter;
+  const response=await fetch('/api/fabrication/library/executables'+(scope?'?package_sha='+encodeURIComponent(scope):''),{credentials:'same-origin'});
   if(response.status===401){$('login').hidden=false;message('Operator authentication required to browse archived prints.');return;}
   if(!response.ok)throw Error('Archived executable inventory unavailable ('+response.status+')');
   $('login').hidden=true;
   const data=await response.json(), rows=data.items||[];
   if(!archiveActive()||(hmiMode&&document.body.dataset.workspace!=='archive'))return;
+  if(scope!==packageFilter)return;
+  if(scope){
+   const project=await fetchPlateInventory(plateSelection(scope)).catch(()=>null);
+   if(scope!==packageFilter||!archiveActive())return;
+   candidateProject=project?{sha:scope,plates:project.plates||[]}:null;
+  }
   candidateRows=rows;paintCandidates(rows);
  }catch(error){message('Archived candidates unavailable: '+error.message);}finally{candidatesRefreshing=false;}
 }
 function paintCandidates(rows){
   const query=($('candidate-query').value||'').trim().toLowerCase();
   if(!archiveActive()||(document.body.classList.contains('hmi')&&document.body.dataset.workspace!=='archive'))return;
-  const nextKey=JSON.stringify([rows,packageFilter,query,pages.archive,pendingStages.map(stage=>[stage.sha256,stage.status])]);
+  const nextKey=JSON.stringify([rows,candidateProject,packageFilter,plateFilter,query,pages.archive,pendingStages.map(stage=>[stage.sha256,stage.status])]);
   if(nextKey===candidateKey)return;
   candidateKey=nextKey;
-  const scoped=rows.filter(item=>!packageFilter||(item.source_packages||[]).some(source=>source.source_sha256===packageFilter));
+  const selection=plateSelection(packageFilter,plateFilter);
+  const scoped=rows.filter(item=>!selection||matchingSources(item,selection).length);
   const pendingSha=new Set(pendingStages.filter(stage=>stage.status==='staged_requires_compatibility_confirmation').map(stage=>stage.sha256));
   const matched=scoped.filter(item=>!query||String(item.filename).toLowerCase().includes(query)||item.sha256.includes(query));
   matched.sort((a,b)=>Number(pendingSha.has(b.sha256))-Number(pendingSha.has(a.sha256))||String(b.ingested_at||'').localeCompare(String(a.ingested_at||'')));
   $('candidate-scope').textContent=packageFilter
-   ?'Exact 3MF package '+packageFilter.slice(0,12)+' · '+matched.length+' executable(s)'
+   ?'Exact 3MF package '+packageFilter.slice(0,12)+(plateFilter?' · Plate '+plateFilter:' · All plates')+' · '+matched.length+' executable(s)'
    :matched.length+' archived executable(s) · newest first';
   $('clear-candidate-filter').hidden=!packageFilter;
   const host=$('candidate-list');host.replaceChildren();
+  let browse=$('browse-build-plates');
+  if(!browse){
+   browse=document.createElement('button');browse.id='browse-build-plates';browse.type='button';browse.textContent='Browse build plates';
+   $('clear-candidate-filter').before(browse);
+  }
+  browse.hidden=!packageFilter||candidateProject?.sha!==packageFilter;
+  browse.onclick=async()=>{
+   const scope=packageFilter,project=candidateProject;
+   if(!project||project.sha!==scope)return;
+   try{
+    const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+    if(scope!==packageFilter||!archiveActive())return;
+    openProjectPlateViewer(project,plateFilter,id=>{
+     if(scope!==packageFilter||!archiveActive())return;
+     plateFilter=id;pages.archive=0;candidateKey='';paintCandidates(candidateRows||[]);
+    });
+   }catch(error){message(error.message);}
+  };
   const visible=pageItems('archive',hmiMode?matched:matched.slice(0,60));host.style.setProperty('--page-columns',String(Math.max(1,visible.length)));
   if(!matched.length){
    host.append(text('p',packageFilter
@@ -480,58 +703,130 @@ function paintCandidates(rows){
   for(const item of visible){
    const card=document.createElement('button');card.type='button';card.className='candidate-item';
    const label=text('span','');label.className='candidate-identity';
-   const source=(item.source_packages||[])[0];
+   const sources=matchingSources(item,selection);
+   const source=sources.length===1?sources[0]:null;
+   const image=document.createElement('img');image.loading='lazy';image.alt='Archived G-code extrusion preview';image.style.cssText='width:100%;max-height:100px;object-fit:contain';image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail?format=png';image.onerror=()=>image.remove();card.append(image);
    label.append(
     text('strong',item.filename),
     text('small','SHA-256 '+item.sha256.slice(0,16)+(source?' · 3MF plate '+source.plate:' · archived G-code'))
    );
-   const alreadyQueued=pendingSha.has(item.sha256);
-   const action=text('span',alreadyQueued?'Queued in Print Bay':'Prepare print');
+   const alreadyQueued=pendingStages.some(stage=>stage.status==='staged_requires_compatibility_confirmation'&&stage.sha256===item.sha256&&(!selection||(source&&stage.package_sha===source.source_sha256&&String(stage.plate_id)===String(source.plate))));
+   const ambiguous=Boolean(selection&&!source);
+   const action=text('span',alreadyQueued?'Queued in Print Bay':ambiguous?'Choose a source plate':'Prepare print');
    action.className='candidate-action';
-   card.disabled=alreadyQueued||!/^[0-9a-f]{64}$/.test(item.sha256);
+   card.disabled=alreadyQueued||ambiguous||!/^[0-9a-f]{64}$/.test(item.sha256);
    card.title=alreadyQueued?'Already staged in incoming jobs':'Stage this exact archived G-code without starting a print';
    card.onclick=async()=>{
     if(!confirm('Stage this exact archived G-code? Verify printer compatibility, filament, orientation and supports before copying to OctoPrint. No heating, selection or printing will occur.'))return;
     card.disabled=true;
     try{
-     const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage',{method:'POST',credentials:'same-origin'});
+     const params=new URLSearchParams();if(selection&&!source)throw Error('Select an unambiguous source plate before staging');if(selection&&source){params.set('package_sha',source.source_sha256);params.set('plate_id',source.plate);}
+     const result=await fetch('/api/fabrication/artifacts/'+item.sha256+'/stage?'+params,{method:'POST',credentials:'same-origin'});
      const body=await result.json().catch(()=>({}));
      if(!result.ok)throw Error(body.detail||'Staging rejected ('+result.status+')');
      message('Exact artifact staged. Review compatibility before delivery; no print started.');
      archiveStageKey='';await refreshArchiveStages();
     }catch(error){message(error.message);}finally{card.disabled=false;}
    };
-   card.append(label,action);host.append(card);
+   card.append(label,action);
+   const wrapper=document.createElement('div');wrapper.className='candidate-preview-group';wrapper.append(card);
+   const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(item.sha256,item.filename+(source?' · Plate '+source.plate:''))).catch(e=>message(e.message));wrapper.append(inspect);host.append(wrapper);
   }
   if(!hmiMode&&matched.length>60)host.append(text('p','Showing 60 of '+matched.length+' matches. Refine the search to find an older exact artifact.'));
 }
-async function refreshArchiveStages(){
- if(!archiveActive()||stagesRefreshing)return;
- stagesRefreshing=true;
- try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){$('login').hidden=false;throw Error('Operator authentication required');}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
-  $('login').hidden=true;
+function refreshArchiveStages({fresh=false}={}){
+ if(!archiveActive())return Promise.resolve();
+ if(stageRefreshPromise&&!fresh)return stageRefreshPromise;
+ const generation=++stageRefreshGeneration;
+ const current=()=>generation===stageRefreshGeneration&&archiveActive();
+ const task=readArchiveStages(current);
+ stageRefreshPromise=task;
+ return task.finally(()=>{if(stageRefreshPromise===task)stageRefreshPromise=null;});
+}
+async function readArchiveStages(current){
+ try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){if(current())$('login').hidden=false;throw Error('Operator authentication required');}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
   const data=await response.json();
-  if(!archiveActive())return;
+  if(!current())return;
+  $('login').hidden=true;
   const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  const capabilities=await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(!current())return;
   pendingStages=items;
   const error=$('archive-error');error.hidden=true;error.textContent='';
-  const capabilities=await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
-  if(!archiveActive())return;
+  stageRefreshHealthy=true;
   stageSnapshot={...data,items};stageCapabilities=capabilities;paintInspection();
   renderArchiveStages(stageSnapshot,stageCapabilities);
  }catch(error){
+  if(!current())return;
   const health=$('archive-error');health.hidden=false;
   health.textContent='Unable to refresh pending submissions: '+error.message+' · Retrying automatically';
-  archiveStageKey='';stageSnapshot=null;stageCapabilities=null;paintInspection();
+  archiveStageKey='';stageRefreshHealthy=false;stageCapabilities=null;paintInspection();
   $('archive-stage-panel').hidden=false;
   paintReview();
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button'))button.disabled=true;
- }finally{stagesRefreshing=false;}
+ }
+}
+async function chooseStagedPlate(item){
+ const generation=++preparationGeneration;
+ const current=()=>generation===preparationGeneration&&selectedStageId===item.id&&archiveActive()&&!stageActionInFlight;
+ try{
+  const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+  const packageSha=item.package_sha;
+  const plateId=String(item.plate_id||1);
+  let plates=[{id:plateId,name:item.filename,sha256:item.sha256,executableGeometry:true,geometry:incomingVisualCache.get(item.sha256)?.geometry,executables:[{sha256:item.sha256}]}];
+  if(packageSha&&item.plate_id){
+   try{const inventory=await fetchPlateInventory(plateSelection(packageSha));const registered=inventory.plates.find(p=>String(p.id)===plateId);if(registered)plates=[{...registered,executables:[{sha256:item.sha256}]}];}catch(error){if(!current())return;}
+  }
+  if(!current())return;
+  openProjectPlateViewer({sha:packageSha||item.sha256,name:item.filename,plates},plateId,id=>{
+   if(!current()||id!==plateId||!stageRefreshHealthy)return;
+   const exact=stageSnapshot?.items?.find(row=>row.id===item.id&&row.sha256===item.sha256&&String(row.plate_id||1)===plateId);
+   if(exact)openReview(exact);else message('Stage changed · refresh and select again');
+  },{requirePlate:true,lockedPlateId:plateId,applyLabel:'Continue to Operator Preflight'});
+ }catch(error){message(error.message);}
+}
+async function choosePreparedPlate(item){
+ const sha=item.package_sha,identity=item.id;
+ const generation=++preparationGeneration;
+ const current=()=>generation===preparationGeneration&&selectedStageId===identity&&archiveActive()&&(!hmiMode||document.body.dataset.workspace==='incoming');
+ try{
+  const inventory=await fetchPlateInventory(plateSelection(sha));
+  const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+  if(!current())return;
+  openProjectPlateViewer({sha,name:item.filename,plates:inventory.plates},preparedPlateChoices.get(sha)||'',async id=>{
+   if(!current()||stageActionInFlight||!stageRefreshHealthy||!stageSnapshot?.preparations?.some(p=>p.package_sha===sha))return;
+   const selection=plateSelection(sha,id);if(!selection?.plateId)return;
+   preparedPlateChoices.set(sha,selection.plateId);
+   stageActionInFlight=true;
+   try{
+    const response=await fetch('/api/fabrication/slicer-projects/'+sha+'/prepare/'+encodeURIComponent(selection.plateId),{method:'POST',credentials:'same-origin'});
+    const body=await response.json();
+    if(!response.ok)throw Error(body.detail||'Plate preparation rejected');
+    if(!body.id||!/^[0-9a-f]{64}$/.test(body.sha256))throw Error('Invalid prepared stage identity');
+    pendingPreparedStage={id:body.id,sha256:body.sha256,packageSha:sha,plateId:selection.plateId};
+    closePlateViewer();
+    selectedStageId=body.id;archiveStageKey='';
+    await refreshArchiveStages({fresh:true});
+    if(pendingPreparedStage)message('Plate prepared · waiting for exact stage inventory');
+   }catch(error){message(error.message);}
+   finally{stageActionInFlight=false;archiveStageKey='';if(stageSnapshot&&stageRefreshHealthy)renderArchiveStages(stageSnapshot,stageCapabilities);else paintReview();}
+  },{requirePlate:true,applyLabel:'Prepare selected plate'});
+ }catch(error){message(error.message);}
 }
 function renderArchiveStages(data,capabilities){
-  const items=data.items||[];
-  if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
-  if(reviewStageId&&!items.some(item=>item.id===reviewStageId&&item.sha256===reviewStageSha)){reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();}
+  const preparations=(data.preparations||[]).map(p=>({...p,id:'prepare:'+p.package_sha,sha256:p.package_sha,status:'package_preparation'}));
+  const items=[...preparations,...(data.items||[])];
+  if(incomingFocus){
+   const target=incomingFocus;
+   const match=items.find(item=>target.preparation?item.status==='package_preparation'&&item.package_sha===target.sha256:target.stageId?item.id===target.stageId&&(!target.sha256||item.sha256===target.sha256):item.status!=='package_preparation'&&item.sha256===target.sha256);
+   if(match){if(target.sha256&&match.sha256&&incomingVisualCache.has(target.sha256)&&match.sha256!==target.sha256){incomingVisualCache.set(match.sha256,{...incomingVisualCache.get(target.sha256),exact:false});}selectedStageId=match.id;incomingFocus=null;pendingPreparedStage=null;archiveStageKey='';}
+  }
+  if(pendingPreparedStage&&selectedStageId===pendingPreparedStage.id){
+   const expected=pendingPreparedStage;
+   const exact=items.find(item=>item.id===expected.id&&item.sha256===expected.sha256&&item.package_sha===expected.packageSha&&String(item.plate_id)===String(expected.plateId));
+   if(exact&&stageRefreshHealthy&&!stageActionInFlight){pendingPreparedStage=null;openReview(exact);return;}
+  }else if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
+  if(reviewStageId&&!items.some(item=>item.id===reviewStageId&&item.sha256===reviewStageSha))resetReviewSession();
   const key=JSON.stringify([data,capabilities?.enabled===true,selectedStageId,stageActionInFlight,reviewStageId,reviewStep]);
   if(key===archiveStageKey){paintReview();return;}archiveStageKey=key;
   $('archive-stage-panel').hidden=!items.length&&!document.body.classList.contains('hmi');document.body.classList.toggle('has-archive-stages',!!items.length);$('archive-stage-cards').replaceChildren();
@@ -544,37 +839,47 @@ function renderArchiveStages(data,capabilities){
   const selected=items.find(item=>item.id===selectedStageId);
   selectedHost.hidden=false;
   const caption=$('incoming-preview-caption');
-  selectedImage.hidden=true;selectedImage.removeAttribute('src');
-  selectedTitle.textContent=selected?.filename||'No incoming submission';
+  const nextPreviewIdentity=selected?(selected.status==='package_preparation'?(incomingVisualCache.has(selected.package_sha)?selected.id+':'+selected.package_sha:''):selected.id+':'+selected.sha256):'';
+  const previewChanged=nextPreviewIdentity!==previewIdentity;
+  if(previewChanged||!nextPreviewIdentity){
+   clearTimeout(previewTimer);selectedImage.onload=null;selectedImage.onerror=null;
+   selectedImage.hidden=true;selectedImage.removeAttribute('src');previewIdentity=nextPreviewIdentity;stopInlineGeometry();
+  }
+  selectedTitle.textContent=selected?.filename||(pendingPreparedStage?'Waiting for prepared plate':'No incoming submission');
   selectedTitle.title=selected?.filename||'';
   selectedStatus.textContent=selected?selected.status.replaceAll('_',' ')+' · G-code '+selected.sha256.slice(0,12):'Send a sliced plate from OrcaSlicer';
   selectedProvenance.textContent='Source 3MF relationship unverified';
   selectedProvenance.title='';
-  caption.textContent='Waiting for an executable preview';
-  if(selected&&/^[0-9a-f]{64}$/.test(selected.sha256)){
+  if(previewChanged||!nextPreviewIdentity)caption.textContent='Waiting for an executable preview';
+  if(selected?.status==='package_preparation'){
+   selectedStatus.textContent='Incoming preparation · build plate not selected';
+   selectedProvenance.textContent='Exact 3MF · '+selected.package_sha.slice(0,16);
+   caption.textContent='Select a printable build plate before executable review';
+  }else if(selected&&/^[0-9a-f]{64}$/.test(selected.sha256)){
    // The server constructs the submission key after validating the exact package/executable relationship.
    const match=/^orca:([0-9a-f]{64}):([0-9a-f]{64})$/.exec(selected.slicer_submission_key||'');
-   const packageSha=match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null;
-   selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16):'Source 3MF relationship unverified';
+   const packageSha=selected.package_sha||(match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null);
+   selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16)+(selected.plate_id?' · Plate '+selected.plate_id:''):'Source 3MF relationship unverified';
    selectedProvenance.title=packageSha||'No verified source package for this submission';
-   caption.textContent='Loading exact G-code deposition preview…';
-   selectedImage.onload=()=>{selectedImage.hidden=false;caption.textContent='G-code deposition approximation · not CAD geometry';};
-   selectedImage.onerror=()=>{selectedImage.hidden=true;caption.textContent='Preview unavailable · original retained';};
-   selectedImage.src='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail';
+   const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect exact G-code in 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(selected.sha256,selected.filename)).catch(e=>message(e.message));selectedActions.append(inspect);
   }
   // Keep the selected job's review actions available even when its queue page changes.
   const visible=pageItems('incoming',items);
   const visibleIds=new Set(visible.map(item=>item.id));
   for(const item of items){if(hmiMode&&!visibleIds.has(item.id)&&item.id!==selectedStageId)continue;const card=text('article','');card.className='plate';
-   const image=document.createElement('img');if(!document.body.classList.contains('hmi'))image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
+   const image=document.createElement('img');if(item.status!=='package_preparation'&&!document.body.classList.contains('hmi'))image.src='/api/fabrication/artifacts/'+item.sha256+'/thumbnail';image.loading='lazy';image.alt='Archived deposited-filament approximation';image.style.cssText='width:100%;height:95px;object-fit:contain';image.onerror=()=>image.replaceWith(text('p','Preview unavailable · original retained'));
    const button=text('button','Copy to OctoPrint local');button.disabled=!data.usb_delivery_enabled||item.status!=='staged_requires_compatibility_confirmation';
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
     button.disabled=true;try{const result=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});const body=await result.json();if(!result.ok)throw Error(body.detail||'Delivery rejected');message('Verified archived copy delivered to OctoPrint local storage. No print selected or started.');}catch(error){message(error.message);}finally{archiveStageKey='';refreshArchiveStages();}};
    card.append(image,text('h3',item.filename),text('p',item.status.replaceAll('_',' ')));
+   if(item.status==='package_preparation'){
+    const review=text('button','Review & Print');review.className='primary';review.type='button';
+    review.onclick=()=>choosePreparedPlate(item);card.append(review);
+   }
    if(['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status)){
     const review=text('button','Review & Print');review.className='primary';review.type='button';
     review.title='Open the exact-submission preflight screen; no physical printer commands';
-    review.onclick=()=>openReview(item);
+    review.onclick=()=>chooseStagedPlate(item);
     card.append(review);
     if(item.status==='staged_requires_compatibility_confirmation')card.append(button);
    }
@@ -582,7 +887,7 @@ function renderArchiveStages(data,capabilities){
     const entry=text('button','');entry.append(text('strong',item.filename),text('small',item.status.replaceAll('_',' ')));entry.type='button';entry.className='incoming-queue-item';entry.dataset.stageId=item.id;
     entry.setAttribute('aria-pressed',String(item.id===selectedStageId));
     entry.title=item.status.replaceAll('_',' ')+' · '+item.filename;
-    entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;reviewStageId='';reviewStageSha='';reviewStep='selection';resetReviewChecks();selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};
+    entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;++preparationGeneration;pendingPreparedStage=null;closePlateViewer();resetReviewSession();selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};
     if(visibleIds.has(item.id))$('archive-stage-cards').append(entry);
     if(item.id===selectedStageId)selectedActions.append(...Array.from(card.querySelectorAll('button')).sort((a,b)=>Number(b.classList.contains('primary'))-Number(a.classList.contains('primary'))));
    }else $('archive-stage-cards').append(card);
@@ -591,7 +896,7 @@ function renderArchiveStages(data,capabilities){
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button')){
    const handler=button.onclick;
    button.disabled=button.disabled||stageActionInFlight;
-   button.onclick=async()=>{if(stageActionInFlight||!stageSnapshot)return;stageActionInFlight=true;try{await handler();}finally{stageActionInFlight=false;archiveStageKey='';refreshArchiveStages();}};
+   button.onclick=async()=>{if(stageActionInFlight||!stageSnapshot||!stageRefreshHealthy)return;stageActionInFlight=true;try{await handler();}finally{stageActionInFlight=false;archiveStageKey='';refreshArchiveStages({fresh:true});}};
   }
 }
 function paintLiveJob(snapshot){
@@ -623,7 +928,7 @@ async function refreshLiveJob(){
 }
 $('refresh-candidates').onclick=()=>{candidateKey='';refreshExecutableCandidates();refreshArchiveStages();};
 $('candidate-query').oninput=()=>{pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
-$('clear-candidate-filter').onclick=()=>{packageFilter='';pages.archive=0;candidateKey='';renderCachedCandidates();refreshExecutableCandidates();};
+$('clear-candidate-filter').onclick=()=>{packageFilter='';plateFilter='';candidateRows=null;candidateProject=null;closePlateViewer();pages.archive=0;candidateKey='';$('candidate-list').replaceChildren();refreshExecutableCandidates();};
 $('bay-mode-incoming').onclick=()=>setBayMode('incoming');
 $('bay-mode-archive').onclick=()=>setBayMode('archive');
 $('bay-mode-cad').onclick=()=>setBayMode('cad');

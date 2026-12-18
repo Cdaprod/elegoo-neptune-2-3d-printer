@@ -55,3 +55,20 @@ references are never restored from disk after restart.
 See [`machine-control-backlog.md`](machine-control-backlog.md) for outstanding
 software and hardware-dependent work. Specific operator records remain local
 runtime data and are not distributed in the public repository.
+
+## PR #64 multi-plate fabrication implementation — 2026-12-17
+
+These branch-local implementation records supplement, rather than replace, the
+historical deployment and physical acceptance table above.
+
+| Area | Status | Qualification boundary |
+| --- | --- | --- |
+| Gallery package preparation | Implemented on PR branch | Durable package-only intent; duplicate pending requests deduplicate. Transaction regression assertions committed; execution pending. |
+| Independent build plate selection | Implemented on PR branch | Modal dismissal is read-only; exact package/plate executable resolution required. Browser assertions committed; execution pending. |
+| Print Bay operator preflight | Implemented on PR branch | Full-width review, four physical checks, explicit start, queue health and inspection gates. Browser and physical qualification pending. |
+| Queue and diagnostics recovery | Implemented on PR branch | Generation guards, bounded inspection reads and retry; regression execution pending. |
+| Native inspection parking | Commissioning blocked | Existing native resume interlock release blocker remains; no physical trial authorized. |
+| Depth theming | Separate stacked PR #66 | Not part of PR #64 qualification. |
+
+See [HMI state contract](waveshare-hmi.md#authoritative-print-bay-component-and-state-contract-63-65).
+No deployment, merge or physical acceptance is implied by these implementation records.

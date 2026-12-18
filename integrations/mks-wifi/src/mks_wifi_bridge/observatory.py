@@ -1529,7 +1529,11 @@ def create_app(
             raise HTTPException(422, str(error)) from error
 
     @app.get("/api/fabrication/library/executables", dependencies=[Depends(require_auth)])
-    def archived_executables():
+    def archived_executables(package_sha: str | None = None):
+        if package_sha is not None and (
+            len(package_sha) != 64 or any(c not in "0123456789abcdef" for c in package_sha)
+        ):
+            raise HTTPException(422, "Invalid package SHA-256")
         # Exact executable hashes, not inferred project identities or filename matches.
         # Older archived G-code without typed custody remains discoverable by extension;
         # the staging and delivery gates independently verify its bytes.
@@ -1542,12 +1546,20 @@ def create_app(
                 "OR (c.sha256 IS NULL AND "
                 "(lower(a.filename) LIKE '%.gcode' OR lower(a.filename) LIKE '%.gco' "
                 "OR lower(a.filename) LIKE '%.gc' OR lower(a.filename) LIKE '%.g')) "
-                "ORDER BY a.ingested_at DESC,a.sha256 DESC LIMIT 1000"
+                "ORDER BY a.ingested_at DESC,a.sha256 DESC" + ("" if package_sha else " LIMIT 1000")
             ).fetchall()
         items = []
         for row in rows:
             metadata = json.loads(row["metadata"])
             packages = metadata.get("slicer_package_sources", [])
+            if package_sha and not (
+                isinstance(packages, list)
+                and any(
+                    isinstance(source, dict) and source.get("source_sha256") == package_sha
+                    for source in packages
+                )
+            ):
+                continue
             items.append(
                 {
                     "sha256": row["sha256"],
@@ -1571,10 +1583,31 @@ def create_app(
             )
         return {"items": items}
 
+    @app.post(
+        "/api/fabrication/slicer-projects/{sha}/prepare",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def archive_prepare_package(sha: str):
+        try:
+            return await asyncio.to_thread(fabrication_archive.prepare_package, sha)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post(
+        "/api/fabrication/slicer-projects/{sha}/prepare/{plate_id}",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def archive_resolve_preparation(sha: str, plate_id: str):
+        try:
+            return await asyncio.to_thread(fabrication_archive.resolve_preparation, sha, plate_id)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.get("/api/fabrication/staging/queue", dependencies=[Depends(require_auth)])
     async def archive_stages():
         return {
             "items": await asyncio.to_thread(fabrication_archive.stages),
+            "preparations": await asyncio.to_thread(fabrication_archive.package_preparations),
             "usb_delivery_enabled": app.state.hmi_import_enabled,
             "native_sd_delivery": "unsupported_unverified_write_transport",
         }
@@ -1583,13 +1616,17 @@ def create_app(
         "/api/fabrication/artifacts/{sha}/stage", dependencies=[Depends(require_control_token)]
     )
     async def archive_stage_artifact(
-        sha: str, transport: str = "octoprint_usb", baseline_id: str | None = None
+        sha: str,
+        transport: str = "octoprint_usb",
+        baseline_id: str | None = None,
+        package_sha: str | None = None,
+        plate_id: str | None = None,
     ):
         if transport != "octoprint_usb":
             raise HTTPException(423, "Native SD writing/delivery is not verified; no file sent")
         try:
             return await asyncio.to_thread(
-                fabrication_archive.stage_artifact, sha, None, baseline_id
+                fabrication_archive.stage_artifact, sha, None, baseline_id, package_sha, plate_id
             )
         except (OSError, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -1889,6 +1926,12 @@ def create_app(
                         "WHERE id=? AND status='delivered_octoprint_local'",
                         (stage_id,),
                     ).rowcount
+                    if updated == 1:
+                        db.execute(
+                            "INSERT INTO stage_execution_claims(stage_id,execution_sha256) "
+                            "VALUES(?,?)",
+                            (stage_id, execution_sha),
+                        )
                 if updated != 1:
                     raise ValueError("Print start already in progress")
                 try:
