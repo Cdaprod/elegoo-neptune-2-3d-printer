@@ -474,7 +474,7 @@ function paintReview(){
   ?reviewLayerMetadata?.layer_count===1?'Single layer · finish normally':'Uninterrupted print'
   :reviewLayerError||reviewCapabilityError||
   (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
-   !inspectionCapability?'Checking inspection capability…':!inspectionReady?(reviewDiagnosticsPending?'Checking inspection diagnostics…':inspectionCapability.scheduled_pause!==true?'Scheduled pause unavailable':inspectionCapability.automatic_parking!==true?'Automatic parking unavailable':'Inspection unavailable on this host'):'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
+   !inspectionCapability?'Checking inspection capability…':!inspectionReady?(inspectionCapability.reason|| (reviewDiagnosticsPending?'Checking inspection diagnostics…':inspectionCapability.scheduled_pause!==true?'Scheduled pause unavailable':inspectionCapability.automatic_parking!==true?'Automatic parking unavailable':'Inspection unavailable on this host')):'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
  $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
  const monitoring=reviewStep==='monitoring';
  const retry=$('review-diagnostic-retry');
@@ -575,11 +575,12 @@ async function submitReviewedPrint(){
   if(!reviewStage()||reviewStage().id!==stageId||reviewStage().sha256!==sha)throw Error('Submission changed during review');
   if(status==='staged_requires_compatibility_confirmation'){
    const delivered=await postStageAction(stageId,'deliver',{confirmation:'DELIVER '+stageId,compatibility_acknowledged:true});
-   if(delivered.selected||delivered.print_started)throw Error('Unexpected delivery side effect; inspect printer state');
+   if(delivered.stage_id!==stageId||delivered.sha256!==sha||delivered.selected!==false||delivered.print_started!==false)throw Error('Delivery acknowledgement unverified; inspect printer state before retrying');
   }else if(status!=='delivered_octoprint_local')throw Error('Submission no longer eligible for physical start');
   if(!stageRefreshHealthy||!reviewStage()||reviewStage().id!==stageId||reviewStage().sha256!==sha)throw Error('Submission changed before start');
-  await postStageAction(stageId,'start',{confirmation:'START '+stageId,
+  const started=await postStageAction(stageId,'start',{confirmation:'START '+stageId,
    inspection:{enabled,after_layer:afterLayer}});
+  if(started.stage_id!==stageId||started.sha256!==sha||started.accepted!==true||started.print_start_requested!==true)throw Error('Start acknowledgement unverified; inspect printer and OctoPrint before retrying');
   reviewStep='monitoring';
   message('Start request accepted. Physical print activity is not yet verified; supervise the first layer.');
  }catch(error){
