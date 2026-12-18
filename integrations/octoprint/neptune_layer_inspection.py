@@ -305,6 +305,7 @@ class NeptuneLayerInspectionPlugin(
             {
                 "schema_version": 1,
                 "host_adapter": True,
+                "native_resume_interlock_implemented": NATIVE_RESUME_INTERLOCK_IMPLEMENTED,
                 "automatic_parking": parking is not None,
                 "parking_commissioned": parking is not None,
                 "motherboard_sd": False,
