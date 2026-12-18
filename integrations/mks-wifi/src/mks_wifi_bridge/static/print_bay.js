@@ -572,21 +572,21 @@ for(const control of ['review-inspection-enabled','review-inspection-mode','revi
  $(''+control).addEventListener('change',()=>{reviewError='';paintReview();});
 // Contextual touchscreen input; only Apply mutates the existing inspection field.
 const layerField=$('review-inspection-layer'),layerPad=$('review-layer-keypad');
-let layerDraft='',layerPadIdentity='';
+let layerDraft='',layerPadIdentity='',layerDraftFresh=false;
 function layerPadMaximum(){return Math.max(0,(reviewLayerMetadata?.layer_count||0)-1);}
 function layerPadCurrent(){return reviewStageId+':'+reviewStageSha;}
 function paintLayerPad(){
  const max=layerPadMaximum(),value=Number(layerDraft);
  $('review-layer-draft').textContent=layerDraft||'—';
- $('review-layer-range').textContent=max?'Completed layers 1–'+max:'Layer metadata unavailable';
- layerPad.querySelector('[data-key="apply"]').disabled=!Number.isInteger(value)||value<1||value>max||stageActionInFlight||layerPadIdentity!==layerPadCurrent();
+ $('review-layer-range').textContent=max?'Completed layers 1–'+max:'Layer count pending · entry allowed; preflight still requires verification';
+ layerPad.querySelector('[data-key="apply"]').disabled=!Number.isSafeInteger(value)||value<1||(max>0&&value>max)||stageActionInFlight||layerPadIdentity!==layerPadCurrent();
 }
 function closeLayerPad(){if(layerPad.open)layerPad.close();}
 if(hmiMode){
  layerField.type='text';layerField.readOnly=true;layerField.inputMode='none';layerField.setAttribute('role','button');layerField.setAttribute('aria-haspopup','dialog');
  layerField.addEventListener('click',()=>{
   if(layerField.disabled||layerField.hidden||layerPad.open)return;
-  layerDraft=String(layerField.value);layerPadIdentity=layerPadCurrent();paintLayerPad();layerPad.showModal();
+  layerDraft=String(layerField.value);layerDraftFresh=true;layerPadIdentity=layerPadCurrent();paintLayerPad();layerPad.showModal();
  });
  layerField.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();layerField.click();}});
  layerPad.addEventListener('click',event=>{
@@ -596,6 +596,8 @@ if(hmiMode){
    paintLayerPad();if(layerPad.querySelector('[data-key="apply"]').disabled)return;
    layerField.value=String(Number(layerDraft));closeLayerPad();layerField.dispatchEvent(new Event('change',{bubbles:true}));return;
   }
+  if(layerDraftFresh&&/^\d$/.test(key))layerDraft='';
+  layerDraftFresh=false;
   if(key==='clear')layerDraft='';
   else if(key==='backspace')layerDraft=layerDraft.slice(0,-1);
   else if(key==='minus'||key==='plus')layerDraft=String(Math.max(1,Math.min(layerPadMaximum()||999999,Number(layerDraft||0)+(key==='plus'?1:-1))));
