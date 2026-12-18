@@ -765,6 +765,25 @@ async function readArchiveStages(current){
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button'))button.disabled=true;
  }
 }
+async function chooseStagedPlate(item){
+ const generation=++preparationGeneration;
+ const current=()=>generation===preparationGeneration&&selectedStageId===item.id&&archiveActive()&&!stageActionInFlight;
+ try{
+  const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+  const packageSha=item.package_sha;
+  const plateId=String(item.plate_id||1);
+  let plates=[{id:plateId,name:item.filename,sha256:item.sha256,executableGeometry:true,geometry:incomingVisualCache.get(item.sha256)?.geometry,executables:[{sha256:item.sha256}]}];
+  if(packageSha&&item.plate_id){
+   try{const inventory=await fetchPlateInventory(plateSelection(packageSha));const registered=inventory.plates.find(p=>String(p.id)===plateId);if(registered)plates=[{...registered,executables:[{sha256:item.sha256}]}];}catch(error){if(!current())return;}
+  }
+  if(!current())return;
+  openProjectPlateViewer({sha:packageSha||item.sha256,name:item.filename,plates},plateId,id=>{
+   if(!current()||id!==plateId||!stageRefreshHealthy)return;
+   const exact=stageSnapshot?.items?.find(row=>row.id===item.id&&row.sha256===item.sha256&&String(row.plate_id||1)===plateId);
+   if(exact)openReview(exact);else message('Stage changed · refresh and select again');
+  },{requirePlate:true,lockedPlateId:plateId,applyLabel:'Continue to Operator Preflight'});
+ }catch(error){message(error.message);}
+}
 async function choosePreparedPlate(item){
  const sha=item.package_sha,identity=item.id;
  const generation=++preparationGeneration;
@@ -790,7 +809,7 @@ async function choosePreparedPlate(item){
     if(pendingPreparedStage)message('Plate prepared · waiting for exact stage inventory');
    }catch(error){message(error.message);}
    finally{stageActionInFlight=false;archiveStageKey='';if(stageSnapshot&&stageRefreshHealthy)renderArchiveStages(stageSnapshot,stageCapabilities);else paintReview();}
-  });
+  },{requirePlate:true,applyLabel:'Prepare selected plate'});
  }catch(error){message(error.message);}
 }
 function renderArchiveStages(data,capabilities){
@@ -859,7 +878,7 @@ function renderArchiveStages(data,capabilities){
    if(['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status)){
     const review=text('button','Review & Print');review.className='primary';review.type='button';
     review.title='Open the exact-submission preflight screen; no physical printer commands';
-    review.onclick=()=>openReview(item);
+    review.onclick=()=>chooseStagedPlate(item);
     card.append(review);
     if(item.status==='staged_requires_compatibility_confirmation')card.append(button);
    }
