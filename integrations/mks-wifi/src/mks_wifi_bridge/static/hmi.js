@@ -635,8 +635,10 @@
   finally{trigger.disabled=false;}
  }
  function focusIncoming(target){
-  const visual=galleryGeometryCache.get(target.sha256);
-  if(visual)target={...target,visual};
+  const sourceSha=target.sourceSha||target.sha256;
+  const visual=galleryGeometryCache.get(sourceSha);
+  if(visual&&sourceSha!==target.sha256)target={...target,visual:{...visual,exact:false}};
+  if(visual&&!target.visual)target={...target,visual};
   closeInspector();route('print-bay');
   const frame=$('print-bay-frame');
   const send=()=>{updateEmbeddedRendering();frame.contentWindow?.postMessage({type:'neptune:focus-incoming',...target},location.origin);};
@@ -653,7 +655,7 @@
  });
  $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
   const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
-  const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});focusIncoming({sha256:result?.sha256||file.sha256,stageId:result?.stage_id||result?.stage?.id});
+  const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});focusIncoming({sha256:result?.sha256||file.sha256,sourceSha:file.sha256,stageId:result?.stage_id||result?.stage?.id});
  }catch(error){text('inspector-status',error.message);}});
 
  const updateGeometryPresentation=()=>inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);
