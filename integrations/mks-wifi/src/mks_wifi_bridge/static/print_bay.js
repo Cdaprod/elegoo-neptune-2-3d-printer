@@ -57,6 +57,13 @@ function setBayMode(mode){
 }
 window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==window.parent)return;
+ if(event.data?.type==='neptune:focus-incoming'){
+  const target=event.data;
+  if(stageActionInFlight||$('incoming-selection').dataset.step==='review')return;
+  if(!/^[0-9a-f]{64}$/.test(target.sha256||'')&&!target.stageId)return;
+  incomingFocus={sha256:target.sha256,stageId:target.stageId,preparation:target.preparation===true};
+  setBayMode('incoming');refreshArchiveStages({fresh:true});return;
+ }
  if(event.data?.type==='neptune:focus-package'){
   if($('incoming-selection').dataset.step==='review')return;
   const sha=event.data.sha256;
@@ -220,7 +227,7 @@ document.addEventListener('visibilitychange',()=>{syncInlineGeometry();if(docume
 
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
-let pendingStages=[];
+let pendingStages=[],incomingFocus=null;
 let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
 let preparationGeneration=0,pendingPreparedStage=null;
 const preparedPlateChoices=new Map();
@@ -757,6 +764,11 @@ async function choosePreparedPlate(item){
 function renderArchiveStages(data,capabilities){
   const preparations=(data.preparations||[]).map(p=>({...p,id:'prepare:'+p.package_sha,sha256:p.package_sha,status:'package_preparation'}));
   const items=[...preparations,...(data.items||[])];
+  if(incomingFocus){
+   const target=incomingFocus;
+   const match=items.find(item=>target.preparation?item.status==='package_preparation'&&item.package_sha===target.sha256:target.stageId?item.id===target.stageId&&(!target.sha256||item.sha256===target.sha256):item.status!=='package_preparation'&&item.sha256===target.sha256);
+   if(match){selectedStageId=match.id;incomingFocus=null;pendingPreparedStage=null;archiveStageKey='';}
+  }
   if(pendingPreparedStage&&selectedStageId===pendingPreparedStage.id){
    const expected=pendingPreparedStage;
    const exact=items.find(item=>item.id===expected.id&&item.sha256===expected.sha256&&item.package_sha===expected.packageSha&&String(item.plate_id)===String(expected.plateId));
