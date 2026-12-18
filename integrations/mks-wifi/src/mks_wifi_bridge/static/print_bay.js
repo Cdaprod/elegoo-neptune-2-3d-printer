@@ -383,17 +383,28 @@ function syncInlineGeometry(){
   button.onclick=()=>{stopInlineGeometry();syncInlineGeometry();};caption.append(button);
  }
  (async()=>{
-  caption.textContent='Loading exact G-code geometry…';
+  caption.textContent='Loading asset geometry…';
   let reason;
   try{
    const cached=incomingVisualCache.get(sha);
-   const model=cached?.geometry||await request('/geometry',r=>r.json());
+   const selected=stageSnapshot?.items?.find(item=>item.id===selectedStageId);
+   const packageSha=selected?.package_sha;
+   const sourceSha=/^[0-9a-f]{64}$/.test(packageSha||'')&&packageSha!==sha?packageSha:null;
+   let sourceVisual=!!cached&&!cached.exact;
+   let model=cached?.geometry;
+   if(!model&&sourceSha){
+    try{
+     const response=await fetch('/api/fabrication/artifacts/'+sourceSha+'/geometry',{credentials:'same-origin',signal:current.abort.signal});
+     if(response.ok){model=await response.json();sourceVisual=true;}
+    }catch(error){if(!live())return;}
+   }
+   if(!model)model=await request('/geometry',r=>r.json());
    const {mountViewer}=await import('/static/hmi_model_viewer.js');
    if(!live())return;
    host.hidden=false;
    current.viewer=mountViewer(host,model);
    await current.viewer.ready;
-   if(live())caption.textContent=cached&&!cached.exact?'Gallery source geometry · not executable verification':'Interactive exact G-code deposition approximation';
+   if(live())caption.textContent=sourceVisual?'Gallery source geometry · not executable verification':'Interactive exact G-code deposition approximation';
    return;
   }catch(error){
    if(!live())return;
@@ -772,7 +783,7 @@ function renderArchiveStages(data,capabilities){
   if(incomingFocus){
    const target=incomingFocus;
    const match=items.find(item=>target.preparation?item.status==='package_preparation'&&item.package_sha===target.sha256:target.stageId?item.id===target.stageId&&(!target.sha256||item.sha256===target.sha256):item.status!=='package_preparation'&&item.sha256===target.sha256);
-   if(match){selectedStageId=match.id;incomingFocus=null;pendingPreparedStage=null;archiveStageKey='';}
+   if(match){if(target.sha256&&match.sha256&&incomingVisualCache.has(target.sha256)&&match.sha256!==target.sha256){incomingVisualCache.set(match.sha256,{...incomingVisualCache.get(target.sha256),exact:false});}selectedStageId=match.id;incomingFocus=null;pendingPreparedStage=null;archiveStageKey='';}
   }
   if(pendingPreparedStage&&selectedStageId===pendingPreparedStage.id){
    const expected=pendingPreparedStage;
