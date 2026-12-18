@@ -342,34 +342,63 @@ let previewIdentity='',previewTimer=null;
 let inlineGeometry=null,inlineModalOpen=false;
 function stopInlineGeometry(){
  const current=inlineGeometry;inlineGeometry=null;
- if(current){current.abort.abort();current.viewer?.dispose();}
+ if(current){current.abort.abort();current.viewer?.dispose();if(current.objectUrl)URL.revokeObjectURL(current.objectUrl);}
  const host=$('incoming-geometry');host.hidden=true;host.replaceChildren();
- const image=$('incoming-thumbnail');image.hidden=!image.getAttribute('src');
+ const image=$('incoming-thumbnail');image.hidden=true;image.removeAttribute('src');
 }
 function syncInlineGeometry(){
- const host=$('incoming-geometry');
+ const host=$('incoming-geometry'),image=$('incoming-thumbnail'),caption=$('incoming-preview-caption');
  const sha=previewIdentity.split(':').at(-1);
- const eligible=presentationActive&&!document.hidden&&!inlineModalOpen&&document.body.dataset.workspace==='incoming'&&$('incoming-selection').dataset.step!=='review'&&/^[0-9a-f]{64}$/.test(sha);
- if(!eligible){stopInlineGeometry();return;}
+ const eligible=presentationActive&&!document.hidden&&!inlineModalOpen&&(!hmiMode||document.body.dataset.workspace==='incoming')&&$('incoming-selection').dataset.step!=='review'&&/^[0-9a-f]{64}$/.test(sha);
+ if(!eligible){if(inlineGeometry)stopInlineGeometry();return;}
  if(inlineGeometry?.identity===previewIdentity)return;
  stopInlineGeometry();
- const current={identity:previewIdentity,abort:new AbortController(),viewer:null};inlineGeometry=current;
- const signal=current.abort.signal;
- const timer=setTimeout(()=>current.abort.abort(),60000);
- (async()=>{
+ const current={identity:previewIdentity,abort:new AbortController(),viewer:null,objectUrl:null};inlineGeometry=current;
+ const live=()=>inlineGeometry===current&&!current.abort.signal.aborted;
+ async function request(suffix,decode){
+  const controller=new AbortController();
+  const cancel=()=>controller.abort();
+  current.abort.signal.addEventListener('abort',cancel,{once:true});
+  const timer=setTimeout(cancel,60000);
   try{
-   const response=await fetch('/api/fabrication/artifacts/'+sha+'/geometry',{credentials:'same-origin',signal});
-   if(!response.ok)throw Error('Geometry unavailable');
-   const model=await response.json();
+   const response=await fetch('/api/fabrication/artifacts/'+sha+suffix,{credentials:'same-origin',signal:controller.signal});
+   if(!response.ok)throw Error('HTTP '+response.status);
+   return await decode(response);
+  }catch(error){throw Error(controller.signal.aborted?'Request timed out or cancelled':error.message);}
+  finally{clearTimeout(timer);current.abort.signal.removeEventListener('abort',cancel);}
+ }
+ function retry(detail){
+  if(!live())return;
+  caption.textContent=detail+' · original retained';
+  const button=document.createElement('button');button.type='button';button.textContent='Retry preview';button.style.cssText='margin-left:8px;min-height:44px';
+  button.onclick=()=>{stopInlineGeometry();syncInlineGeometry();};caption.append(button);
+ }
+ (async()=>{
+  caption.textContent='Loading exact G-code geometry…';
+  let reason;
+  try{
+   const model=await request('/geometry',r=>r.json());
    const {mountViewer}=await import('/static/hmi_model_viewer.js');
-   if(inlineGeometry!==current||signal.aborted)return;
-   host.hidden=false;$('incoming-thumbnail').hidden=true;
+   if(!live())return;
+   host.hidden=false;
    current.viewer=mountViewer(host,model);
    await current.viewer.ready;
-   if(inlineGeometry===current&&!signal.aborted){$('incoming-preview-caption').textContent='Interactive exact G-code deposition approximation';}
+   if(live())caption.textContent='Interactive exact G-code deposition approximation';
+   return;
   }catch(error){
-   if(inlineGeometry===current){current.viewer?.dispose();current.viewer=null;host.hidden=true;host.replaceChildren();const image=$('incoming-thumbnail');image.hidden=!image.getAttribute('src');}
-  }finally{clearTimeout(timer);}
+   if(!live())return;
+   reason=error.message;current.viewer?.dispose();current.viewer=null;host.hidden=true;host.replaceChildren();
+  }
+  caption.textContent='Geometry: '+reason+' · loading PNG fallback…';
+  try{
+   const blob=await request('/thumbnail?format=png',r=>r.blob());
+   if(!live())return;
+   current.objectUrl=URL.createObjectURL(blob);
+   image.src=current.objectUrl;
+   await image.decode();
+   if(!live())return;
+   image.hidden=false;caption.textContent='G-code PNG approximation · 3D unavailable: '+reason;
+  }catch(error){if(live()){image.hidden=true;retry('Geometry: '+reason+' · PNG: '+error.message);}}
  })();
 }
 
@@ -767,39 +796,6 @@ function renderArchiveStages(data,capabilities){
    const packageSha=selected.package_sha||(match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null);
    selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16)+(selected.plate_id?' · Plate '+selected.plate_id:''):'Source 3MF relationship unverified';
    selectedProvenance.title=packageSha||'No verified source package for this submission';
-   if(previewChanged){
-    const identity=nextPreviewIdentity;
-    const url='/api/fabrication/artifacts/'+selected.sha256+'/thumbnail?format=png';
-    const startPreview=()=>{
-     if(previewIdentity!==identity)return;
-     clearTimeout(previewTimer);
-     selectedImage.hidden=true;
-     selectedImage.removeAttribute('src');
-     const probe=new Image();
-     let settled=false;
-     const finish=(ok,detail)=>{
-      if(settled||previewIdentity!==identity)return;
-      settled=true;clearTimeout(previewTimer);
-      probe.onload=null;probe.onerror=null;
-      selectedImage.hidden=!ok||!!inlineGeometry?.viewer;
-      if(ok)selectedImage.src=probe.src;
-      if(!inlineGeometry?.viewer)caption.textContent=detail;
-      if(!ok){
-       probe.removeAttribute('src');
-       const retry=document.createElement('button');
-       retry.type='button';retry.textContent='Retry preview';
-       retry.style.cssText='margin-left:8px;padding:4px 8px;min-height:32px';
-       retry.onclick=startPreview;caption.append(retry);
-      }
-     };
-     caption.textContent='Loading exact G-code deposition preview…';
-     probe.onload=()=>finish(probe.naturalWidth>0,probe.naturalWidth>0?'G-code deposition approximation · not CAD geometry':'Preview unavailable · original retained');
-     probe.onerror=()=>finish(false,'Preview unavailable · original retained');
-     previewTimer=setTimeout(()=>finish(false,'Preview timed out after 60 seconds · original retained'),60000);
-     probe.src=url;
-    };
-    startPreview();
-   }
    const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect exact G-code in 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(selected.sha256,selected.filename)).catch(e=>message(e.message));selectedActions.append(inspect);
   }
   // Keep the selected job's review actions available even when its queue page changes.
