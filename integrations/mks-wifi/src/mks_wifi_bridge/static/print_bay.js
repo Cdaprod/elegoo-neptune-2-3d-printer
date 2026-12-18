@@ -72,6 +72,7 @@ window.addEventListener('message',event=>{
  }
  if(event.data?.type!=='neptune:presentation')return;
  const changed=presentationActive!==(event.data.active===true);presentationActive=event.data.active===true;document.body.dataset.rendering=presentationActive?'active':'suspended';
+ if(presentationActive)publishReviewPresentation($('incoming-selection').dataset.step==='review');
  if(changed){renderKey=null;if(!presentationActive||document.body.dataset.workspace!=='cad'){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();}else {renderPlates();schedulePreviewFrame();}if(presentationActive)refreshWorkspace();}
 });
 async function api(path, body) {
@@ -362,11 +363,13 @@ function resetReviewSession(){
  resetReviewChecks();
  archiveStageKey='';
 }
+function publishReviewPresentation(active){if(hmiMode&&window.parent!==window)window.parent.postMessage({type:'neptune:print-review',active},location.origin);}
 function paintReview(){
  const item=reviewStage();
  const active=!!item&&selectedStageId===reviewStageId;
  const host=$('incoming-selection');
  host.dataset.step=active?'review':'selection';
+ publishReviewPresentation(active);
  $('incoming-review-flow').hidden=!active;
  if(!active)return;
  $('review-title').textContent=item.filename;
@@ -444,7 +447,7 @@ function closeReview(){
  if(stageActionInFlight)return;
  resetReviewSession();
  if(stageSnapshot)renderArchiveStages(stageSnapshot,stageCapabilities);
- else{$('incoming-review-flow').hidden=true;$('incoming-selection').dataset.step='selection';}
+ else{$('incoming-review-flow').hidden=true;$('incoming-selection').dataset.step='selection';publishReviewPresentation(false);}
 }
 async function postStageAction(stageId,operation,payload){
  const response=await fetch('/api/fabrication/staging/'+encodeURIComponent(stageId)+'/'+operation,{
