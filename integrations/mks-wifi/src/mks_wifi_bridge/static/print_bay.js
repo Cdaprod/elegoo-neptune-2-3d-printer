@@ -62,6 +62,7 @@ window.addEventListener('message',event=>{
   if(stageActionInFlight||$('incoming-selection').dataset.step==='review')return;
   if(!/^[0-9a-f]{64}$/.test(target.sha256||'')&&!target.stageId)return;
   incomingFocus={sha256:target.sha256,stageId:target.stageId,preparation:target.preparation===true};
+  if(target.visual?.geometry&&/^[0-9a-f]{64}$/.test(target.sha256||'')){incomingVisualCache.clear();incomingVisualCache.set(target.sha256,target.visual);}
   setBayMode('incoming');refreshArchiveStages({fresh:true});return;
  }
  if(event.data?.type==='neptune:focus-package'){
@@ -228,6 +229,7 @@ document.addEventListener('visibilitychange',()=>{syncInlineGeometry();if(docume
 let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[],incomingFocus=null;
+const incomingVisualCache=new Map();
 let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
 let preparationGeneration=0,pendingPreparedStage=null;
 const preparedPlateChoices=new Map();
@@ -384,13 +386,14 @@ function syncInlineGeometry(){
   caption.textContent='Loading exact G-code geometry…';
   let reason;
   try{
-   const model=await request('/geometry',r=>r.json());
+   const cached=incomingVisualCache.get(sha);
+   const model=cached?.geometry||await request('/geometry',r=>r.json());
    const {mountViewer}=await import('/static/hmi_model_viewer.js');
    if(!live())return;
    host.hidden=false;
    current.viewer=mountViewer(host,model);
    await current.viewer.ready;
-   if(live())caption.textContent='Interactive exact G-code deposition approximation';
+   if(live())caption.textContent=cached&&!cached.exact?'Gallery source geometry · not executable verification':'Interactive exact G-code deposition approximation';
    return;
   }catch(error){
    if(!live())return;
@@ -787,7 +790,7 @@ function renderArchiveStages(data,capabilities){
   const selected=items.find(item=>item.id===selectedStageId);
   selectedHost.hidden=false;
   const caption=$('incoming-preview-caption');
-  const nextPreviewIdentity=selected&&selected.status!=='package_preparation'?selected.id+':'+selected.sha256:'';
+  const nextPreviewIdentity=selected?(selected.status==='package_preparation'?(incomingVisualCache.has(selected.package_sha)?selected.id+':'+selected.package_sha:''):selected.id+':'+selected.sha256):'';
   const previewChanged=nextPreviewIdentity!==previewIdentity;
   if(previewChanged||!nextPreviewIdentity){
    clearTimeout(previewTimer);selectedImage.onload=null;selectedImage.onerror=null;
