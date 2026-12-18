@@ -573,11 +573,12 @@ function paintLayerPad(){
 }
 function closeLayerPad(){if(layerPad.open)layerPad.close();}
 if(hmiMode){
- layerField.readOnly=true;layerField.inputMode='none';
+ layerField.type='text';layerField.readOnly=true;layerField.inputMode='none';layerField.setAttribute('role','button');layerField.setAttribute('aria-haspopup','dialog');
  layerField.addEventListener('click',()=>{
-  if(layerField.disabled||layerField.hidden||!layerPadMaximum()||layerPad.open)return;
+  if(layerField.disabled||layerField.hidden||layerPad.open)return;
   layerDraft=String(layerField.value);layerPadIdentity=layerPadCurrent();paintLayerPad();layerPad.showModal();
  });
+ layerField.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();layerField.click();}});
  layerPad.addEventListener('click',event=>{
   const key=event.target.closest('button[data-key]')?.dataset.key;if(!key)return;
   if(key==='cancel'){closeLayerPad();return;}
@@ -587,8 +588,8 @@ if(hmiMode){
   }
   if(key==='clear')layerDraft='';
   else if(key==='backspace')layerDraft=layerDraft.slice(0,-1);
-  else if(key==='minus'||key==='plus')layerDraft=String(Math.min(layerPadMaximum(),Math.max(1,Number(layerDraft||0)+(key==='plus'?1:-1))));
-  else if(/^\d$/.test(key))layerDraft=(layerDraft+key).replace(/^0+(?=\d)/,'').slice(0,Math.max(1,String(layerPadMaximum()).length));
+  else if(key==='minus'||key==='plus')layerDraft=String(Math.max(1,Math.min(layerPadMaximum()||999999,Number(layerDraft||0)+(key==='plus'?1:-1))));
+  else if(/^\d$/.test(key))layerDraft=(layerDraft+key).replace(/^0+(?=\d)/,'').slice(0,Math.max(1,String(layerPadMaximum()||999999).length));
   paintLayerPad();
  });
  layerPad.addEventListener('cancel',event=>{event.preventDefault();closeLayerPad();});
