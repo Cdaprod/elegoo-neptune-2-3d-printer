@@ -114,3 +114,20 @@ Native Robin Nano SD retrieval is documented in [the native SD integration guide
 
 Factory USB observations, exclusive ownership checks and the one-time USB migration
 are documented in [Native Robin SD access](../../docs/native-robin-sd.md). Factory SD file-content retrieval remains unverified; no firmware flashing is part of deployment.
+
+## Docker Engine security maintenance (2026-11-30)
+
+Docker Engine 29.10.1 (2026-11-24) includes a fix for CVE-2026-135844, involving unbounded reads of user/group/ID mapping files. See the [vendor release notes](https://docs.docker.com/engine/release-notes/29/) and [upstream release](https://github.com/moby/moby/releases/tag/v29.10.1). The installed daemon version must be measured; repository provisioning alone does not establish exposure.
+
+Read-only inventory, from the commissioned desktop user with existing Docker access:
+
+```sh
+dpkg --print-architecture
+docker version --format '{{.Server.Version}}'
+docker compose version
+dpkg-query -W docker-ce docker-ce-cli containerd.io docker-compose-plugin
+apt-cache policy docker-ce docker-ce-cli containerd.io docker-compose-plugin
+docker compose ps
+```
+
+If the installed Engine predates the fixed release, review the available ARM64 packages and schedule an operator-approved maintenance window. Do not upgrade or restart Docker during a print. Before any approved upgrade, confirm archive and configuration backups, idle printer state, and a recovery plan. Afterward, verify Compose service health, authenticated read-only Observatory access and kiosk recovery without issuing printer commands. Do not remove volumes or bypass TLS verification. This procedure does not authorize package installation, service restarts or deployment.
