@@ -1,0 +1,94 @@
+diff -ruN a/integrations/mks-wifi/src/mks_wifi_bridge/static/depth_theme.css b/integrations/mks-wifi/src/mks_wifi_bridge/static/depth_theme.css
+--- a/integrations/mks-wifi/src/mks_wifi_bridge/static/depth_theme.css	1970-01-01 00:00:00.000000000 +0000
++++ b/integrations/mks-wifi/src/mks_wifi_bridge/static/depth_theme.css	2026-12-17 18:23:13.079550458 +0000
+@@ -0,0 +1,25 @@
++/* depth_theme.css -- flow-depth theming for the kiosk HMI and its embedded Print Bay.
++   html[data-depth] is the only input:  0 browsing (blue, existing look -- never overridden)
++                                        1 one artifact open in the inspector (neon green)
++                                        2 print preflight / monitor (neon orange)
++   hmi.js owns the attribute on the shell; print_bay.js owns it inside the iframe. */
++:root[data-depth="1"]{--depth-accent:#39ff88;--depth-line:#1d7a47;--depth-fill:#0c2a1d;--depth-fill-2:#09201a;--depth-glow:#39ff8838;--depth-ink:#04140c}
++:root[data-depth="2"]{--depth-accent:#ff8a1f;--depth-line:#9a4f10;--depth-fill:#2e1a0c;--depth-fill-2:#211208;--depth-glow:#ff8a1f38;--depth-ink:#1c0d02;--bay-orange:#ffd23f}
++@media (prefers-reduced-motion:no-preference){
++ header,.tile,.model,#model-inspector,.incoming-preview,.incoming-review,.incoming-review-flow,.incoming-queue-item{transition:border-color .3s ease,box-shadow .3s ease}
++}
++/* frames: borders */
++:root[data-depth]:not([data-depth="0"]) header,:root[data-depth]:not([data-depth="0"]) .tile,:root[data-depth]:not([data-depth="0"]) .model,:root[data-depth]:not([data-depth="0"]) .embedded-toolbar,:root[data-depth]:not([data-depth="0"]) .gallery-actions summary,
++:root[data-depth]:not([data-depth="0"]) .inspector-panel,:root[data-depth]:not([data-depth="0"]) .inspector-canvas,:root[data-depth]:not([data-depth="0"]) #model-inspector button,
++:root[data-depth]:not([data-depth="0"]) .incoming-head,:root[data-depth]:not([data-depth="0"]) .incoming-preview,:root[data-depth]:not([data-depth="0"]) .incoming-review,:root[data-depth]:not([data-depth="0"]) .incoming-review-flow,
++:root[data-depth]:not([data-depth="0"]) .review-check,:root[data-depth]:not([data-depth="0"]) .incoming-queue-item,:root[data-depth]:not([data-depth="0"]) .candidate-item,:root[data-depth]:not([data-depth="0"]) .plate,:root[data-depth]:not([data-depth="0"]) #selected{border-color:var(--depth-line)}
++/* focus + selection: accent */
++:root[data-depth]:not([data-depth="0"]) .model.selected,:root[data-depth]:not([data-depth="0"]) button[aria-current="page"],:root[data-depth]:not([data-depth="0"]) .incoming-queue-item[aria-pressed="true"],
++:root[data-depth]:not([data-depth="0"]) #bay-mode-switch button[aria-pressed="true"]{border-color:var(--depth-accent);background:linear-gradient(135deg,var(--depth-fill),var(--depth-fill-2));box-shadow:0 0 0 1px var(--depth-glow),inset 0 0 16px var(--depth-glow)}
++:root[data-depth]:not([data-depth="0"]) #model-inspector{border-color:var(--depth-accent);box-shadow:0 0 28px var(--depth-glow)}
++:root[data-depth]:not([data-depth="0"]) :focus-visible{outline-color:var(--depth-accent)}
++/* contents: type, controls, primary action */
++:root[data-depth]:not([data-depth="0"]) .brand,:root[data-depth]:not([data-depth="0"]) .heading,:root[data-depth]:not([data-depth="0"]) header a,:root[data-depth]:not([data-depth="0"]) .inspector-panel summary,:root[data-depth]:not([data-depth="0"]) #review-title,:root[data-depth]:not([data-depth="0"]) .service-menu-label{color:var(--depth-accent)}
++:root[data-depth]:not([data-depth="0"]) progress,:root[data-depth]:not([data-depth="0"]) input[type="checkbox"],:root[data-depth]:not([data-depth="0"]) input[type="range"]{accent-color:var(--depth-accent)}
++:root[data-depth]:not([data-depth="0"]) .incoming-review .incoming-actions .primary,:root[data-depth]:not([data-depth="0"]) #review-confirm{background:var(--depth-accent);border-color:var(--depth-accent);color:var(--depth-ink)}
++:root[data-depth]:not([data-depth="0"]) #review-confirm:disabled{background:var(--depth-fill);color:var(--depth-line)}
+diff -ruN a/integrations/mks-wifi/src/mks_wifi_bridge/static/hmi.html b/integrations/mks-wifi/src/mks_wifi_bridge/static/hmi.html
+--- a/integrations/mks-wifi/src/mks_wifi_bridge/static/hmi.html	2026-12-17 18:23:06.371920383 +0000
++++ b/integrations/mks-wifi/src/mks_wifi_bridge/static/hmi.html	2026-12-17 18:23:06.382430083 +0000
+@@ -72,6 +72,7 @@
+ /* Independent archive filters; collection choice remains separate from type/status/sort. */
+ /* One appliance toolbar and one artifact lane; no stacked gallery rows. */
+ #view-models{grid-template-rows:42px minmax(0,1fr);min-height:0;overflow:hidden}#view-models .models-head{gap:5px;position:relative;justify-content:space-between;flex-wrap:nowrap}#view-models .models-head>select,#view-models .models-head>input{flex:1;min-width:0;width:0;font-size:12px;min-height:38px}#view-models #gallery-quick{flex:1.4}#view-models #model-filter{flex:1.2}.gallery-actions{position:relative;flex:none;z-index:25}.gallery-actions summary{list-style:none;cursor:pointer;padding:8px 15px;border:1px solid #35536c;border-radius:8px;background:#112a42;font-size:20px}.gallery-action-menu{position:absolute;right:0;top:100%;width:230px;max-height:calc(100dvh - 145px);overflow-y:auto;overscroll-behavior:contain;padding:8px;display:grid;gap:6px;background:#102437;border:1px solid #35536c;border-radius:8px;box-shadow:0 8px 20px #0008}.gallery-actions:not([open]) .gallery-action-menu{display:none}#view-models .gallery-action-menu #sd-import-status{max-width:none}#view-models .gallery-action-menu button{width:100%;min-height:36px;text-align:left}#view-models #models{min-height:0;overflow-x:auto;overflow-y:hidden}#view-models .models-head{min-height:0;max-width:100%}#view-models .models-head>select,#view-models .models-head>input{max-width:100%}@media(max-width:900px){#view-models .models-head>select{font-size:10px;padding:3px}#view-models #gallery-sort{flex:.8}#view-models #model-filter{flex:.8}}</style>
++<link rel="stylesheet" href="/static/depth_theme.css">
+ 
+ <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
+ </head>
+diff -ruN a/integrations/mks-wifi/src/mks_wifi_bridge/static/hmi.js b/integrations/mks-wifi/src/mks_wifi_bridge/static/hmi.js
+--- a/integrations/mks-wifi/src/mks_wifi_bridge/static/hmi.js	2026-12-17 18:23:06.372623835 +0000
++++ b/integrations/mks-wifi/src/mks_wifi_bridge/static/hmi.js	2026-12-17 18:23:06.434877325 +0000
+@@ -2,6 +2,9 @@
+ (() => {
+  const $ = id => document.getElementById(id);
+  const state = {view:"overview",selected:null,loading:false,login:false,interval:null};
++ let bayDepth=0,inspectorOpen=false;
++ const applyDepth=()=>{const depth=String(Math.max(inspectorOpen?1:0,state.view==="print-bay"?bayDepth:0));if(document.documentElement.dataset.depth!==depth)document.documentElement.dataset.depth=depth;};
++ applyDepth();
+  const number = v => Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : null;
+  const value = reading => reading?.status === "available" && number(reading.value) !== null ? number(reading.value).toFixed(1)+"°" : "--";
+  const text = (id,val) => { const el=$(id); if(el) el.textContent=String(val ?? "--"); };
+@@ -16,8 +19,11 @@
+  function updateEmbeddedRendering(){const frame=$("print-bay-frame");frame?.contentWindow?.postMessage({type:"neptune:presentation",active:state.view==="print-bay"&&!$("model-inspector")?.open},location.origin);}
+  $("print-bay-frame").addEventListener("load",updateEmbeddedRendering);
+  window.addEventListener("hmi:inspector",updateEmbeddedRendering);
++ window.addEventListener("hmi:inspector",e=>{inspectorOpen=e.detail?.open===true;applyDepth();});
++ $("model-inspector")?.addEventListener("close",()=>{inspectorOpen=false;applyDepth();});
++ window.addEventListener("message",e=>{if(e.origin===location.origin&&e.source===$("print-bay-frame")?.contentWindow&&e.data?.type==="neptune:depth"){bayDepth=e.data.depth===2?2:0;applyDepth();}});
+  window.addEventListener("pagehide",()=>closeInspector());
+- function route(view){if(!["overview","print-bay","models","observations","controls","settings"].includes(view))return;leaveAnimation?.cancel();finishDeparture();const prior=state.view,oldPanel=$('view-'+prior),oldDisplay=getComputedStyle(oldPanel).display;state.view=view;$('app').classList.toggle('operations-menu',view==='controls');document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active",el.id==="view-"+view));document.querySelectorAll("[data-go]").forEach(el=>{if(el.tagName==="BUTTON"){if(el.dataset.go===view)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");}});if(prior!==view&&!matchMedia('(prefers-reduced-motion: reduce)').matches){routeAnimation?.cancel();const panel=$('view-'+view);const order=['overview','print-bay','models','observations','controls'];const direction=order.indexOf(view)>order.indexOf(prior)?1:-1;departingPanel=oldPanel;Object.assign(oldPanel.style,{display:oldDisplay,position:'absolute',inset:'0',zIndex:'2',pointerEvents:'none'});oldPanel.inert=true;leaveAnimation=oldPanel.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${-direction*22}px,-4px,0) scale(.985)`}],{duration:230,easing:'cubic-bezier(.4,0,1,1)'});leaveAnimation.finished.then(finishDeparture,()=>{});routeAnimation=panel.animate([{opacity:0,transform:`translate3d(${direction*34}px,8px,0) scale(.975)`,filter:'blur(3px)'},{opacity:1,transform:'translate3d(0,0,0) scale(1)',filter:'blur(0)'}],{duration:480,easing:'cubic-bezier(.16,1,.3,1)'});}window.dispatchEvent(new CustomEvent('hmi:view',{detail:{view}}));updateEmbeddedRendering();if(view==="models")loadFiles();if(view==="controls"&&!$("operations-frame").getAttribute("src"))$("operations-frame").src="/?presentation=hmi-operations&view=machine";}
++ function route(view){if(!["overview","print-bay","models","observations","controls","settings"].includes(view))return;leaveAnimation?.cancel();finishDeparture();const prior=state.view,oldPanel=$('view-'+prior),oldDisplay=getComputedStyle(oldPanel).display;state.view=view;applyDepth();$('app').classList.toggle('operations-menu',view==='controls');document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active",el.id==="view-"+view));document.querySelectorAll("[data-go]").forEach(el=>{if(el.tagName==="BUTTON"){if(el.dataset.go===view)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");}});if(prior!==view&&!matchMedia('(prefers-reduced-motion: reduce)').matches){routeAnimation?.cancel();const panel=$('view-'+view);const order=['overview','print-bay','models','observations','controls'];const direction=order.indexOf(view)>order.indexOf(prior)?1:-1;departingPanel=oldPanel;Object.assign(oldPanel.style,{display:oldDisplay,position:'absolute',inset:'0',zIndex:'2',pointerEvents:'none'});oldPanel.inert=true;leaveAnimation=oldPanel.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${-direction*22}px,-4px,0) scale(.985)`}],{duration:230,easing:'cubic-bezier(.4,0,1,1)'});leaveAnimation.finished.then(finishDeparture,()=>{});routeAnimation=panel.animate([{opacity:0,transform:`translate3d(${direction*34}px,8px,0) scale(.975)`,filter:'blur(3px)'},{opacity:1,transform:'translate3d(0,0,0) scale(1)',filter:'blur(0)'}],{duration:480,easing:'cubic-bezier(.16,1,.3,1)'});}window.dispatchEvent(new CustomEvent('hmi:view',{detail:{view}}));updateEmbeddedRendering();if(view==="models")loadFiles();if(view==="controls"&&!$("operations-frame").getAttribute("src"))$("operations-frame").src="/?presentation=hmi-operations&view=machine";}
+  document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>route(b.dataset.go)));
+  const operationsViews=[['machine','Machine'],['macros','Macros'],['calibration','Calibration'],['motion','Motion'],['history','Print history'],['sdcard','SD card'],['console','Console']];
+  const navigation=document.querySelector('#app>nav');
+diff -ruN a/integrations/mks-wifi/src/mks_wifi_bridge/static/print_bay.html b/integrations/mks-wifi/src/mks_wifi_bridge/static/print_bay.html
+--- a/integrations/mks-wifi/src/mks_wifi_bridge/static/print_bay.html	2026-12-17 18:23:06.373141821 +0000
++++ b/integrations/mks-wifi/src/mks_wifi_bridge/static/print_bay.html	2026-12-17 18:23:06.384085918 +0000
+@@ -362,7 +362,7 @@
+ body.hmi #incoming-selection[data-step="review"]>.incoming-preview{display:none!important}
+ body.hmi #incoming-selection[data-step="review"]>.incoming-review-flow{grid-column:1}
+ body.hmi #review-checks:not([hidden]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:minmax(44px,auto);gap:6px;padding:0}
+-</style><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
++</style><link rel="stylesheet" href="/static/depth_theme.css"><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head>
+ <body><script>if(new URLSearchParams(location.search).get("presentation")==="hmi")document.body.classList.add("hmi");</script><main><div id="bay-mode-switch" class="row" aria-label="Manufacturing workspace"><button id="bay-mode-incoming" type="button" aria-pressed="false">Incoming jobs</button><button id="bay-mode-archive" type="button" aria-pressed="true">Archived prints</button><button id="bay-mode-cad" type="button" aria-pressed="false">CAD builds</button><button id="inspection-action" type="button" hidden disabled>Pause for inspection</button><details id="inspection-schedule-menu" hidden><summary>Pause options</summary><div class="schedule-options"><div id="inspection-service-actions" hidden><span class="service-menu-label">TOOLHEAD SERVICE</span><button type="button" data-pause-mode="inspection">Inspect · park</button><button type="button" data-pause-mode="cleaning">Pause + clean</button><button type="button" data-pause-mode="maintenance">Maintenance park</button></div><div id="inspection-layer-actions"><span class="service-menu-label">LAYER CHECKPOINT</span><button id="inspection-next-layer" type="button">After current layer</button><div class="checkpoint-input"><label>Layer <input id="inspection-specific-layer" type="number" min="1" step="1"></label><button id="inspection-set-layer" type="button">Set</button></div><button id="inspection-clear" type="button">Clear scheduled pause</button></div></div></details></div><header><div><div class="eyebrow">Neptune Observatory / Manufacturing</div><h1>Print Bay</h1><small>Prepared automatically. Ready when you are.</small></div><a href="/">← Observatory</a></header>
+ <form id="login" hidden><input id="token" type="password" autocomplete="current-password" placeholder="Observatory access token" aria-label="Access token"><button>Sign in</button></form>
+ <div id="message" role="status" aria-live="polite"></div>
+diff -ruN a/integrations/mks-wifi/src/mks_wifi_bridge/static/print_bay.js b/integrations/mks-wifi/src/mks_wifi_bridge/static/print_bay.js
+--- a/integrations/mks-wifi/src/mks_wifi_bridge/static/print_bay.js	2026-12-17 18:23:06.373614152 +0000
++++ b/integrations/mks-wifi/src/mks_wifi_bridge/static/print_bay.js	2026-12-17 18:23:06.435291453 +0000
+@@ -743,3 +743,12 @@
+ function refreshWorkspace(){if(!presentationActive||document.hidden)return;paintInspection();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='cad')refresh();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad')refreshArchiveStages();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace==='archive')refreshExecutableCandidates();if(!document.body.classList.contains('hmi')||document.body.dataset.workspace!=='cad')refreshLiveJob();}
+ refreshWorkspace();setInterval(refreshWorkspace,4000);
+ document.addEventListener('visibilitychange',refreshWorkspace);
++// Flow depth: 2 while the preflight review/monitor flow is active (see depth_theme.css). The HMI shell themes its own chrome from the same signal.
++{
++ const root=document.documentElement,host=$('incoming-selection'),embedded=window.parent!==window;
++ let depth=-1;
++ const syncDepth=force=>{const next=document.body.classList.contains('hmi')&&host?.dataset.step==='review'?2:0;if(next===depth&&!force)return;depth=next;root.dataset.depth=String(next);if(embedded)window.parent.postMessage({type:'neptune:depth',depth:next},location.origin);};
++ if(host)new MutationObserver(()=>syncDepth(false)).observe(host,{attributes:true,attributeFilter:['data-step']});
++ window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===window.parent&&event.data?.type==='neptune:presentation')syncDepth(true);});
++ syncDepth(true);
++}
