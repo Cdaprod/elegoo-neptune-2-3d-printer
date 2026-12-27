@@ -46,6 +46,16 @@ Select `/dev/ttyUSB-printer` in OctoPrint's Connection panel. USB passthrough is
 
 ## Persistence, touchscreen and safety
 
+The image's `92-configure-serial-log` startup hook enables OctoPrint's
+`serial.log` by default in the active `/octoprint/octoprint/config.yaml`.
+It uses `plugins.serial_connector.log` on OctoPrint 2 and the legacy
+`serial.log` setting on older versions. Set
+`OCTOPRINT_SERIAL_LOG_ENABLED=false` in the root `.env` to disable it on
+the next start. The hook preserves other settings and never connects to the
+printer. OctoPrint rotates the log; recording full communication may reduce
+performance. The setting is applied at container startup, including when
+using an existing volume.
+
 The `octoprint-data` named volume retains configuration, printer profiles, uploads, and plugin settings. The plugin's Python package is installed in the image on every rebuild. Do not use `docker compose down -v` unless you intend to delete this data. Back up the volume before major upgrades. Raspberry Pi touchscreen clients can access OctoPrint over the LAN in a browser kiosk; no printer USB connection is needed at the display if OctoPrint runs elsewhere.
 
 Do not expose port 5001 to the public internet. The existing Marlin firmware and original printer display remain intact. Network and USB connection modes are **alternatives**, not two simultaneous connections.

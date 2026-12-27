@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+
+# Run before OctoPrint starts. Change logging only; keep the existing
+# connection, printer profile, plugins and user configuration intact.
+exec /usr/local/bin/python3 - <<'PY'
+import importlib.util
+import os
+from pathlib import Path
+import stat
+import tempfile
+
+import yaml
+
+enabled = os.environ.get("OCTOPRINT_SERIAL_LOG_ENABLED", "true").lower()
+if enabled not in {"true", "false"}:
+    raise SystemExit("OCTOPRINT_SERIAL_LOG_ENABLED must be true or false")
+
+base = Path(os.environ.get("OCTOPRINT_CONFIG_DIR", "/octoprint/octoprint"))
+config_path = base / "config.yaml"
+base.mkdir(parents=True, exist_ok=True)
+config = yaml.safe_load(config_path.read_text()) if config_path.exists() else {}
+if config is None:
+    config = {}
+if not isinstance(config, dict):
+    raise SystemExit("OctoPrint config.yaml must contain a mapping")
+
+if importlib.util.find_spec("octoprint.plugins.serial_connector") is not None:
+    plugins = config.setdefault("plugins", {})
+    if not isinstance(plugins, dict):
+        raise SystemExit("OctoPrint plugins config is not a mapping")
+    serial = plugins.setdefault("serial_connector", {})
+else:
+    # OctoPrint 1.x used the top-level serial section.
+    serial = config.setdefault("serial", {})
+if not isinstance(serial, dict):
+    raise SystemExit("OctoPrint serial logging config is not a mapping")
+value = enabled == "true"
+changed = serial.get("log") is not value
+serial["log"] = value
+# On first startup of OctoPrint 2, the serial connector may migrate the
+# legacy section over its plugin settings. Keep that migration consistent.
+legacy = config.get("serial")
+if isinstance(legacy, dict) and legacy.get("log") is not value:
+    legacy["log"] = value
+    changed = True
+if changed:
+    reference = config_path.stat() if config_path.exists() else base.stat()
+    fd, temporary = tempfile.mkstemp(prefix=".neptune-serial-log-", dir=base)
+    try:
+        os.fchmod(fd, stat.S_IMODE(reference.st_mode) if config_path.exists() else 0o600)
+        os.fchown(fd, reference.st_uid, reference.st_gid)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            yaml.safe_dump(config, stream, sort_keys=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, config_path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+print(f"[neptune-logging] serial.log enabled={value}")
+PY

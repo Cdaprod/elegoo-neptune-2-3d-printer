@@ -98,9 +98,7 @@ if serial.get("port") in (None, "", "AUTO") or (transport == "usb" and serial.ge
         serial["autoconnect"] = False
     changed = True
 
-# A lightweight in-memory plugin now provides Send/Recv events without disk
-# logging overhead. Preserve any user's existing serial.log preference.
-# Do not forcibly enable serial.log (which can impact print performance).
+# Serial logging is configured separately by 92-configure-serial-log.
 
 autoconnect = os.environ.get("OCTOPRINT_MKS_AUTO_CONNECT", "false").lower()
 if autoconnect not in {"true", "false"}:

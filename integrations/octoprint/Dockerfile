@@ -31,3 +31,6 @@ COPY neptune_layer_inspection.py /opt/neptune-plugins/neptune_layer_inspection.p
 
 COPY 91-configure-mks-remote /etc/cont-init.d/91-configure-mks-remote
 RUN chmod 755 /etc/cont-init.d/91-configure-mks-remote
+
+COPY 92-configure-serial-log /etc/cont-init.d/92-configure-serial-log
+RUN chmod 755 /etc/cont-init.d/92-configure-serial-log
