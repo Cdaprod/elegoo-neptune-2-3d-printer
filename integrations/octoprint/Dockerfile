@@ -34,3 +34,6 @@ RUN chmod 755 /etc/cont-init.d/91-configure-mks-remote
 
 COPY 92-configure-serial-log /etc/cont-init.d/92-configure-serial-log
 RUN chmod 755 /etc/cont-init.d/92-configure-serial-log
+
+COPY 89-install-neptune-plugins /etc/cont-init.d/89-install-neptune-plugins
+RUN chmod 755 /etc/cont-init.d/89-install-neptune-plugins

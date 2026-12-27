@@ -74,6 +74,7 @@ window.addEventListener('message',event=>{
   }
   return;
  }
+ if(event.data?.type==='neptune:open-pause'){openPauseNotice(true);return;}
  if(event.data?.type==='neptune:printer-snapshot'){
   lastParentTelemetry=Date.now();
   paintLiveJob(event.data.snapshot);
@@ -231,7 +232,7 @@ let archiveStageKey='';
 let executableCandidates=[], candidateKey='', selectedExecutable='';
 let pendingStages=[],incomingFocus=null;
 const incomingVisualCache=new Map();
-let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageActionInFlight=false;
+let selectedStageId='', stageSnapshot=null, stageCapabilities=null, stageCapabilityError='', stageActionInFlight=false;
 let preparationGeneration=0,pendingPreparedStage=null;
 const preparedPlateChoices=new Map();
 let reviewStageId='',reviewStageSha='',reviewStep='selection',reviewError='';
@@ -330,7 +331,7 @@ async function editCheckpoint(command,afterLayer){
 $('inspection-next-layer').onclick=()=>editCheckpoint('schedule',(activeCheckpoint?.current_layer||0)+1);
 $('inspection-set-layer').onclick=()=>editCheckpoint('schedule',Number($('inspection-specific-layer').value));
 $('inspection-clear').onclick=()=>editCheckpoint('clear');
-async function inspectPrint(mode=null,cancel=false){
+async function inspectPrint(mode=null,cancel=false,confirmed=false){
  const displayed=inspectionJob(inspectionSnapshot);
  if(!displayed||inspectionBusy||(cancel?$('cancel-active-print').disabled:$('inspection-action').disabled))return;
  inspectionBusy=true;paintInspection();
@@ -343,14 +344,57 @@ async function inspectPrint(mode=null,cancel=false){
   const operation=cancel?'cancel':fresh.operation;
   const action=operation.toUpperCase();
   if(mode&&fresh.operation!=='pause')throw Error('Service mode requires a running print');
-  if(!confirm(action+(mode?' · '+mode:'')+' current verified print: '+fresh.path+'? Confirm you are attending the printer and the power switch is reachable.'+(action==='RESUME'?' Confirm inspection is complete and travel is clear.':' Wait for motion to stop before inspection.')))return;
+  if(!confirmed&&!confirm(action+(mode?' · '+mode:'')+' current verified print: '+fresh.path+'? Confirm you are attending the printer and the power switch is reachable.'+(action==='RESUME'?' Confirm inspection is complete and travel is clear.':' Wait for motion to stop before inspection.')))return;
   const result=await fetch('/api/octoprint/control',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,confirmation:'CONFIRM '+action,attended:true,power_switch_reachable:true,expected_job:{path:fresh.path,digest:fresh.digest},...(mode?{pause_mode:mode}:{})})});
   const data=await result.json().catch(()=>({}));
   if(!result.ok||data.accepted!==true)throw Error(data.detail||'Inspection control not confirmed');
   message(action+' request accepted · wait for observed printer state');
- }catch(error){message(error.message+' · inspect printer state before retrying');}
+  return true;
+ }catch(error){message(error.message+' · inspect printer state before retrying');return false;}
  finally{inspectionBusy=false;inspectionSnapshot=null;paintInspection();refreshLiveJob();}
 }
+// A pause is announced only from fresh, exact local-job telemetry. Dismissal
+// never resumes the printer; actions require a fresh identity check.
+let pauseNoticeKey='',pauseNoticeMode='resume',pauseNoticeSent=false,pauseAttemptKey='';
+function openPauseNotice(force=false){
+ const job=inspectionJob(inspectionSnapshot),dialog=$('pause-notice');
+ if(!job||job.operation!=='resume'||(!force&&(!presentationActive||dialog.open)))return;
+ if(!force&&pauseNoticeKey===job.digest)return;
+ pauseNoticeKey=job.digest;
+ if(dialog.open)return;
+ pauseNoticeMode='resume';pauseNoticeSent=pauseAttemptKey===job.digest;$('pause-notice-check').checked=false;
+ $('pause-notice-file').textContent=job.path;
+ $('pause-notice-detail').textContent=pauseNoticeSent?'A control request was already sent. Inspect printer state before further action.':'Printer reports paused. Wait for motion to stop before inspecting.';
+ if(!dialog.open)dialog.showModal();
+ paintPauseNotice();
+}
+function paintPauseNotice(){
+ const dialog=$('pause-notice');if(!dialog?.open)return;
+ const job=inspectionJob(inspectionSnapshot);
+ if(job&&job.operation!=='resume'){dialog.close();return;}
+ const ready=!!job&&job.operation==='resume'&&!inspectionBusy&&!pauseNoticeSent&&stageCapabilities?.enabled===true&&
+  inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000<=5;
+ $('pause-notice-attestation').hidden=pauseNoticeMode!=='resume';
+ $('pause-notice-resume').textContent=pauseNoticeMode==='resume'?'Resume print':'Confirm cancel';
+ $('pause-notice-cancel').textContent=pauseNoticeMode==='resume'?'Cancel print':'Back';
+ $('pause-notice-resume').disabled=!ready||(pauseNoticeMode==='resume'&&!$('pause-notice-check').checked);
+ $('pause-notice-cancel').disabled=pauseNoticeSent||inspectionBusy;
+}
+$('pause-notice-close').onclick=()=>$('pause-notice').close();
+$('pause-notice-check').onchange=paintPauseNotice;
+$('pause-notice-cancel').onclick=()=>{
+ pauseNoticeMode=pauseNoticeMode==='resume'?'cancel':'resume';$('pause-notice-check').checked=false;
+ $('pause-notice-detail').textContent=pauseNoticeMode==='cancel'?'Cancel this print? The current job cannot be resumed.':'Printer reports paused. Wait for motion to stop before inspecting.';
+ paintPauseNotice();
+};
+$('pause-notice-resume').onclick=async()=>{
+ if($('pause-notice-resume').disabled)return;
+ const cancel=pauseNoticeMode==='cancel';
+ pauseNoticeSent=true;pauseAttemptKey=inspectionJob(inspectionSnapshot)?.digest||'';paintPauseNotice();
+ const accepted=await inspectPrint(null,cancel,true);
+ $('pause-notice-detail').textContent=accepted?'Request accepted · waiting for printer telemetry':'Request not confirmed. Inspect printer state before any further action.';
+ paintPauseNotice();
+};
 $('inspection-action').onclick=()=>inspectPrint();
 $('cancel-active-print').onclick=()=>inspectPrint(null,true);
 $('monitor-pause').onclick=()=>inspectPrint();
@@ -439,7 +483,7 @@ function syncInlineGeometry(){
  })();
 }
 
-async function boundedDiagnostic(url){
+async function boundedDiagnostic(url,timeout=DIAGNOSTIC_TIMEOUT_MS){
  const controller=new AbortController();
  let timer;
  try{
@@ -449,7 +493,7 @@ async function boundedDiagnostic(url){
     if(!response.ok)throw Error('HTTP '+response.status);
     return await response.json();
    })(),
-   new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error('Timed out after 10 seconds'));controller.abort();},DIAGNOSTIC_TIMEOUT_MS);})
+   new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error('Timed out after '+timeout/1000+' seconds'));controller.abort();},timeout);})
   ]);
  }finally{clearTimeout(timer);}
 }
@@ -488,7 +532,7 @@ function paintReview(){
  const inspectionReady=!reviewDiagnosticsPending&&inspectionCapability?.scheduled_pause===true&&inspectionCapability?.automatic_parking===true&&validLayer;
  $('review-inspection-status').textContent=!wantsInspection
   ?reviewLayerMetadata?.layer_count===1?'Single layer · finish normally':'Uninterrupted print'
-  :reviewLayerError||reviewCapabilityError||
+  :reviewCapabilityError||(inspectionCapability&&(!inspectionCapability.scheduled_pause||!inspectionCapability.automatic_parking)?inspectionCapability.reason||'Inspection unavailable on this host':'')||reviewLayerError||
   (!reviewLayerMetadata?'Checking layers…':!validLayer?'Choose a completed layer before the final layer':
    !inspectionCapability?'Checking inspection capability…':!inspectionReady?(inspectionCapability.reason|| (reviewDiagnosticsPending?'Checking inspection diagnostics…':inspectionCapability.scheduled_pause!==true?'Scheduled pause unavailable':inspectionCapability.automatic_parking!==true?'Automatic parking unavailable':'Inspection unavailable on this host')):'Layer '+layer+' of '+reviewLayerMetadata.layer_count);
  $('review-inspection-status').dataset.tone=!wantsInspection?'neutral':inspectionReady?'ready':'warning';
@@ -509,16 +553,18 @@ function paintReview(){
  const deliveryAvailable=item.status==='delivered_octoprint_local'||stageSnapshot?.usb_delivery_enabled===true;
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
  const authorized=stageRefreshHealthy&&controlsAvailable&&deliveryAvailable&&validStatus;
+ $('review-no-inspection').hidden=monitoring||!wantsInspection||inspectionReady;
+ $('review-no-inspection').disabled=stageActionInFlight;
  $('review-confirm').disabled=monitoring||stageActionInFlight||!checked||!authorized||(wantsInspection&&!inspectionReady);
  $('review-readiness').dataset.tone=authorized&&checked&&!reviewError&&(!wantsInspection||inspectionReady)&&!monitoring?'ready':'warning';
  $('review-confirm').textContent=wantsInspection&&inspectionReady?'Start · inspect after layer '+layer:'Confirm & Start Print';
  $('review-readiness').textContent=monitoring
   ?'Start requested · verify live printer telemetry'
   :reviewError||(!stageRefreshHealthy?'Queue refresh unavailable · waiting for current inventory':!controlsAvailable
-    ?(stageCapabilities?.print_blockers||[]).join(' · ')||'OctoPrint operator controls are unavailable'
+    ?(stageCapabilities?.print_blockers||[]).join(' · ')||stageCapabilityError||'OctoPrint operator controls are unavailable'
     :!deliveryAvailable?'OctoPrint delivery is unavailable'
     :!validStatus?'Stage is no longer eligible for starting'
-    :wantsInspection&&!inspectionReady?'Inspection blocked: '+$('review-inspection-status').textContent
+    :wantsInspection&&!inspectionReady?'Inspection blocked: '+$('review-inspection-status').textContent+' · turn off Pause for layer inspection to print uninterrupted'
     :!checked?'Confirm all four physical readiness checks'
     :'Ready for explicit physical start confirmation');
 }
@@ -538,7 +584,7 @@ function loadReviewDiagnostics(item){
  const capabilityRequest=boundedDiagnostic('/api/fabrication/inspection/capabilities').then(cap=>{
   if(current()){if(!cap||typeof cap.scheduled_pause!=='boolean'||typeof cap.automatic_parking!=='boolean')throw Error('Invalid inspection capability');inspectionCapability=cap;paintReview();}
  }).catch(error=>{if(current()){inspectionCapability=null;reviewCapabilityError='Inspection capability: '+error.message;paintReview();}});
- const layerRequest=boundedDiagnostic('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers').then(meta=>{
+ const layerRequest=boundedDiagnostic('/api/fabrication/artifacts/'+encodeURIComponent(item.sha256)+'/layers?summary=true',60000).then(meta=>{
   if(!current())return;
   if(!Number.isInteger(meta.layer_count)||meta.layer_count<1)throw Error('Invalid layer count');
   reviewLayerMetadata=meta;
@@ -591,6 +637,11 @@ async function submitReviewedPrint(){
   await refreshArchiveStages({fresh:true});
  }
 }
+$('review-no-inspection').onclick=()=>{
+ if(stageActionInFlight)return;
+ $('review-inspection-enabled').checked=false;
+ $('review-inspection-enabled').dispatchEvent(new Event('change'));
+};
 $('review-diagnostic-retry').onclick=()=>{const item=reviewStage();if(item&&!stageActionInFlight&&!reviewDiagnosticsPending)loadReviewDiagnostics(item);};
 $('review-back').onclick=closeReview;
 $('review-confirm').onclick=submitReviewedPrint;
@@ -755,7 +806,12 @@ async function readArchiveStages(current){
   if(!current())return;
   $('login').hidden=true;
   const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
-  const capabilities=await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
+  let capabilities=null;
+  try{
+   const response=await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin',cache:'no-store'});
+   if(!response.ok)throw Error('HTTP '+response.status);
+   capabilities=await response.json();stageCapabilityError='';
+  }catch(error){stageCapabilityError='OctoPrint control check failed: '+error.message;}
   if(!current())return;
   pendingStages=items;
   const error=$('archive-error');error.hidden=true;error.textContent='';
@@ -772,10 +828,46 @@ async function readArchiveStages(current){
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button'))button.disabled=true;
  }
 }
-function chooseStagedPlate(item){
- // This stage already binds one verified executable. Standalone G-code
- // and a committed plate both go straight to the full width review.
- if(stageRefreshHealthy&&selectedStageId===item.id)openReview(item);
+async function chooseStagedPlate(item){
+ // A standalone G-code has one executable, not a proven source plate number.
+ if(!stageRefreshHealthy||selectedStageId!==item.id)return;
+ const identity=item.id,sha=item.sha256;
+ try{
+  const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+  let project={sha,name:item.filename,standalone:true,plates:[{id:'1',name:'Standalone G-code',sha256:sha,
+   executableGeometry:true,executables:[{sha256:sha}]}]};
+  let plateId='1';
+  if(/^[0-9a-f]{64}$/.test(item.package_sha||'')&&String(item.plate_id||'')){
+   const inventory=await fetchPlateInventory(plateSelection(item.package_sha));
+   const plate=inventory.plates.find(p=>String(p.id)===String(item.plate_id));
+   if(!plate||!plate.executables?.some(e=>e.sha256===sha))throw Error('Exact source plate relationship unavailable');
+   project={sha:item.package_sha,name:item.filename,plates:inventory.plates};
+   plateId=String(item.plate_id);
+  }
+  if(!stageRefreshHealthy||selectedStageId!==identity)return;
+  openProjectPlateViewer(project,plateId,async id=>{
+   if(!stageRefreshHealthy||selectedStageId!==identity||stageActionInFlight)return;
+   if(id===plateId){
+    const current=stageSnapshot?.items?.find(x=>x.id===identity&&x.sha256===sha);
+    if(current)openReview(current);
+    return;
+   }
+   const plate=project.plates.find(p=>String(p.id)===id);
+   if(!item.package_sha||plate?.executables?.length!==1)return;
+   const executable=plate.executables[0].sha256;
+   if(!/^[0-9a-f]{64}$/.test(executable||''))return;
+   stageActionInFlight=true;
+   try{
+    const query=new URLSearchParams({package_sha:item.package_sha,plate_id:id});
+    const response=await fetch('/api/fabrication/artifacts/'+executable+'/stage?'+query,{method:'POST',credentials:'same-origin'});
+    const body=await response.json();
+    if(!response.ok||!body.id||body.sha256!==executable)throw Error(body.detail||'Exact plate staging failed');
+    pendingPreparedStage={id:body.id,sha256:executable,packageSha:item.package_sha,plateId:id};
+    selectedStageId=body.id;archiveStageKey='';await refreshArchiveStages({fresh:true});
+   }catch(error){message(error.message);}
+   finally{stageActionInFlight=false;archiveStageKey='';if(stageSnapshot&&stageRefreshHealthy)renderArchiveStages(stageSnapshot,stageCapabilities);}
+  },{requirePlate:true,requireUniqueExecutable:true,applyLabel:'Review selected G-code'});
+ }catch(error){message(error.message);}
 }
 async function choosePreparedPlate(item){
  const sha=item.package_sha,identity=item.id;
@@ -904,6 +996,12 @@ function renderArchiveStages(data,capabilities){
 }
 function paintLiveJob(snapshot){
  inspectionSnapshot=snapshot;inspectionReceivedAt=Date.now();paintInspection();
+ const paused=inspectionJob(snapshot);
+ if(paused?.operation==='resume')openPauseNotice();
+ else if(paused||(!snapshot?.stale&&snapshot?.telemetry?.print_active?.value===false)){
+  pauseNoticeKey='';pauseAttemptKey='';if($('pause-notice').open)$('pause-notice').close();
+ }
+ paintPauseNotice();
  const job=snapshot?.print_job||{};
  const fresh=!!snapshot?.connection?.connected&&!snapshot?.stale;
  const state=job.status||'unknown';

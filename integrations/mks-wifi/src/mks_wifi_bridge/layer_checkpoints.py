@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, field
 from io import BytesIO
+from functools import lru_cache
 
 
 class InspectionUnavailable(ValueError):
@@ -145,20 +146,29 @@ def install(app, read_auth, archive, backend=None):
             "reason": (
                 None
                 if commissioned
-                else "Native resume interlock not implemented"
-                if isinstance(host, dict)
-                and host.get("native_resume_interlock_implemented") is False
                 else "Host adapter unavailable"
                 if not isinstance(host, dict) or host.get("host_adapter") is not True
+                else "Native resume interlock not implemented"
+                if host.get("native_resume_interlock_implemented") is False
                 else "Host parking commissioning unavailable"
             ),
         }
 
+    @lru_cache(maxsize=128)
+    def layer_summary(sha):
+        # Immutable content is verified on the first scan; cache only the summary.
+        with archive.verified(sha).open("rb") as source:
+            result = layer_boundaries(source)
+        return {key: result[key] for key in ("layer_count", "scheme", "final_boundary")}
+
     @app.get("/api/fabrication/artifacts/{sha}/layers", dependencies=[Depends(read_auth)])
-    def metadata(sha: str):
+    def metadata(sha: str, summary: bool = False):
         try:
-            with archive.verified(sha).open("rb") as source:
-                result = layer_boundaries(source)
+            if summary:
+                result = layer_summary(sha)
+            else:
+                with archive.verified(sha).open("rb") as source:
+                    result = layer_boundaries(source)
             return {
                 "schema_version": 1,
                 "sha256": sha,

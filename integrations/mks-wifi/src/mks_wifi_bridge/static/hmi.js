@@ -11,6 +11,10 @@
    if(!res.ok){let body=await res.json().catch(()=>({}));throw new Error(body.detail||"Request failed: "+res.status);}
    return res.json();
  }
+ const pauseBadge=document.createElement('button');pauseBadge.type='button';pauseBadge.textContent='Print paused';pauseBadge.hidden=true;
+ pauseBadge.style.cssText='min-height:36px;padding:5px 10px;border:1px solid #c9975a;border-radius:8px;background:#4b341e;color:#ffe0ae';
+ document.querySelector('header .topdata a').before(pauseBadge);
+ pauseBadge.onclick=()=>{route('print-bay');$('print-bay-frame').contentWindow.postMessage({type:'neptune:open-pause'},location.origin);};
  let routeAnimation=null,leaveAnimation=null,departingPanel=null;
  function finishDeparture(){if(departingPanel){for(const key of ['display','position','inset','zIndex','pointerEvents'])departingPanel.style[key]='';departingPanel.inert=false;departingPanel=null;}}
  function updateEmbeddedRendering(){const frame=$("print-bay-frame");frame?.contentWindow?.postMessage({type:"neptune:presentation",active:state.view==="print-bay"&&!$("model-inspector")?.open},location.origin);}
@@ -41,6 +45,10 @@
  document.querySelector("main").addEventListener("pointerup",e=>{if(!gesture)return;const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;gesture=null;if(Math.abs(dx)>90&&Math.abs(dx)>Math.abs(dy)*1.6){const views=["overview","print-bay","models","observations","controls","settings"];route(views[Math.max(0,Math.min(4,views.indexOf(state.view)+(dx<0?1:-1)))]);}});
  let previouslyLive=false,previouslyError=false;
  function renderStatus(s){
+  const pauseIdentity=s.telemetry?.content_identity;
+  pauseBadge.hidden=!(s.connection?.connected&&!s.stale&&s.data_age_seconds<=5&&
+   s.telemetry?.printer_state?.value==='paused'&&pauseIdentity?.status==='available'&&
+   pauseIdentity.value?.origin==='local'&&pauseIdentity.value?.algorithm==='sha1');
   window.dispatchEvent(new CustomEvent('hmi:telemetry',{detail:s}));
   $('print-bay-frame')?.contentWindow?.postMessage({type:'neptune:printer-snapshot',snapshot:s},location.origin);
   const online=Boolean(s.connection?.connected)&&!s.stale;

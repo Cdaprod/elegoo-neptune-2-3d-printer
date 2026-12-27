@@ -98,11 +98,11 @@ export function openProjectPlateViewer(project,selectedId,onSelect,options={}){
     for(const [item,card] of cards)card.setAttribute('aria-pressed',String(item===plate));
     name.textContent=plate.name||'Plate '+plate.id;
     const count=plate.executables?.length||0;
-    status.textContent=count?count+' registered sliced executable(s)':'Requires slicing in OrcaSlicer';
+    status.textContent=count?(options.requireUniqueExecutable&&count>1?'Multiple executables · choose the exact G-code in Archived prints':count+' registered sliced executable(s)'):'Requires slicing in OrcaSlicer';
     status.style.color=count?'#76d8ad':'#efc38c';
     const instances=plate.instance_count??plate.build_indices?.length;
-    meta.textContent='Plate '+plate.id+(Number.isInteger(instances)?' · '+instances+' placed instances':'')+(plate.sha256?' · Geometry '+plate.sha256.slice(0,12):' · Geometry unavailable');
-    apply.disabled=!count||(options.lockedPlateId!=null&&String(plate.id)!==String(options.lockedPlateId));host.textContent='Loading exact plate geometry…';
+    meta.textContent=(project.standalone?'Executable':'Plate '+plate.id)+(Number.isInteger(instances)?' · '+instances+' placed instances':'')+(plate.sha256?' · '+(project.standalone?'SHA-256 ':'Geometry ')+plate.sha256.slice(0,12):' · Geometry unavailable');
+    apply.disabled=!count||(options.requireUniqueExecutable&&count!==1)||(options.lockedPlateId!=null&&String(plate.id)!==String(options.lockedPlateId));host.textContent='Loading exact plate geometry…';
     if(!plate.sha256){host.textContent='No registered geometry for this plate';return;}
     try{
       const response=plate.geometry?null:await fetch((plate.executableGeometry?'/api/fabrication/artifacts/':'/api/model-registry/artifacts/')+plate.sha256+'/geometry',{credentials:'same-origin',signal});
@@ -114,9 +114,9 @@ export function openProjectPlateViewer(project,selectedId,onSelect,options={}){
   }
   if(!options.requirePlate)rail.append(button('All plates',()=>{closePlateViewer();onSelect('');}));
   for(const plate of project.plates){
-    const card=button('Plate '+plate.id+' · '+(plate.name||''),()=>select(plate));
+    const card=button(project.standalone?'G-code · Single executable':'Plate '+plate.id+' · '+(plate.name||''),()=>select(plate));
     card.style.cssText='flex:1 0 140px;max-width:240px;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden';
-    if(plate.sha256){const image=document.createElement('img');image.alt='';image.loading='lazy';image.style.cssText='height:36px;max-width:100%;object-fit:contain';image.src='/api/model-registry/artifacts/'+plate.sha256+'/thumbnail';image.onerror=()=>image.remove();card.prepend(image);}
+    if(plate.sha256){const image=document.createElement('img');image.alt='';image.loading='lazy';image.style.cssText='height:36px;max-width:100%;object-fit:contain';image.src=(plate.executableGeometry?'/api/fabrication/artifacts/':'/api/model-registry/artifacts/')+plate.sha256+'/thumbnail';image.onerror=()=>image.remove();card.prepend(image);}
     cards.push([plate,card]);rail.append(card);
   }
   dialog.addEventListener('cancel',event=>{event.preventDefault();closePlateViewer();});
