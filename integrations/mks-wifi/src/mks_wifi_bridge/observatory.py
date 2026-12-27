@@ -1075,7 +1075,9 @@ def create_app(
                 if os.getenv("NEPTUNE_NATIVE_SD_AUTO_ARCHIVE", "false").lower() == "true":
                     storage = native_sd_service()
                     if not any(not task.done() for task in storage.tasks.values()):
-                        entries = await storage.listing()
+                        # Background archiving consumes only an operator-refreshed
+                        # directory; polling must not issue serial queries.
+                        entries = storage.cached_listing()["entries"]
                         for entry in entries:
                             # Failed/cancelled transfers require an operator retry.
                             attempted = any(
@@ -3003,7 +3005,7 @@ def create_app(
                     "digest": verified.get("digest"),
                 }
                 if (
-                    operation not in {"pause", "resume"}
+                    operation not in {"pause", "resume", "cancel"}
                     or body.get("confirmation") != "CONFIRM " + operation.upper()
                     or body.get("attended") is not True
                     or body.get("power_switch_reachable") is not True
@@ -3024,7 +3026,9 @@ def create_app(
                 if (
                     selected.get("origin") != "local"
                     or selected.get("path") != verified["path"]
-                    or str(job.get("state", "")).lower() != required
+                    or str(job.get("state", "")).lower() not in (
+                        {"printing", "paused"} if operation == "cancel" else {required}
+                    )
                 ):
                     raise HTTPException(409, "The active OctoPrint job changed; inspect again.")
             last_sent = app.state.octoprint_command_last_accepted_at.get(operation)

@@ -2,6 +2,20 @@
 set -euo pipefail
 
 SESSION=neptune-ops
+INTERVAL=${NEPTUNE_OPS_INTERVAL:-5}
+
+# Commands are fixed and read-only. Never execute a command supplied by a pane.
+pane_command() {
+    case "$1" in
+      "OBSERVATORY") echo 'while true; do docker logs -f --tail 50 neptune-observatory 2>&1; sleep 3; done' ;;
+      "PRINTER SERIAL") echo 'while true; do docker exec neptune-octoprint tail -n 30 -F /octoprint/octoprint/logs/serial.log; sleep 3; done' ;;
+      "DOCKER EVENTS") echo 'while true; do docker events --filter type=container --filter event=start --filter event=stop --filter event=die --filter event=restart --filter event=health_status --format "{{.Action}} | {{.Actor.Attributes.name}}"; sleep 3; done' ;;
+      "OCTOPRINT CORE") echo 'while true; do docker exec neptune-octoprint tail -n 30 -F /octoprint/octoprint/logs/octoprint.log; sleep 3; done' ;;
+      "SYSTEM RESOURCES") echo 'while true; do docker stats --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"; sleep 3; done' ;;
+      "WAVESHARE KIOSK") echo 'while true; do journalctl --user -u neptune-kiosk.service -n 30 -f; sleep 3; done' ;;
+      *) return 1 ;;
+    esac
+}
 
 create_dashboard() {
     tmux new-session -d -s "$SESSION" \
@@ -41,9 +55,37 @@ create_dashboard() {
     tmux select-pane -t "$OBS"
 }
 
+# Repair only our named window. Preserve unknown panes and never kill a session.
+repair_dashboard() {
+    if ! tmux list-windows -t "=$SESSION" -F '#{window_name}' | grep -Fxq Operations; then
+        tmux new-window -d -t "$SESSION" -n Operations "$(pane_command OBSERVATORY)"
+        tmux select-pane -t "$SESSION:Operations" -T OBSERVATORY
+    fi
+    local target="$SESSION:Operations" title titles count pane
+    titles=$(tmux list-panes -t "$target" -F '#{pane_title}')
+    count=$(tmux list-panes -t "$target" -F '#{pane_id}' | wc -l)
+    # An unexpected layout may contain operator work. Leave it alone.
+    if (( count > 6 )); then return; fi
+    while IFS= read -r title; do
+        case "$title" in
+          OBSERVATORY|"PRINTER SERIAL"|"DOCKER EVENTS"|"OCTOPRINT CORE"|"SYSTEM RESOURCES"|"WAVESHARE KIOSK") ;;
+          *) return ;;
+        esac
+    done <<< "$titles"
+    for title in "OBSERVATORY" "PRINTER SERIAL" "DOCKER EVENTS" "OCTOPRINT CORE" "SYSTEM RESOURCES" "WAVESHARE KIOSK"; do
+        if ! grep -Fxq "$title" <<< "$titles"; then
+            pane=$(tmux split-window -d -h -P -F '#{pane_id}' -t "$target" "$(pane_command "$title")") || return
+            tmux select-pane -t "$pane" -T "$title"
+            tmux select-layout -t "$target" tiled >/dev/null
+        fi
+    done
+}
+
 while true; do
     if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
         create_dashboard
+    else
+        repair_dashboard || true
     fi
 
     while read -r pane dead; do
@@ -55,5 +97,5 @@ while true; do
             -F '#{pane_id} #{pane_dead}' 2>/dev/null
     )
 
-    sleep 5
+    sleep "$INTERVAL"
 done

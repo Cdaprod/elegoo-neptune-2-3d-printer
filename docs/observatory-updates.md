@@ -82,3 +82,62 @@ the running image, revision, health, configuration and idle USB status. No print
 heating or motion command was issued. Physical print acceptance remains pending.
 The kiosk now returns to its workspace after
 the update result instead of leaving a standalone release page open.
+
+## Pause and approval overlays
+
+The pause overlay follows fresh printer telemetry from the shared status API.
+It opens for reported pauses regardless of origin. The header badge reopens it
+after dismissal; Close and Escape never issue a command. It shows the reported
+filename, state and elapsed time, plus the managed checkpoint reason and layer
+counts when the exact execution identity is verified. Unreported values remain
+unknown. Resume and cancel require an exact fresh USB local job and explicit
+operator confirmation through the existing control endpoint. An uncertain
+request is not automatically retried.
+
+The release overlay displays recorded candidate qualification, commit summaries
+and the target service. **Reject** consumes the candidate without deploying.
+**Approve & Apply** requires recorded qualification and the existing authenticated
+candidate and nonce checks. The supervisor still applies Observatory only.
+An OctoPrint image or service restart requires separate approval and rollback
+preparation; building a qualification image does not activate it. Old plans
+without structured evidence cannot be approved by the updated supervisor.
+
+## Native SD and operations
+
+Native SD GET polling reads only the last explicitly refreshed inventory.
+**Read native SD directory** requests a guarded, attended refresh through the
+existing OctoPrint owner, requiring fresh idle USB telemetry. An unavailable
+bridge or uncommissioned firmware is reported. Background archiving consumes
+the cached inventory and never refreshes the directory itself. Directory
+identity is not a content hash; retrieval verifies the snapshot separately.
+
+The installed Pi operations script and unit matched the repository copies.
+The supervisor now repairs missing named panes as well as missing sessions.
+`deploy/raspberry-pi/ops/install.sh` installs the script and user unit and
+restarts only the operations supervisor. It preserves the existing tmux
+session. The Pi has user lingering enabled.
+
+## Qualification evidence, 2026-12-27
+
+Live read-only checks reported fresh idle OctoPrint telemetry, controls enabled,
+no inspection host adapter, and no cached SD listing. The live release supervisor
+reported the previously deployed candidate. No printer action was sent.
+
+An isolated Pi build of the OctoPrint source at `02e8a52` produced
+`neptune-octoprint:qual-02e8a52` (image
+`sha256:29ff44bf9eb2c5be2f07fcfcc4282f06a76054f4cd910e964b4ed8faf932fcc8`).
+With network disabled, no devices and a temporary volume, OctoPrint discovered
+all three bundled Neptune plugins in its active plugin directory; serial
+logging was enabled. The temporary container was removed. The running
+OctoPrint container was not recreated. Scheduled parking remains locked by the
+native resume interlock and commissioning requirements.
+
+The following images show isolated presentation simulations, not physical
+printer or deployment acceptance:
+
+- [Pause overlay](screenshots/pause-overlay-simulated-1280x400.png)
+- [Approval overlay](screenshots/update-approval-simulated-1280x400.png)
+
+The HTTP tests exercise the actual supervisor and Observatory handlers with
+isolated state and a fake printer backend. They verify rejection, candidate
+binding, guarded control dispatch and cached SD reads without serial traffic.

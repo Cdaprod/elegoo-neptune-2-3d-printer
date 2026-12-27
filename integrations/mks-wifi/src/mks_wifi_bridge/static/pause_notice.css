@@ -1,0 +1,20 @@
+.pause-overlay [hidden],.pause-badge[hidden]{display:none!important}
+.pause-badge{min-height:36px;padding:5px 10px;border:1px solid #c9975a;border-radius:8px;background:#4b341e;color:#ffe0ae;cursor:pointer}
+.pause-overlay{box-sizing:border-box;width:min(600px,90vw);max-height:92vh;margin:auto;padding:14px 18px;
+ border:1px solid #52778e;border-radius:12px;background:#142330;color:#e7f4fa;font:14px system-ui,sans-serif;overflow:auto}
+.pause-overlay::backdrop{background:#05090da8}
+.pause-overlay header,.pause-overlay footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pause-overlay header{border-bottom:1px solid #34516a;padding-bottom:8px}
+.pause-overlay header small,.pause-overlay dt{display:block;color:#9ebbd0;font-size:11px;letter-spacing:.07em}
+.pause-overlay header strong{font-size:20px}
+.pause-overlay .pause-file{font-weight:650;overflow-wrap:anywhere;margin:8px 0}
+.pause-overlay dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}
+.pause-overlay dl div{background:#192e40;border:1px solid #34516a;border-radius:6px;padding:6px}
+.pause-overlay dd{margin:3px 0 0;overflow-wrap:anywhere;font-size:13px}
+.pause-overlay p,.pause-overlay label{font-size:12px}
+.pause-overlay label{display:flex;align-items:center;gap:7px}
+.pause-overlay button{min-height:44px;border:1px solid #45677f;border-radius:8px;padding:6px 13px;background:#192e40;color:#e2edf5;font:600 14px system-ui;cursor:pointer}
+.pause-overlay [data-action]{background:#226b59;border-color:#4bb68c}
+.pause-overlay button:disabled{opacity:.45;cursor:default}
+.pause-overlay footer{margin-top:8px}
+@media(max-width:600px){.pause-overlay dl{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -644,3 +644,11 @@ def test_inspection_controls_require_exact_attended_local_job(
         )
         assert response.status_code == 200
         assert operations == ["pause", "resume"]
+        response = client.post(
+            "/api/octoprint/control",
+            json={**payload, "operation": "cancel", "confirmation": "CONFIRM CANCEL"},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        assert response.json()["verified_complete"] is False
+        assert operations == ["pause", "resume", "cancel"]

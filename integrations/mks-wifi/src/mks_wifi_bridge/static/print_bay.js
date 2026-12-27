@@ -74,7 +74,6 @@ window.addEventListener('message',event=>{
   }
   return;
  }
- if(event.data?.type==='neptune:open-pause'){openPauseNotice(true);return;}
  if(event.data?.type==='neptune:printer-snapshot'){
   lastParentTelemetry=Date.now();
   paintLiveJob(event.data.snapshot);
@@ -353,48 +352,11 @@ async function inspectPrint(mode=null,cancel=false,confirmed=false){
  }catch(error){message(error.message+' · inspect printer state before retrying');return false;}
  finally{inspectionBusy=false;inspectionSnapshot=null;paintInspection();refreshLiveJob();}
 }
-// A pause is announced only from fresh, exact local-job telemetry. Dismissal
-// never resumes the printer; actions require a fresh identity check.
-let pauseNoticeKey='',pauseNoticeMode='resume',pauseNoticeSent=false,pauseAttemptKey='';
-function openPauseNotice(force=false){
- const job=inspectionJob(inspectionSnapshot),dialog=$('pause-notice');
- if(!job||job.operation!=='resume'||(!force&&(!presentationActive||dialog.open)))return;
- if(!force&&pauseNoticeKey===job.digest)return;
- pauseNoticeKey=job.digest;
- if(dialog.open)return;
- pauseNoticeMode='resume';pauseNoticeSent=pauseAttemptKey===job.digest;$('pause-notice-check').checked=false;
- $('pause-notice-file').textContent=job.path;
- $('pause-notice-detail').textContent=pauseNoticeSent?'A control request was already sent. Inspect printer state before further action.':'Printer reports paused. Wait for motion to stop before inspecting.';
- if(!dialog.open)dialog.showModal();
- paintPauseNotice();
-}
-function paintPauseNotice(){
- const dialog=$('pause-notice');if(!dialog?.open)return;
- const job=inspectionJob(inspectionSnapshot);
- if(job&&job.operation!=='resume'){dialog.close();return;}
- const ready=!!job&&job.operation==='resume'&&!inspectionBusy&&!pauseNoticeSent&&stageCapabilities?.enabled===true&&
-  inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000<=5;
- $('pause-notice-attestation').hidden=pauseNoticeMode!=='resume';
- $('pause-notice-resume').textContent=pauseNoticeMode==='resume'?'Resume print':'Confirm cancel';
- $('pause-notice-cancel').textContent=pauseNoticeMode==='resume'?'Cancel print':'Back';
- $('pause-notice-resume').disabled=!ready||(pauseNoticeMode==='resume'&&!$('pause-notice-check').checked);
- $('pause-notice-cancel').disabled=pauseNoticeSent||inspectionBusy;
-}
-$('pause-notice-close').onclick=()=>$('pause-notice').close();
-$('pause-notice-check').onchange=paintPauseNotice;
-$('pause-notice-cancel').onclick=()=>{
- pauseNoticeMode=pauseNoticeMode==='resume'?'cancel':'resume';$('pause-notice-check').checked=false;
- $('pause-notice-detail').textContent=pauseNoticeMode==='cancel'?'Cancel this print? The current job cannot be resumed.':'Printer reports paused. Wait for motion to stop before inspecting.';
- paintPauseNotice();
-};
-$('pause-notice-resume').onclick=async()=>{
- if($('pause-notice-resume').disabled)return;
- const cancel=pauseNoticeMode==='cancel';
- pauseNoticeSent=true;pauseAttemptKey=inspectionJob(inspectionSnapshot)?.digest||'';paintPauseNotice();
- const accepted=await inspectPrint(null,cancel,true);
- $('pause-notice-detail').textContent=accepted?'Request accepted · waiting for printer telemetry':'Request not confirmed. Inspect printer state before any further action.';
- paintPauseNotice();
-};
+let standalonePauseNotice=null;
+if(!hmiMode)import('/static/pause_notice.js').then(({mountPauseNotice})=>{
+ const host=document.createElement('span');document.querySelector('header').append(host);
+ standalonePauseNotice=mountPauseNotice(host);if(inspectionSnapshot)standalonePauseNotice.update(inspectionSnapshot);
+}).catch(()=>{});
 $('inspection-action').onclick=()=>inspectPrint();
 $('cancel-active-print').onclick=()=>inspectPrint(null,true);
 $('monitor-pause').onclick=()=>inspectPrint();
@@ -996,12 +958,7 @@ function renderArchiveStages(data,capabilities){
 }
 function paintLiveJob(snapshot){
  inspectionSnapshot=snapshot;inspectionReceivedAt=Date.now();paintInspection();
- const paused=inspectionJob(snapshot);
- if(paused?.operation==='resume')openPauseNotice();
- else if(paused||(!snapshot?.stale&&snapshot?.telemetry?.print_active?.value===false)){
-  pauseNoticeKey='';pauseAttemptKey='';if($('pause-notice').open)$('pause-notice').close();
- }
- paintPauseNotice();
+ standalonePauseNotice?.update(snapshot);
  const job=snapshot?.print_job||{};
  const fresh=!!snapshot?.connection?.connected&&!snapshot?.stale;
  const state=job.status||'unknown';

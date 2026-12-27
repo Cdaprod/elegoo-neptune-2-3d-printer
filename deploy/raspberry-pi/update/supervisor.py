@@ -289,7 +289,23 @@ def prepare(root, sha):
         "import mks_wifi_bridge.observatory; import mks_wifi_bridge.print_execution",
         timeout=120,
     )
+    base = (current["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") or source_match
+    changes = []
+    if base and re.fullmatch(r"[0-9a-f]{40}", base):
+        try:
+            changes = run("git", "-C", str(root), "log", "-8", "--format=%s",
+                          base + ".." + sha).decode().splitlines()
+        except RuntimeError:
+            pass  # An image revision need not exist in this checkout.
     plan = {
+        "changes": changes or ["No recorded commit summary for this comparison"],
+        "qualification": [
+            {"name": "Database and archive backup", "result": "verified"},
+            {"name": "Rollback image", "result": "retained"},
+            {"name": "Candidate image revision and imports", "result": "verified"},
+            {"name": "Printer idle at preparation", "result": ready["transport"] + " · " + ready["state"]},
+            {"name": "Compose configuration", "result": "validated"},
+        ],
         "candidate": sha,
         "candidate_image": image["Id"],
         "candidate_tag": candidate,
@@ -444,17 +460,16 @@ def public(plan):
     keys = ("candidate", "current_revision", "status", "printer", "events", "nonce")
     return {k: plan[k] for k in keys} | {
         "current_version": plan.get("current_version", "unrecorded"),
-        "candidate_version": plan.get("candidate_version", "0.1.0"),
+        "candidate_version": plan.get("candidate_version", "unrecorded"),
         "current_source_match": plan.get("current_source_match"),
         "current_image": plan.get("current_image", "unknown"),
-        "changes": [
-            "Print Bay integration",
-            "OrcaSlicer upload and print",
-            "OctoPrint execution controls",
-        ],
-        "backup_verified": True,
-        "rollback_retained": True,
-        "candidate_verified": True,
+        "target": "neptune-observatory",
+        "approval_available": plan["status"] in ("ready", "deferred") and bool(plan.get("qualification")),
+        "changes": plan.get("changes", ["Change summary not recorded for this candidate"]),
+        "qualification": plan.get("qualification", [
+            {"name": "Preparation evidence", "result": "Not recorded in this plan"}
+        ]),
+
     }
 
 
@@ -525,7 +540,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if self.path == "/api/defer":
                     plan["status"] = "deferred"
                     event(plan, "Deferred by operator")
+                elif self.path == "/api/reject":
+                    plan["status"] = "rejected"
+                    plan["nonce"] = secrets.token_hex(24)
+                    event(plan, "Candidate rejected by authenticated operator")
                 elif self.path == "/api/approve":
+                    if not plan.get("qualification"):
+                        return self.reply(409, {"error": "Candidate qualification evidence is missing"})
                     plan["status"] = "deploying"
                     plan["nonce"] = secrets.token_hex(24)
                     event(plan, "Candidate approved by authenticated operator")
@@ -553,8 +574,8 @@ def main():
         return
     if args.action == "retire":
         plan = load()
-        if plan["status"] != "deployed":
-            raise SystemExit("Only a verified deployment may be retired; review failed plans first")
+        if plan["status"] not in ("deployed", "rejected"):
+            raise SystemExit("Only a verified deployment or rejected candidate may be retired")
         history = STATE / "history" / (plan["candidate"] + "-" + plan["nonce"][:8])
         history.mkdir(parents=True, mode=0o700)
         for name in ("plan.json", "original.env", "candidate.env"):

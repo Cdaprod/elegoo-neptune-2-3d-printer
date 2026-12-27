@@ -73,6 +73,8 @@ class NativeSdStorage:
         except (OSError, ValueError):
             self.assets = {}
         self.directory = {}
+        self.directory_observed_at = None
+        self.directory_error = None
         for asset in self.assets.values():
             digest = asset.get("sha256", "")
             if (
@@ -164,7 +166,18 @@ class NativeSdStorage:
                     ) == (entry["name"], token, size):
                         entry["cached_sha256"] = asset["sha256"]
             self.directory = {entry["name"]: entry for entry in entries}
+            self.directory_observed_at = time.time()
+            self.directory_error = None
             return entries
+
+    def cached_listing(self):
+        """Read the last explicitly requested inventory without serial traffic."""
+        return {
+            "status": "cached" if self.directory_observed_at is not None else "not_requested",
+            "entries": list(self.directory.values()),
+            "observed_at": self.directory_observed_at,
+            "error": self.directory_error,
+        }
 
     def start(self, filename):
         # Validate before allocating a task, even when the device is offline.

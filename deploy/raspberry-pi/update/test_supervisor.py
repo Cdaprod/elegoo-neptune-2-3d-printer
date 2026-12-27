@@ -90,6 +90,37 @@ class SupervisorTests(unittest.TestCase):
             server.server_close()
             thread.join()
 
+    def test_reject_consumes_candidate_without_deploying(self):
+        plan = {"candidate": "a" * 40, "current_revision": "old", "status": "ready",
+                "printer": {"state": "Operational"}, "events": [], "nonce": "nonce"}
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), s.Handler)
+        server.operator_token = "test-token"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def post(path):
+            conn = http.client.HTTPConnection(*server.server_address)
+            conn.request("POST", path, json.dumps({"candidate": "a" * 40, "nonce": "nonce"}), {
+                "Host": "localhost:18766", "Cookie": "neptune_observatory_session=test-token",
+                "Origin": s.ORIGIN, "Content-Type": "application/json"})
+            response = conn.getresponse()
+            result = response.status
+            response.read()
+            conn.close()
+            return result
+
+        try:
+            with (patch.object(s, "load", return_value=plan), patch.object(s, "save"),
+                  patch.object(s, "deploy") as deploy):
+                self.assertEqual(post("/api/reject"), 200)
+                self.assertEqual(plan["status"], "rejected")
+                self.assertEqual(post("/api/approve"), 409)
+                deploy.assert_not_called()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
     def test_changed_running_image_stops_before_mutation(self):
         plan = {"current_image": "old", "root": "/unused", "events": []}
         with (
@@ -109,6 +140,7 @@ class SupervisorTests(unittest.TestCase):
             "printer": {"state": "Operational"},
             "events": [],
             "nonce": "nonce",
+            "qualification": [{"name": "Fixture", "result": "verified"}],
         }
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), s.Handler)
         server.operator_token = "test-token"
