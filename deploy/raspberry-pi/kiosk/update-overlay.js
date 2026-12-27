@@ -2,14 +2,14 @@
   if (window.top !== window || location.origin !== 'http://localhost:8000') return;
   function mount() {
     if (document.getElementById('neptune-update-dialog')) return;
+    const toolbar = document.querySelector('header .topdata');
+    const desktop = toolbar?.querySelector('a[href="/"]');
+    if (!desktop) return;
     document.querySelector('[aria-label="Review Observatory update"]')?.remove();
-    const link = document.createElement('button');
-    link.type = 'button';
+    const link = document.createElement('a');
+    link.href = 'http://localhost:18766/';
     link.textContent = 'Updates';
     link.setAttribute('aria-label', 'Review Observatory update');
-    link.style.cssText = 'position:fixed;top:8px;right:125px;z-index:9999;' +
-      'background:#193247;color:#bce6ff;border:1px solid #456b83;border-radius:8px;' +
-      'padding:9px 14px;font:600 15px system-ui;cursor:pointer';
     const dialog = document.createElement('dialog');
     dialog.id = 'neptune-update-dialog';
     dialog.setAttribute('aria-label', 'Observatory Update');
@@ -25,7 +25,10 @@
       frame.src = 'http://localhost:18766/';
       dialog.showModal();
     };
-    link.onclick = open;
+    link.onclick = event => {
+      event.preventDefault();
+      open();
+    };
     dialog.addEventListener('close', () => {
       frame.removeAttribute('src');
       link.focus();
@@ -34,7 +37,8 @@
       if (event.origin === 'http://localhost:18766' && event.source === frame.contentWindow &&
           event.data?.type === 'neptune-update-close' && dialog.open) dialog.close();
     });
-    document.body.append(link, dialog);
+    toolbar.insertBefore(link, desktop);
+    document.body.append(dialog);
     window.__neptuneUpdateOpen = open;
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
