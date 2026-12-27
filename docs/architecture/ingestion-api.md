@@ -20,9 +20,9 @@ route and the native API share the scoped authorization and submission helpers.
   Identical provenance retries update last_seen; distinct sources preserve
   distinct receipts. This is not an event-per-transfer audit log.
 - OrcaSlicer POST /api/files/local and GET /api/version remain compatible.
-  Native Print intent creates a pending, content-addressed stage but never
-  selects, delivers or starts a physical print. The scoped ingestion credential
-  never gains operator privileges.
+  Upload archives the original. Select and Print require the separate
+  owner-enabled Orca print credential. The ingestion credential never gains
+  operator privileges.
 
 Use a distinct strong ingestion token (not the operator token). The scope
 permits submission and lookup, not operator history, model mutations or printer
@@ -75,14 +75,16 @@ credentials for registration. This does not expand the scope of the ingestion ke
 Use a separate **Neptune Observatory** preset inheriting the existing Neptune 2
 preset. Host type is **Octo/Klipper (OctoPrint)**; host is
 `http://127.0.0.1:18000`, device UI is `http://127.0.0.1:18000/hmi`, and the API
-key is the private scoped ingestion credential. Set the printer option `use_3mf`
+key is either the private scoped ingestion credential for Upload only, or the
+separately provisioned Orca print credential for Upload and Print. Set the printer option `use_3mf`
 to true so Orca sends a sliced `.gcode.3mf`, including original mesh bodies,
 plate arrangements, settings and `Metadata/plate_N.gcode`. Existing MKS,
 filament and process presets are retained. Use OrcaSlicer's existing **Print** split button (not Export). Observatory
-accepts its native print intent as **queue this job**, not as machine execution.
-An exact sliced plate is ingested, registered and idempotently staged for the
-operator in Print Bay. Selection intent is acknowledged but never selects a
-physical OctoPrint file; operator confirmation still gates delivery and start.
+sends multipart `print`, `path`, optional `plateindex` and `file`.
+An authorized Print archives the exact file, resolves one executable, verifies
+delivery and requests one start through the same authority as Observatory.
+Select requests selection without printing. The HTTP response reports request
+acceptance, not physical completion. See [print execution](../../integrations/mks-wifi/docs/print-bay.md#observatory-and-orca-print-execution).
 
 The Mac LaunchAgent `com.cdaprod.neptune-orca-tunnel` runs at login, reconnects
 on SSH failure, and forwards only IPv4 loopback port 18000 to Pi loopback port

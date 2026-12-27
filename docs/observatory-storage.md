@@ -26,3 +26,22 @@ recovery, check `PRAGMA quick_check` and verify `/health` and
 Do not publish local Docker Desktop capacity, filesystem paths, or database
 sizes as project defaults. Those values vary by host; use the diagnostics
 endpoint and Docker Desktop storage panel on the machine running the service.
+
+## Consistent archive backup
+
+From the deployed Compose project, first confirm enough free space in `/data`
+and on a secure backup destination. The following creates a new SQLite snapshot
+and includes the immutable fabrication originals with checksum verification:
+
+```sh
+docker compose exec -T neptune-observatory python -m mks_wifi_bridge.archive_backup backup /data/neptune-observatory.db /data/pre-cutover-archive.tar.gz
+docker compose cp neptune-observatory:/data/pre-cutover-archive.tar.gz /secure/backup/pre-cutover-archive.tar.gz
+```
+
+Use a new destination name for each backup. Keep the copy private and verify a
+restore into a new, separate directory before cutover. The restore command is
+`python -m mks_wifi_bridge.archive_backup restore BACKUP NEW_DIRECTORY` and
+refuses an existing destination. Preserve the other persistent volume data and
+private configuration separately; this archive covers the ledger and fabrication
+originals, not every file in the volume. The temporary archive in `/data` can
+be removed after the external copy and restore have been verified.

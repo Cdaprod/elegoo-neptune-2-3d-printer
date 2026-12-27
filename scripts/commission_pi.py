@@ -21,14 +21,32 @@ def command(args):
 report={"schema_version":1,"inspection":"read_only_no_printer_commands",
         "hostname":platform.node(),"architecture":platform.machine()}
 report["containers"]=[]
-for name in ("neptune-observatory","neptune-octoprint"):
+inventory=command(["docker","ps","-a","--format","{{.Names}}"])
+names=inventory["output"].splitlines() if inventory["ok"] else []
+for name in names:
+    if not any(term in name.lower() for term in ("neptune","octoprint","observatory")):
+        continue
     result=command(["docker","inspect",name])
-    if result["ok"]:
-        data=json.loads(result["output"])[0]
-        report["containers"].append({"name":name,"running":data["State"]["Running"],
-            "paused":data["State"]["Paused"],"mounts":[{k:m.get(k) for k in
-            ("Type","Source","Destination","RW")} for m in data["Mounts"]]})
-    else:report["containers"].append({"name":name,"inspection":"unavailable"})
+    if not result["ok"]:
+        report["containers"].append({"name":name,"inspection":"unavailable"})
+        continue
+    data=json.loads(result["output"])[0]
+    config=data.get("Config",{})
+    env=dict(item.split("=",1) for item in config.get("Env",[]) if "=" in item)
+    labels=config.get("Labels") or {}
+    flags=("NEPTUNE_HMI_IMPORT_ENABLED","NEPTUNE_OCTOPRINT_CONTROLS_ENABLED",
+           "NEPTUNE_ORCA_PRINT_ENABLED")
+    credentials=("NEPTUNE_OBSERVATORY_TOKEN","NEPTUNE_INGESTION_TOKEN",
+                 "NEPTUNE_ORCA_PRINT_TOKEN","OCTOPRINT_API_KEY")
+    report["containers"].append({
+        "name":name,"running":data["State"]["Running"],"paused":data["State"]["Paused"],
+        "image_id":data.get("Image"),"compose_service":labels.get("com.docker.compose.service"),
+        "revision":labels.get("org.opencontainers.image.revision","unrecorded"),
+        "backend":env.get("NEPTUNE_PRINTER_BACKEND"),
+        "flags":{key:env.get(key,"unset") for key in flags},
+        "credentials_configured":{key:bool(env.get(key)) for key in credentials},
+        "mounts":[{k:m.get(k) for k in ("Type","Source","Destination","RW")}
+                  for m in data.get("Mounts",[])]})
 report["storage"]=command(["lsblk","--json","-o","NAME,TRAN,SIZE,FSTYPE,MOUNTPOINTS"])
 report["network"]=command(["ip","-brief","link"])
 report["services"]={}

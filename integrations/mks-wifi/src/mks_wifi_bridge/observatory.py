@@ -1631,6 +1631,40 @@ def create_app(
         except (OSError, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
 
+    async def validate_print_geometry(path, *, require_declared=False):
+        profiles = (await printer.backend.get("/api/printerprofiles")).get("profiles", {})
+        profile = next((value for value in profiles.values() if value.get("current")), None)
+        if profile is None:
+            raise ValueError("Current printer profile unavailable")
+        volume = profile.get("volume", {})
+        if volume.get("origin") != "lowerleft" or volume.get("formFactor") != "rectangular":
+            raise ValueError("Unsupported or unknown printer build volume")
+        from .local_gcode_index import printer_declaration
+
+        declaration = await asyncio.to_thread(printer_declaration, path)
+        if declaration["compatibility"] == "declared_other_printer":
+            raise ValueError(
+                "G-code declares another printer profile; validate compatibility before delivery"
+            )
+        if require_declared:
+            import re
+
+            declarations = (
+                declaration.get("printer_model", ""),
+                declaration.get("printer_settings_id", ""),
+            )
+            if not any(
+                re.search(r"\bneptune\s*2(?:\s+0\.\d|\s*$)", value, re.I) for value in declarations
+            ):
+                raise ValueError("Direct printing requires a Neptune 2 declaration in G-code")
+        geometry = await asyncio.to_thread(fabrication_archive.previews.geometry, path.name)
+        limits = [float(volume[key]) for key in ("width", "depth", "height")]
+        bounds = geometry["bounds"]
+        if any(not math.isfinite(limit) or limit <= 0 for limit in limits) or any(
+            bounds[0][axis] < -0.01 or bounds[1][axis] > limits[axis] + 0.01 for axis in range(3)
+        ):
+            raise ValueError("Deposited geometry exceeds the current printer profile")
+
     @app.post(
         "/api/fabrication/staging/{stage_id}/deliver", dependencies=[Depends(require_control_token)]
     )
@@ -1655,6 +1689,17 @@ def create_app(
             raise HTTPException(
                 422, "Confirm compatibility and exact local delivery; no print starts"
             )
+        return await deliver_stage(stage_id)
+
+    async def deliver_stage(stage_id, *, require_declared=False):
+        if not app.state.hmi_import_enabled or not octoprint_mode or printer.backend is None:
+            raise HTTPException(423, "Local delivery requires enabled OctoPrint USB delivery")
+        if require_declared:
+            if os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() != "true":
+                raise HTTPException(423, "OctoPrint operator print controls are disabled")
+            reason = print_telemetry_blocker(printer.status_payload())
+            if reason:
+                raise HTTPException(409, reason)
         async with printer.io_lock:
             try:
                 connection = (await printer.backend.get("/api/connection")).get("current", {})
@@ -1662,13 +1707,6 @@ def create_app(
                     connection.get("port", "")
                 ).startswith(("/dev/ttyUSB", "/dev/serial/")):
                     raise ValueError("An idle connected OctoPrint USB owner is required")
-                profiles = (await printer.backend.get("/api/printerprofiles")).get("profiles", {})
-                profile = next((value for value in profiles.values() if value.get("current")), None)
-                if profile is None:
-                    raise ValueError("Current printer profile unavailable")
-                volume = profile.get("volume", {})
-                if volume.get("origin") != "lowerleft" or volume.get("formFactor") != "rectangular":
-                    raise ValueError("Unsupported or unknown printer build volume")
                 with fabrication_archive.db() as db:
                     row = db.execute(
                         "SELECT * FROM artifact_stages WHERE id=?", (stage_id,)
@@ -1678,22 +1716,7 @@ def create_app(
                         "Stage unavailable or delivery outcome uncertain; inspect before retry"
                     )
                 path = await asyncio.to_thread(fabrication_archive.verified, row["sha256"])
-                from .local_gcode_index import printer_declaration
-
-                declaration = await asyncio.to_thread(printer_declaration, path)
-                if declaration["compatibility"] == "declared_other_printer":
-                    raise ValueError(
-                        "G-code declares another printer profile; validate "
-                        "compatibility before delivery"
-                    )
-                geometry = await asyncio.to_thread(fabrication_archive.previews.geometry, path.name)
-                limits = [float(volume[key]) for key in ("width", "depth", "height")]
-                bounds = geometry["bounds"]
-                if any(not math.isfinite(limit) or limit <= 0 for limit in limits) or any(
-                    bounds[0][axis] < -0.01 or bounds[1][axis] > limits[axis] + 0.01
-                    for axis in range(3)
-                ):
-                    raise ValueError("Deposited geometry exceeds the current printer profile")
+                await validate_print_geometry(path, require_declared=require_declared)
                 payload = await asyncio.to_thread(path.read_bytes)
                 if hashlib.sha256(payload).hexdigest() != row["sha256"]:
                     raise ValueError("Archived original changed before delivery")
@@ -1772,13 +1795,6 @@ def create_app(
     )
     async def archive_start_print(stage_id: str, request: Request):
         """One explicit operator action; never an automatic startup or retry."""
-        if (
-            not app.state.hmi_import_enabled
-            or not octoprint_mode
-            or printer.backend is None
-            or os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() != "true"
-        ):
-            raise HTTPException(423, "OctoPrint operator print controls are disabled")
         raw = bytearray()
         async for chunk in request.stream():
             raw.extend(chunk)
@@ -1789,9 +1805,7 @@ def create_app(
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, "Explicit operator confirmation required") from exc
         from .layer_checkpoints import (
-            InspectionPolicy,
             InspectionUnavailable,
-            host_execution_copy,
             parse_inspection_request,
         )
 
@@ -1801,18 +1815,30 @@ def create_app(
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+        return await start_stage(stage_id, inspection)
+
+    async def start_stage(
+        stage_id, inspection, *, select_only=False, require_declared=False, authorize=None
+    ):
+        from .layer_checkpoints import InspectionPolicy, InspectionUnavailable, host_execution_copy
+
+        def check_authority():
+            if authorize is not None and not authorize():
+                raise HTTPException(403, "Direct Orca printing authorization was revoked")
+
+        if (
+            not app.state.hmi_import_enabled
+            or not octoprint_mode
+            or printer.backend is None
+            or os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() != "true"
+        ):
+            raise HTTPException(423, "OctoPrint operator print controls are disabled")
         async with app.state.octoprint_control_lock, printer.io_lock:
             if command_executor.active_id:
                 raise HTTPException(409, "Complete the current operation before printing")
-            snapshot = printer.status_payload()
-            if (
-                snapshot.get("stale")
-                or not snapshot.get("connection", {}).get("connected")
-                or snapshot.get("data_age_seconds") is None
-                or snapshot["data_age_seconds"] > 5
-                or (snapshot.get("telemetry") or {}).get("printer_state", {}).get("value") != "idle"
-            ):
-                raise HTTPException(409, "Fresh, idle printer telemetry is required")
+            reason = print_telemetry_blocker(printer.status_payload())
+            if reason:
+                raise HTTPException(409, reason)
             try:
                 connection = (await printer.backend.get("/api/connection")).get("current", {})
                 if str(connection.get("state", "")).lower() != "operational" or not str(
@@ -1833,6 +1859,7 @@ def create_app(
                 if not filename:
                     raise ValueError("Older delivery lacks an exact verified OctoPrint name")
                 path = await asyncio.to_thread(fabrication_archive.verified, row["sha256"])
+                await validate_print_geometry(path, require_declared=require_declared)
                 with path.open("rb") as stream:
                     expected_sha1 = hashlib.file_digest(stream, "sha1").hexdigest()
                 listing = await printer.backend.get("/api/files/local")
@@ -1843,6 +1870,30 @@ def create_app(
                 ]
                 if len(matching) != 1 or matching[0].get("hash") != expected_sha1:
                     raise ValueError("Exact OctoPrint file content could not be verified")
+                with fabrication_archive.db() as db:
+                    unresolved = db.execute(
+                        "SELECT s.id FROM artifact_stages s LEFT JOIN stage_execution_claims c "
+                        "ON c.stage_id=s.id WHERE s.id<>? AND "
+                        "(s.status IN ('print_start_pending','print_start_unknown') OR "
+                        "(s.status='print_start_requested' AND c.execution_id IS NULL)) LIMIT 1",
+                        (stage_id,),
+                    ).fetchone()
+                if unresolved:
+                    raise ValueError(
+                        "An earlier print start is unresolved; reconcile it before starting"
+                    )
+                check_authority()
+                if select_only:
+                    selected = await printer.backend.select_local_file(filename)
+                    if not isinstance(selected, dict) or selected.get("accepted") is not True:
+                        raise ValueError("OctoPrint selection was not confirmed")
+                    return {
+                        "stage_id": stage_id,
+                        "sha256": row["sha256"],
+                        "selected": True,
+                        "accepted": True,
+                        "print_start_requested": False,
+                    }
                 execution_sha = row["sha256"]
                 if inspection and inspection["enabled"]:
                     try:
@@ -1919,6 +1970,7 @@ def create_app(
                     ):
                         raise ValueError("OctoPrint did not verify the armed checkpoint")
                     execution_sha = prepared["sha256"]
+                check_authority()
                 # Reserve the stage durably before sending the single physical action.
                 with fabrication_archive.db() as db:
                     updated = db.execute(
@@ -1971,6 +2023,70 @@ def create_app(
                 LibraryImportError,
             ) as exc:
                 raise HTTPException(409, str(exc)) from exc
+
+    @app.post(
+        "/api/fabrication/staging/{stage_id}/reconcile",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def reconcile_print_start(stage_id: str, request: Request):
+        """Record an operator's inspection without issuing a printer command."""
+        from datetime import UTC, datetime
+
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                raise HTTPException(413, "Reconciliation confirmation exceeds limit")
+        try:
+            confirmation = json.loads(raw)
+        except ValueError as exc:
+            raise HTTPException(422, "Explicit inspection confirmation required") from exc
+        if confirmation != {"confirmation": "RECONCILE " + stage_id, "inspected": True}:
+            raise HTTPException(422, "Confirm physical and OctoPrint inspection")
+        if printer.backend is None or not octoprint_mode:
+            raise HTTPException(409, "OctoPrint is unavailable")
+        async with app.state.octoprint_control_lock, printer.io_lock:
+            reason = print_telemetry_blocker(printer.status_payload())
+            if reason:
+                raise HTTPException(409, reason)
+            try:
+                job = await printer.backend.get("/api/job")
+            except OctoPrintError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if (job.get("state") or "").lower() not in {"operational", "idle", "ready"}:
+                raise HTTPException(409, "OctoPrint does not report an idle job")
+            with fabrication_archive.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT s.status,c.execution_id FROM artifact_stages s "
+                    "LEFT JOIN stage_execution_claims c ON c.stage_id=s.id WHERE s.id=?",
+                    (stage_id,),
+                ).fetchone()
+                if (
+                    not row
+                    or row["status"]
+                    not in {"print_start_pending", "print_start_unknown", "print_start_requested"}
+                    or row["execution_id"] is not None
+                ):
+                    raise HTTPException(409, "Stage has no unresolved start to reconcile")
+                db.execute(
+                    "INSERT INTO stage_reconciliations(stage_id,prior_status,observed_at) "
+                    "VALUES(?,?,?)",
+                    (stage_id, row["status"], datetime.now(UTC).isoformat()),
+                )
+                db.execute(
+                    "UPDATE artifact_stages SET status='print_start_reconciled' WHERE id=?",
+                    (stage_id,),
+                )
+            return {
+                "stage_id": stage_id,
+                "status": "print_start_reconciled",
+                "printer_command_sent": False,
+            }
+
+    from .print_execution import PrintExecutionService, print_telemetry_blocker
+
+    app.state.print_execution = PrintExecutionService(deliver_stage, start_stage)
 
     @app.post(
         "/api/fabrication/executions/{execution_id}/stage",
@@ -2687,9 +2803,20 @@ def create_app(
             octoprint_mode
             and os.getenv("NEPTUNE_OCTOPRINT_CONTROLS_ENABLED", "false").lower() == "true"
         )
+        blockers = []
+        if not octoprint_mode or printer.backend is None:
+            blockers.append("OctoPrint USB backend is not configured")
+        if not app.state.hmi_import_enabled:
+            blockers.append("Set NEPTUNE_HMI_IMPORT_ENABLED=true")
+        if not enabled:
+            blockers.append("Set NEPTUNE_OCTOPRINT_CONTROLS_ENABLED=true")
+        reason = print_telemetry_blocker(printer.status_payload())
+        if reason:
+            blockers.append(reason)
         return {
             "backend": "octoprint" if octoprint_mode else "mks",
             "enabled": enabled,
+            "print_blockers": blockers,
             "operations": (
                 ["home_x", "home_y", "home_z", "pause", "resume", "cancel"] if enabled else []
             ),

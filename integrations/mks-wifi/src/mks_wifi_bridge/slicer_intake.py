@@ -1,4 +1,4 @@
-"""Scoped OrcaSlicer submission intake; Print intent never actuates the printer."""
+"""OctoPrint-compatible Orca intake with separately authorized print execution."""
 
 import asyncio
 import os
@@ -13,14 +13,19 @@ from .artifact_policy import transport_kind
 from .fabrication_ingestion import ArtifactSubmission
 from .ingestion_api import admission_gate, receipt, receipt_id, scoped_authorized, submit_stream
 from .octoprint_local_import import MAX_IMPORT_BYTES
+from .print_execution import direct_authorized
 
 
 def install(app, archive):
     gate = admission_gate(app)
     processing_gate = asyncio.Semaphore(1)
 
-    @app.get("/api/version", dependencies=[Depends(scoped_authorized)])
-    def version():
+    def authorize_host(request: Request):
+        if not direct_authorized(request):
+            scoped_authorized(request)
+
+    @app.get("/api/version", dependencies=[Depends(authorize_host)])
+    def version(request: Request):
         # Orca accepts an absent optional "text" field; do not impersonate an OctoPrint server.
         return {
             "api": "0.1",
@@ -28,13 +33,13 @@ def install(app, archive):
             "protocol": "OctoPrint-compatible intake",
             "capabilities": {
                 "upload": True,
-                "select": False,
-                "print": "staging_only",
+                "select": direct_authorized(request),
+                "print": "authorized_execution" if direct_authorized(request) else False,
                 "archive_first": True,
             },
         }
 
-    @app.post("/api/files/local", dependencies=[Depends(scoped_authorized)])
+    @app.post("/api/files/local", dependencies=[Depends(authorize_host)])
     async def upload(request: Request):
         try:
             length = int(request.headers.get("content-length", ""))
@@ -74,9 +79,12 @@ def install(app, archive):
                         "",
                     }:
                         raise HTTPException(422, "Invalid OrcaSlicer print/select request flag")
-                    # The native Print action submits a pending job. Neither flag
-                    # may dispatch an OctoPrint command or select a physical file.
                     print_requested = print_value in {"true", "1"}
+                    select_requested = select_value in {"true", "1"}
+                    if (print_requested or select_requested) and not direct_authorized(request):
+                        raise HTTPException(
+                            403, "A separately authorized Orca print credential is required"
+                        )
                     file = form.get("file")
                     if not isinstance(file, UploadFile) or not file.filename:
                         raise HTTPException(422, "One named manufacturing file is required")
@@ -125,51 +133,52 @@ def install(app, archive):
                             except asyncio.CancelledError:
                                 await processor
                                 raise
+                    identity = receipt_id(
+                        sha, submission.provider, submission.source_uri, submission.filename
+                    )
+                    custody = await asyncio.to_thread(receipt, archive, sha, identity)
                     staged = []
-                    if print_requested:
+                    execution = None
+                    if print_requested or select_requested:
                         if kind == "slicer_project":
                             if (
                                 not isinstance(processing, dict)
                                 or processing.get("state") != "complete"
                             ):
                                 raise HTTPException(
-                                    409,
-                                    "Package archived but executable processing failed; "
-                                    "no print job staged",
+                                    409, "Package archived but executable processing failed"
                                 )
                             executables = processing.get("executables", [])
-                            if not executables:
-                                raise HTTPException(
-                                    422, "Sliced package has no executable G-code to stage"
-                                )
                             candidates = [
                                 (entry["sha256"], str(entry["plate"]))
                                 for entry in executables
                                 if not plate or str(entry["plate"]) == plate
                             ]
-                            if len(candidates) != (1 if plate else len(executables)):
+                            if len(candidates) != 1:
                                 raise HTTPException(
-                                    422, "Requested plate has no exact registered executable"
+                                    422,
+                                    "Package archived; a unique executable plate is required. "
+                                    "Specify plateindex or export one plate.",
                                 )
                         else:
                             candidates = [(sha, None)]
-                        # Exact executable identities, never filenames, determine stages.
-                        for candidate, candidate_plate in candidates:
-                            try:
-                                stage = await asyncio.to_thread(
-                                    archive.stage_slicer_submission,
-                                    candidate,
-                                    sha if kind == "slicer_project" else None,
-                                    candidate_plate,
-                                )
-                            except (OSError, ValueError) as error:
-                                raise HTTPException(409, str(error)) from error
-                            staged.append(stage)
+                        candidate, candidate_plate = candidates[0]
+                        try:
+                            stage = await asyncio.to_thread(
+                                archive.stage_slicer_submission,
+                                candidate,
+                                sha if kind == "slicer_project" else None,
+                                candidate_plate,
+                            )
+                        except (OSError, ValueError) as error:
+                            raise HTTPException(409, str(error)) from error
+                        staged.append(stage)
+                        execution = await request.app.state.print_execution.execute(
+                            stage,
+                            lambda: direct_authorized(request),
+                            select_only=not print_requested,
+                        )
                     resource = "/api/fabrication/artifacts/" + sha + "/original"
-                    identity = receipt_id(
-                        sha, submission.provider, submission.source_uri, submission.filename
-                    )
-                    custody = await asyncio.to_thread(receipt, archive, sha, identity)
                     return JSONResponse(
                         {
                             **custody,
@@ -177,12 +186,20 @@ def install(app, archive):
                             "done": True,
                             "archived": True,
                             "sha256": sha,
-                            "selected": False,
+                            "selected": bool(execution and execution.get("selected")),
                             "printing": False,
+                            "effectiveSelect": bool(execution),
+                            "effectivePrint": bool(
+                                execution and execution.get("print_start_requested")
+                            ),
                             "staged": bool(staged),
-                            "print_request_queued": bool(staged),
+                            "print_request_queued": False,
+                            "execution": execution,
+                            "print_start_requested": bool(
+                                execution and execution.get("print_start_requested")
+                            ),
                             "stages": staged,
-                            "printer_command_sent": False,
+                            "printer_command_sent": bool(execution),
                             "files": {
                                 "local": {
                                     "name": file.filename,
@@ -194,6 +211,7 @@ def install(app, archive):
                             },
                         },
                         status_code=201,
+                        headers={"Location": resource},
                     )
             except TimeoutError as error:
                 raise HTTPException(

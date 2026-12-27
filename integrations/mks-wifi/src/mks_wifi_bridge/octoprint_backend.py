@@ -348,6 +348,17 @@ class OctoPrintBackend:
             {"command": "select", "print": start},
         )
 
+    async def select_local_file(self, filename: str) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        if not re.fullmatch(r"[a-f0-9]{32}(?:-[a-f0-9]{16})?\.gcode", filename):
+            raise ValueError("Only a verified, stage-addressed local G-code may be selected")
+        return await asyncio.to_thread(
+            self._post_json_sync,
+            "/api/files/local/" + quote(filename, safe=""),
+            {"command": "select", "print": False},
+        )
+
     async def start_local_file(self, filename: str) -> dict[str, Any]:
         """Explicit operator start; a caller must verify the delivered file and idle printer."""
         from urllib.parse import quote

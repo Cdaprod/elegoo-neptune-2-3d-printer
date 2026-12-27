@@ -85,6 +85,9 @@ class FabricationArchive:
                     stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
                     execution_sha256 TEXT NOT NULL,
                     execution_id TEXT UNIQUE);
+                CREATE TABLE IF NOT EXISTS stage_reconciliations(
+                    stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
+                    prior_status TEXT NOT NULL, observed_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS stage_baselines(
                     stage_id TEXT PRIMARY KEY,baseline_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS execution_attachments(
@@ -1017,15 +1020,32 @@ class FabricationArchive:
 
     def stages(self):
         with self.db() as db:
+            has_sessions = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='print_sessions'"
+            ).fetchone()
+            session_fields = (
+                "ps.state AS execution_state,ps.ended_at AS execution_ended_at "
+                if has_sessions
+                else "NULL AS execution_state,NULL AS execution_ended_at "
+            )
+            session_join = (
+                "LEFT JOIN print_sessions ps ON ps.id=c.execution_id " if has_sessions else ""
+            )
             return [
                 dict(row)
                 for row in db.execute(
-                    "SELECT s.*,a.filename,b.baseline_id,p.package_sha,p.plate_id,p.member "
-                    "FROM artifact_stages s "
+                    "SELECT s.*,a.filename,b.baseline_id,p.package_sha,p.plate_id,p.member,"
+                    "c.execution_id,h.sha1 AS execution_sha1,"
+                    + session_fields
+                    + "FROM artifact_stages s "
                     "JOIN fabrication_artifacts a "
                     "ON s.sha256=a.sha256 LEFT JOIN stage_baselines b ON b.stage_id=s.id "
                     "LEFT JOIN stage_plate_sources p ON p.stage_id=s.id "
-                    "ORDER BY s.created_at DESC,s.id DESC LIMIT 100"
+                    "LEFT JOIN stage_execution_claims c ON c.stage_id=s.id "
+                    "LEFT JOIN artifact_content_hashes h "
+                    "ON h.sha256=COALESCE(c.execution_sha256,s.sha256) "
+                    + session_join
+                    + "ORDER BY s.created_at DESC,s.id DESC LIMIT 100"
                 )
             ]
 
@@ -1078,6 +1098,30 @@ class FabricationArchive:
                 raise ValueError("Baseline does not approve this exact executable")
         identity = uuid.uuid4().hex
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT s.id,s.sha256,s.status FROM artifact_stages s "
+                "LEFT JOIN stage_plate_sources p ON p.stage_id=s.id "
+                "LEFT JOIN stage_baselines b ON b.stage_id=s.id "
+                "WHERE s.sha256=? AND s.source_execution_id IS ? AND b.baseline_id IS ? "
+                "AND p.package_sha IS ? AND p.plate_id IS ? "
+                "AND s.status IN ('staged_requires_compatibility_confirmation',"
+                "'delivered_octoprint_local') ORDER BY s.created_at DESC LIMIT 1",
+                (
+                    sha,
+                    source_execution_id,
+                    baseline_id,
+                    plate_source[0] if plate_source else None,
+                    plate_source[1] if plate_source else None,
+                ),
+            ).fetchone()
+            if existing and source_execution_id is None:
+                return {
+                    **dict(existing),
+                    "baseline_id": baseline_id,
+                    "physical_execution": False,
+                    "reused": True,
+                }
             db.execute(
                 "INSERT INTO artifact_stages(id,sha256,created_at,source_execution_id,status) "
                 "VALUES(?,?,?,?,?)",

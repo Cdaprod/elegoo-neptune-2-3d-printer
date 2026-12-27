@@ -219,6 +219,7 @@ function animate(now){
  }
 }schedulePreviewFrame();
 window.addEventListener('neptune:plate-viewer',event=>{
+ if(hmiMode&&window.parent!==window)window.parent.postMessage({type:'neptune:print-modal',active:event.detail.open},location.origin);
  inlineModalOpen=event.detail.open;syncInlineGeometry();
  if(event.detail.open){if(previewFrame)cancelAnimationFrame(previewFrame);previewFrame=0;dispose();renderKey=null;}
  else if(previewCanRender()||presentationActive&&document.body.dataset.workspace==='cad'){renderKey=null;renderPlates();}
@@ -288,6 +289,16 @@ function inspectionJob(snapshot){
 function paintInspection(){
  const button=$('inspection-action'),job=inspectionJob(inspectionSnapshot);
  button.hidden=!job;
+ const cancel=$('cancel-active-print'),monitorPause=$('monitor-pause'),monitorCancel=$('monitor-cancel');
+ cancel.hidden=!job;
+ const controlReady=!!job&&!inspectionBusy&&stageCapabilities?.enabled===true&&
+   inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000<=5;
+ const expected=reviewStage()?.execution_sha1;
+ const identity=inspectionSnapshot?.telemetry?.content_identity?.value;
+ const monitorMatches=reviewStep==='monitoring'&&!!expected&&identity?.origin==='local'&&
+   identity?.algorithm==='sha1'&&identity.digest===expected;
+ cancel.disabled=!controlReady;monitorCancel.disabled=!controlReady||!monitorMatches;
+ monitorPause.disabled=true;
  if(!job){button.disabled=true;$('inspection-schedule-menu').hidden=true;$('inspection-schedule-menu').open=false;return;}
  button.dataset.operation=job.operation;
  const service=activeCheckpoint?.service?.filename===job.path?activeCheckpoint.service:null;
@@ -297,6 +308,7 @@ function paintInspection(){
  button.disabled=inspectionBusy||stageCapabilities?.enabled!==true||
    inspectionSnapshot.data_age_seconds+(Date.now()-inspectionReceivedAt)/1000>5||
    (job.operation==='resume'&&service?.resume_blocked===true);
+ monitorPause.textContent=button.textContent;monitorPause.disabled=button.disabled||!monitorMatches;
  refreshCheckpoint();
 }
 async function editCheckpoint(command,afterLayer){
@@ -318,9 +330,9 @@ async function editCheckpoint(command,afterLayer){
 $('inspection-next-layer').onclick=()=>editCheckpoint('schedule',(activeCheckpoint?.current_layer||0)+1);
 $('inspection-set-layer').onclick=()=>editCheckpoint('schedule',Number($('inspection-specific-layer').value));
 $('inspection-clear').onclick=()=>editCheckpoint('clear');
-async function inspectPrint(mode=null){
+async function inspectPrint(mode=null,cancel=false){
  const displayed=inspectionJob(inspectionSnapshot);
- if(!displayed||inspectionBusy||$('inspection-action').disabled)return;
+ if(!displayed||inspectionBusy||(cancel?$('cancel-active-print').disabled:$('inspection-action').disabled))return;
  inspectionBusy=true;paintInspection();
  try{
   const response=await fetch('/api/printer/status',{credentials:'same-origin',cache:'no-store'});
@@ -328,10 +340,11 @@ async function inspectPrint(mode=null){
   const fresh=inspectionJob(await response.json());
   if(!fresh||fresh.path!==displayed.path||fresh.digest!==displayed.digest||fresh.operation!==displayed.operation)
    throw Error('Active job or printer state changed; review telemetry again');
-  const action=fresh.operation==='pause'?'PAUSE':'RESUME';
+  const operation=cancel?'cancel':fresh.operation;
+  const action=operation.toUpperCase();
   if(mode&&fresh.operation!=='pause')throw Error('Service mode requires a running print');
   if(!confirm(action+(mode?' · '+mode:'')+' current verified print: '+fresh.path+'? Confirm you are attending the printer and the power switch is reachable.'+(action==='RESUME'?' Confirm inspection is complete and travel is clear.':' Wait for motion to stop before inspection.')))return;
-  const result=await fetch('/api/octoprint/control',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation:fresh.operation,confirmation:'CONFIRM '+action,attended:true,power_switch_reachable:true,expected_job:{path:fresh.path,digest:fresh.digest},...(mode?{pause_mode:mode}:{})})});
+  const result=await fetch('/api/octoprint/control',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,confirmation:'CONFIRM '+action,attended:true,power_switch_reachable:true,expected_job:{path:fresh.path,digest:fresh.digest},...(mode?{pause_mode:mode}:{})})});
   const data=await result.json().catch(()=>({}));
   if(!result.ok||data.accepted!==true)throw Error(data.detail||'Inspection control not confirmed');
   message(action+' request accepted · wait for observed printer state');
@@ -339,6 +352,9 @@ async function inspectPrint(mode=null){
  finally{inspectionBusy=false;inspectionSnapshot=null;paintInspection();refreshLiveJob();}
 }
 $('inspection-action').onclick=()=>inspectPrint();
+$('cancel-active-print').onclick=()=>inspectPrint(null,true);
+$('monitor-pause').onclick=()=>inspectPrint();
+$('monitor-cancel').onclick=()=>inspectPrint(null,true);
 for(const button of document.querySelectorAll('[data-pause-mode]')){
  button.onclick=()=>{ $('inspection-schedule-menu').open=false;inspectPrint(button.dataset.pauseMode); };
 }
@@ -489,7 +505,7 @@ function paintReview(){
  $('review-back').textContent=monitoring?'Back to queue':'Back to selection';
  $('review-back').disabled=stageActionInFlight;
  for(const control of [...checks,$('review-inspection-enabled'),$('review-inspection-mode'),$('review-inspection-layer')])control.disabled=stageActionInFlight;
- const controlsAvailable=stageCapabilities?.enabled===true;
+ const controlsAvailable=stageCapabilities?.enabled===true&&!(stageCapabilities?.print_blockers||[]).length;
  const deliveryAvailable=item.status==='delivered_octoprint_local'||stageSnapshot?.usb_delivery_enabled===true;
  const validStatus=['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status);
  const authorized=stageRefreshHealthy&&controlsAvailable&&deliveryAvailable&&validStatus;
@@ -499,7 +515,7 @@ function paintReview(){
  $('review-readiness').textContent=monitoring
   ?'Start requested · verify live printer telemetry'
   :reviewError||(!stageRefreshHealthy?'Queue refresh unavailable · waiting for current inventory':!controlsAvailable
-    ?'OctoPrint operator controls are disabled · review remains available'
+    ?(stageCapabilities?.print_blockers||[]).join(' · ')||'OctoPrint operator controls are unavailable'
     :!deliveryAvailable?'OctoPrint delivery is unavailable'
     :!validStatus?'Stage is no longer eligible for starting'
     :wantsInspection&&!inspectionReady?'Inspection blocked: '+$('review-inspection-status').textContent
@@ -510,11 +526,10 @@ function openReview(item){
  if(!item||!['staged_requires_compatibility_confirmation','delivered_octoprint_local'].includes(item.status))return;
  reviewStageId=item.id;reviewStageSha=item.sha256;reviewStep='review';reviewError='';
  inspectionCapability=null;reviewLayerMetadata=null;reviewLayerError='';reviewCapabilityError='';
- $('review-inspection-enabled').checked=true;$('review-inspection-mode').value='first';$('review-inspection-layer').value='1';
+ $('review-inspection-enabled').checked=false;$('review-inspection-mode').value='first';$('review-inspection-layer').value='1';
  selectedStageId=item.id;resetReviewChecks();
  archiveStageKey='';
  renderArchiveStages(stageSnapshot,stageCapabilities);
- loadReviewDiagnostics(item);
 }
 function loadReviewDiagnostics(item){
  const generation=++reviewDiagnosticGeneration;
@@ -546,28 +561,12 @@ async function postStageAction(stageId,operation,payload){
  if(!response.ok)throw Error(body.detail||operation+' rejected ('+response.status+')');
  return body;
 }
-function confirmPhysicalStart(item){
- return new Promise(resolve=>{
-  if(document.getElementById('physical-start-dialog')){resolve(false);return;}
-  const dialog=document.createElement('dialog');dialog.id='physical-start-dialog';
-  dialog.style.cssText='width:min(460px,92vw);padding:16px;background:var(--bay-surface,#101419);color:var(--bay-text,#f1f5f9);border:1px solid var(--bay-line,#35414c);border-radius:9px';
-  const heading=text('h3','Confirm physical print start');
-  const description=text('p',item.filename+' · '+item.sha256.slice(0,16)+' · Heating and motion will begin. Confirm build plate clearance, filament, slicer compatibility and first-layer supervision.');
-  const cancel=text('button','Cancel'),start=text('button','Start print');start.className='primary';
-  for(const button of [cancel,start]){button.type='button';button.style.cssText='min-height:44px;margin:6px';}
-  let accepted=false;
-  cancel.onclick=()=>dialog.close();start.onclick=()=>{accepted=true;dialog.close();};
-  dialog.addEventListener('close',()=>{dialog.remove();resolve(accepted);},{once:true});
-  dialog.append(heading,description,cancel,start);document.body.append(dialog);dialog.showModal();cancel.focus();
- });
-}
 async function submitReviewedPrint(){
  const item=reviewStage();
  if(!item||stageActionInFlight||$('review-confirm').disabled)return;
  const stageId=item.id,sha=item.sha256,status=item.status;
  const enabled=$('review-inspection-enabled').checked;
  const afterLayer=enabled?Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value):null;
- if(!await confirmPhysicalStart(item))return;
  if(stageActionInFlight||$('review-confirm').disabled||reviewStage()?.id!==stageId||reviewStage()?.sha256!==sha||$('review-inspection-enabled').checked!==enabled||(enabled&&Number($('review-inspection-mode').value==='first'?1:$('review-inspection-layer').value)!==afterLayer))return;
  // Capture the selected stage before any asynchronous operation. Polling must never retarget it.
  stageActionInFlight=true;reviewError='';paintReview();
@@ -597,7 +596,14 @@ $('review-back').onclick=closeReview;
 $('review-confirm').onclick=submitReviewedPrint;
 for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.addEventListener('change',()=>{reviewError='';paintReview();});
 for(const control of ['review-inspection-enabled','review-inspection-mode','review-inspection-layer'])
- $(''+control).addEventListener('change',()=>{reviewError='';paintReview();});
+ $(''+control).addEventListener('change',()=>{
+  reviewError='';
+  if(control==='review-inspection-enabled'){
+   if($(control).checked){const item=reviewStage();if(item)loadReviewDiagnostics(item);}
+   else{++reviewDiagnosticGeneration;reviewDiagnosticsPending=false;reviewLayerError='';reviewCapabilityError='';}
+  }
+  paintReview();
+ });
 // Contextual touchscreen input; only Apply mutates the existing inspection field.
 const layerField=$('review-inspection-layer'),layerPad=$('review-layer-keypad');
 let layerDraft='',layerPadIdentity='',layerDraftFresh=false;
@@ -766,24 +772,10 @@ async function readArchiveStages(current){
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button'))button.disabled=true;
  }
 }
-async function chooseStagedPlate(item){
- const generation=++preparationGeneration;
- const current=()=>generation===preparationGeneration&&selectedStageId===item.id&&archiveActive()&&!stageActionInFlight;
- try{
-  const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
-  const packageSha=item.package_sha;
-  const plateId=String(item.plate_id||1);
-  let plates=[{id:plateId,name:item.filename,sha256:item.sha256,executableGeometry:true,geometry:incomingVisualCache.get(item.sha256)?.geometry,executables:[{sha256:item.sha256}]}];
-  if(packageSha&&item.plate_id){
-   try{const inventory=await fetchPlateInventory(plateSelection(packageSha));const registered=inventory.plates.find(p=>String(p.id)===plateId);if(registered)plates=[{...registered,executables:[{sha256:item.sha256}]}];}catch(error){if(!current())return;}
-  }
-  if(!current())return;
-  openProjectPlateViewer({sha:packageSha||item.sha256,name:item.filename,plates},plateId,id=>{
-   if(!current()||id!==plateId||!stageRefreshHealthy)return;
-   const exact=stageSnapshot?.items?.find(row=>row.id===item.id&&row.sha256===item.sha256&&String(row.plate_id||1)===plateId);
-   if(exact)openReview(exact);else message('Stage changed · refresh and select again');
-  },{requirePlate:true,lockedPlateId:plateId,applyLabel:'Continue to Operator Preflight'});
- }catch(error){message(error.message);}
+function chooseStagedPlate(item){
+ // This stage already binds one verified executable. Standalone G-code
+ // and a committed plate both go straight to the full width review.
+ if(stageRefreshHealthy&&selectedStageId===item.id)openReview(item);
 }
 async function choosePreparedPlate(item){
  const sha=item.package_sha,identity=item.id;
@@ -872,6 +864,17 @@ function renderArchiveStages(data,capabilities){
    button.onclick=async()=>{if(!confirm('Confirm this artifact is suitable for the configured printer. Check its material, temperatures and slicer settings. Copy to OctoPrint local storage? No print will start.'))return;
     button.disabled=true;try{const result=await fetch('/api/fabrication/staging/'+item.id+'/deliver',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'DELIVER '+item.id,compatibility_acknowledged:true})});const body=await result.json();if(!result.ok)throw Error(body.detail||'Delivery rejected');message('Verified archived copy delivered to OctoPrint local storage. No print selected or started.');}catch(error){message(error.message);}finally{archiveStageKey='';refreshArchiveStages();}};
    card.append(image,text('h3',item.filename),text('p',item.status.replaceAll('_',' ')));
+   if(['print_start_pending','print_start_unknown','print_start_requested'].includes(item.status)&&!item.execution_id){
+    const reconcile=text('button','Reconcile after inspection');reconcile.type='button';
+    reconcile.onclick=async()=>{
+     if(!confirm('Inspect the physical printer and OctoPrint first. Confirm there is no active or queued print and record this attempt as reconciled? No printer command will be sent.'))return;
+     try{
+      await postStageAction(item.id,'reconcile',{confirmation:'RECONCILE '+item.id,inspected:true});
+      message('Start outcome reconciled by operator; this attempt cannot be restarted.');
+      archiveStageKey='';await refreshArchiveStages({fresh:true});
+     }catch(error){message(error.message);}
+    };card.append(reconcile);
+   }
    if(item.status==='package_preparation'){
     const review=text('button','Review & Print');review.className='primary';review.type='button';
     review.onclick=()=>choosePreparedPlate(item);card.append(review);
@@ -896,7 +899,7 @@ function renderArchiveStages(data,capabilities){
   for(const button of document.querySelectorAll('#incoming-actions button,#archive-stage-cards .plate button')){
    const handler=button.onclick;
    button.disabled=button.disabled||stageActionInFlight;
-   button.onclick=async()=>{if(stageActionInFlight||!stageSnapshot||!stageRefreshHealthy)return;stageActionInFlight=true;try{await handler();}finally{stageActionInFlight=false;archiveStageKey='';refreshArchiveStages({fresh:true});}};
+   button.onclick=async()=>{if(stageActionInFlight||!stageSnapshot||!stageRefreshHealthy)return;await handler();};
   }
 }
 function paintLiveJob(snapshot){
@@ -915,6 +918,17 @@ function paintLiveJob(snapshot){
   ?'Printer connected · no verified active print · '+(job.source||'read-only telemetry')
   :'Printer '+state+' · '+(filename||'No verified file')+' · '+progressText+' · '+elapsedText;
  $('live-job').dataset.base=$('live-job').textContent;
+ if(reviewStep==='monitoring'){
+  const item=reviewStage();
+  const identity=snapshot?.telemetry?.content_identity?.value;
+  const exact=fresh&&identity?.origin==='local'&&identity?.algorithm==='sha1'&&
+   !!item?.execution_sha1&&identity.digest===item.execution_sha1;
+  const ended=!!item?.execution_ended_at;
+  $('review-monitor-title').textContent=ended?'Recorded outcome · '+(item.execution_state||'unknown'):
+   exact?'Verified job · '+state:'Start request submitted';
+  $('review-monitor-status').textContent=!fresh?'Telemetry stale · physical state unknown':
+   (exact?'Verified executable · ':'Printer telemetry · ')+$('live-job').textContent;
+ }
  paintCheckpoint();
 }
 async function refreshLiveJob(){

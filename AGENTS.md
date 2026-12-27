@@ -40,6 +40,11 @@
 - Scoped ingestion credentials grant archive submission and receipt lookup only.
   Do not reuse operator credentials for new transports. Preserve explicit
   operator gates for staging, selection, printing and hardware control.
+  The native Orca adapter may execute an explicit Upload and Print or Select
+  only with a distinct, revocable owner-provisioned print credential and
+  explicit direct-print opt-in. It must use the shared execution authority,
+  exact executable verification and the existing printer safety guards.
+  Ordinary ingestion credentials never acquire this authority.
 - Distinguish canonical artifact hash, source observation/receipt, logical model,
   revision and manufacturing execution. Arrival timestamps are not engineering
   creation dates or print dates. Source paths, transport and filenames are

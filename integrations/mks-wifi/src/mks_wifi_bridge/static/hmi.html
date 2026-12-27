@@ -75,6 +75,9 @@ body:has(#view-controls.active) nav button,body:has(#view-models.active) nav but
 #app:has(#view-print-bay.active)[data-print-review="true"]{grid-template-rows:48px minmax(0,1fr)}
 #app[data-print-review="true"] #view-print-bay.active{display:grid;grid-template-rows:minmax(0,1fr);gap:0}
 #app[data-print-review="true"] #view-print-bay.active>.embedded-toolbar,#app:has(#view-print-bay.active)[data-print-review="true"]>nav{display:none!important}
+#app:has(#view-print-bay.active)[data-print-modal="true"]{grid-template-rows:48px minmax(0,1fr)}
+#app[data-print-modal="true"] #view-print-bay.active{display:grid;grid-template-rows:minmax(0,1fr);gap:0}
+#app[data-print-modal="true"] #view-print-bay.active>.embedded-toolbar,#app:has(#view-print-bay.active)[data-print-modal="true"]>nav{display:none!important}
 </style>
 
 <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>

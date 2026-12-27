@@ -142,10 +142,16 @@ def install(app, read_auth, archive, backend=None):
             "automatic_parking": commissioned,
             "motherboard_sd": False,
             "resume_policy": "operator_only",
-            "reason": (None if commissioned else
-                       "Native resume interlock not implemented" if isinstance(host, dict) and host.get("native_resume_interlock_implemented") is False else
-                       "Host adapter unavailable" if not isinstance(host, dict) or host.get("host_adapter") is not True else
-                       "Host parking commissioning unavailable"),
+            "reason": (
+                None
+                if commissioned
+                else "Native resume interlock not implemented"
+                if isinstance(host, dict)
+                and host.get("native_resume_interlock_implemented") is False
+                else "Host adapter unavailable"
+                if not isinstance(host, dict) or host.get("host_adapter") is not True
+                else "Host parking commissioning unavailable"
+            ),
         }
 
     @app.get("/api/fabrication/artifacts/{sha}/layers", dependencies=[Depends(read_auth)])

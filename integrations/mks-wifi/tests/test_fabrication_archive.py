@@ -374,6 +374,21 @@ def test_print_start_requires_verified_stage_and_explicit_operator_confirmation(
             return {"current": {"state": "Operational", "port": "/dev/ttyUSB-printer"}}
         if endpoint == "/api/job":
             return {"state": "Operational"}
+        if endpoint == "/api/printerprofiles":
+            return {
+                "profiles": {
+                    "neptune": {
+                        "current": True,
+                        "volume": {
+                            "origin": "lowerleft",
+                            "formFactor": "rectangular",
+                            "width": 220,
+                            "depth": 220,
+                            "height": 250,
+                        },
+                    }
+                }
+            }
         if endpoint == "/api/files/local":
             return {
                 "files": [

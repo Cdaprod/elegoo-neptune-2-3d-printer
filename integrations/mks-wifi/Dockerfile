@@ -1,5 +1,8 @@
 FROM python:3.12-slim
 
+ARG NEPTUNE_BUILD_REVISION=unrecorded
+LABEL org.opencontainers.image.revision=$NEPTUNE_BUILD_REVISION
+
 COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

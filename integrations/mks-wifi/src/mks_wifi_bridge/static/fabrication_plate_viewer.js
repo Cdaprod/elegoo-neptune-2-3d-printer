@@ -68,7 +68,7 @@ export function openProjectPlateViewer(project,selectedId,onSelect,options={}){
 .project-plate-dialog button[aria-pressed="true"]{border:2px solid #8bd1e7;background:#233c49}
 .project-plate-dialog button:disabled{opacity:.5;cursor:default}
 .project-plate-dialog button:focus-visible{outline:2px solid #b8e7f5;outline-offset:-3px}
-.project-plate-dialog .plate-apply{background:#a9d6e5;color:#10212c;font-weight:700;margin-top:auto;flex:none}
+.project-plate-dialog .plate-apply{background:#a9d6e5;color:#10212c;font-weight:700;margin:0;flex:none}
 .project-plate-dialog .plate-meta{font-size:11px;color:#a9c1d0;line-height:1.35}
 .project-plate-dialog .plate-name{font-size:16px;overflow-wrap:anywhere}
 .project-plate-dialog .plate-rail button{font-size:11px;line-height:1.2}
@@ -77,15 +77,14 @@ export function openProjectPlateViewer(project,selectedId,onSelect,options={}){
   dialog.style.cssText='box-sizing:border-box;width:96vw;height:94vh;max-width:none;max-height:none;margin:auto;padding:8px;background:#101923;color:#e7f6fb;border:1px solid #4b7f9d;border-radius:10px;overflow:hidden';
   const root=document.createElement('div');root.style.cssText='height:100%;display:grid;grid-template-rows:44px minmax(0,1fr) minmax(64px,25%);gap:6px';
   const header=document.createElement('div');header.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';
-  const title=document.createElement('strong');title.textContent='BUILD PLATES / '+(project.name||project.source_name||project.sha.slice(0,12));title.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  const title=document.createElement('strong');title.textContent='BUILD PLATES / '+(project.name||project.source_name||project.sha.slice(0,12));title.style.cssText='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
   const button=(label,action)=>{const el=document.createElement('button');el.type='button';el.textContent=label;el.style.minHeight='44px';el.onclick=action;return el;};
-  header.append(title,button('Close',closePlateViewer));
   const stage=document.createElement('div');stage.style.cssText='display:grid;grid-template-columns:minmax(0,2fr) minmax(150px,1fr);gap:8px;min-height:0';
   const host=document.createElement('div');host.style.cssText='min-height:0;min-width:0;overflow:hidden;background:#0a131c';
   const info=document.createElement('div');info.style.cssText='display:flex;flex-direction:column;gap:5px;min-height:0;overflow:auto';
   const name=document.createElement('strong'),status=document.createElement('span'),meta=document.createElement('span');name.className='plate-name';meta.className='plate-meta';status.setAttribute('role','status');
   const apply=button(options.applyLabel||'Show sliced G-code',()=>{const id=selected?.id;if(id==null)return;closePlateViewer();onSelect(String(id));});
-  apply.className='plate-apply';info.append(name,status,meta,apply);stage.append(host,info);
+  apply.className='plate-apply';header.append(title,apply,button('Close',closePlateViewer));info.append(name,status,meta);stage.append(host,info);
   const rail=document.createElement('div');rail.className='plate-rail';rail.setAttribute('role','group');rail.setAttribute('aria-label','Select build plate');rail.style.cssText='display:flex;gap:6px;overflow-x:auto;min-height:0';
   root.append(header,stage,rail);dialog.append(root);document.body.append(dialog);
   const current={dialog,abort:new AbortController(),viewer:null,trigger:document.activeElement};active=current;

@@ -302,6 +302,21 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
             return {"current": {"state": "Operational", "port": "/dev/ttyUSB-printer"}}
         if endpoint == "/api/job":
             return {"state": "Operational"}
+        if endpoint == "/api/printerprofiles":
+            return {
+                "profiles": {
+                    "neptune": {
+                        "current": True,
+                        "volume": {
+                            "origin": "lowerleft",
+                            "formFactor": "rectangular",
+                            "width": 220,
+                            "depth": 220,
+                            "height": 250,
+                        },
+                    }
+                }
+            }
         if endpoint == "/api/files/local":
             return {"files": [{"name": name, "hash": digest} for name, digest in files.items()]}
         return {}

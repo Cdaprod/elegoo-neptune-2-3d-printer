@@ -14,8 +14,12 @@
  let routeAnimation=null,leaveAnimation=null,departingPanel=null;
  function finishDeparture(){if(departingPanel){for(const key of ['display','position','inset','zIndex','pointerEvents'])departingPanel.style[key]='';departingPanel.inert=false;departingPanel=null;}}
  function updateEmbeddedRendering(){const frame=$("print-bay-frame");frame?.contentWindow?.postMessage({type:"neptune:presentation",active:state.view==="print-bay"&&!$("model-inspector")?.open},location.origin);}
- window.addEventListener("message",event=>{if(event.origin!==location.origin||event.source!==$("print-bay-frame").contentWindow||event.data?.type!=="neptune:print-review"||typeof event.data.active!=="boolean")return;$("app").dataset.printReview=String(event.data.active);});
- $("print-bay-frame").addEventListener("load",()=>{$("app").dataset.printReview="false";updateEmbeddedRendering();});
+ window.addEventListener("message",event=>{
+  if(event.origin!==location.origin||event.source!==$("print-bay-frame").contentWindow||typeof event.data?.active!=="boolean")return;
+  if(event.data.type==="neptune:print-review")$("app").dataset.printReview=String(event.data.active);
+  if(event.data.type==="neptune:print-modal")$("app").dataset.printModal=String(event.data.active);
+ });
+ $("print-bay-frame").addEventListener("load",()=>{$("app").dataset.printReview="false";$("app").dataset.printModal="false";updateEmbeddedRendering();});
  window.addEventListener("hmi:inspector",updateEmbeddedRendering);
  window.addEventListener("pagehide",()=>closeInspector());
  function route(view){if(!["overview","print-bay","models","observations","controls","settings"].includes(view))return;leaveAnimation?.cancel();finishDeparture();const prior=state.view,oldPanel=$('view-'+prior),oldDisplay=getComputedStyle(oldPanel).display;state.view=view;$('app').classList.toggle('operations-menu',view==='controls');document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active",el.id==="view-"+view));document.querySelectorAll("[data-go]").forEach(el=>{if(el.tagName==="BUTTON"){if(el.dataset.go===view)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");}});if(prior!==view&&!matchMedia('(prefers-reduced-motion: reduce)').matches){routeAnimation?.cancel();const panel=$('view-'+view);const order=['overview','print-bay','models','observations','controls'];const direction=order.indexOf(view)>order.indexOf(prior)?1:-1;departingPanel=oldPanel;Object.assign(oldPanel.style,{display:oldDisplay,position:'absolute',inset:'0',zIndex:'2',pointerEvents:'none'});oldPanel.inert=true;leaveAnimation=oldPanel.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${-direction*22}px,-4px,0) scale(.985)`}],{duration:230,easing:'cubic-bezier(.4,0,1,1)'});leaveAnimation.finished.then(finishDeparture,()=>{});routeAnimation=panel.animate([{opacity:0,transform:`translate3d(${direction*34}px,8px,0) scale(.975)`,filter:'blur(3px)'},{opacity:1,transform:'translate3d(0,0,0) scale(1)',filter:'blur(0)'}],{duration:480,easing:'cubic-bezier(.16,1,.3,1)'});}window.dispatchEvent(new CustomEvent('hmi:view',{detail:{view}}));updateEmbeddedRendering();if(view==="models")loadFiles();if(view==="controls"&&!$("operations-frame").getAttribute("src"))$("operations-frame").src="/?presentation=hmi-operations&view=machine";}
@@ -216,7 +220,7 @@
    if(!hasGeometry(file,source)){text('inspector-status','Metadata only · no reconstructed model');text('inspector-details','Directory or history observation · original bytes not acquired');}
    const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
    $("print-again").hidden=!executableFile||!!file.source_project_sha;
-   $("print-again").textContent=file.started_at?"Prepare reprint":"Prepare exact G-code in Print Bay";
+   $("print-again").textContent="Send to Print Bay";
    const packageSha=file.source_project_sha||file.metadata?.source_3mf||
      (/\.gcode\.3mf$|\.3mf$/i.test(file.filename||"")?file.sha256:null);
    $("prepare-package").hidden=!packageSha||!/^[a-f0-9]{64}$/.test(packageSha);
@@ -649,13 +653,13 @@
   trigger.disabled=true;
   try{
    await api('/api/fabrication/slicer-projects/'+encodeURIComponent(sha)+'/prepare',{method:'POST'});
-   if(epoch===inspectorEpoch)focusIncoming({sha256:sha,preparation:true});
+   if(epoch===inspectorEpoch)text('inspector-status','Sent to Incoming Print Jobs in Print Bay.');
   }catch(error){if(epoch===inspectorEpoch)text('inspector-status',error.message);}
   finally{trigger.disabled=false;}
  });
  $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
   const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
-  const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});focusIncoming({sha256:result?.sha256||file.sha256,sourceSha:file.sha256,stageId:result?.stage_id||result?.stage?.id});
+  const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});text('inspector-status','Sent to Incoming Print Jobs in Print Bay.');
  }catch(error){text('inspector-status',error.message);}});
 
  const updateGeometryPresentation=()=>inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);
