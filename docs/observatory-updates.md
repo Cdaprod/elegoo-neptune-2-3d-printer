@@ -1,0 +1,79 @@
+# Observatory candidate updates
+
+The Pi runs a separate user systemd service, `neptune-update.service`, on
+loopback only. The authenticated kiosk links to its release view. The service
+accepts the existing Observatory session cookie, requires the exact local
+origin for changes, and binds approval to a candidate SHA and one-use nonce.
+The browser cannot supply commands, paths, credentials, image names or Compose
+options. The service never sends printer commands.
+
+## Lifecycle
+
+The owner or engineering agent prepares a reviewed, clean checkout at the
+full candidate SHA with `supervisor.py prepare ROOT SHA`, as the desktop user.
+Preparation captures the running Compose identity, preserves the image and
+private configuration, verifies a consistent SQLite and fabrication archive
+backup, builds from the exact Git archive, and checks the candidate image and
+imports. A separate print credential is generated if absent. The original
+configuration remains active until approval. Preparation requires a connected,
+idle printer on the existing supported USB transport; no transport changes
+are made.
+
+Install the release view using `deploy/raspberry-pi/update/install.sh` from
+the reviewed source after preparation. The installer adds a user service and
+a kiosk override without replacing the Observatory or OctoPrint containers.
+It restarts the kiosk only. The view shows the running image revision (or an
+unrecorded revision and separately identified source match), candidate,
+backup and rollback checks, and the observed printer state. Defer leaves
+the deployment unchanged. Approve rechecks image IDs, private configuration,
+backup integrity and idle USB status before recreating only
+`neptune-observatory` in its existing Compose project and volumes.
+
+Approval and progress are stored in the private
+`~/.local/state/neptune-update/plan.json`, outside the container. On success,
+the supervisor verifies image identity, health, flags and read-only printer
+status. On a failure after configuration changes, it attempts to restore the
+previous image and configuration only if the retained materials match and the
+printer is idle. An interrupted supervisor marks the plan interrupted and
+never retries it automatically. Inspect the retained image, configuration and
+backup before recovery. A verified deployed plan can be archived with
+`supervisor.py retire` before preparing the next candidate. Private plan
+files and backups must never be committed.
+
+Removing the update integration consists of disabling the user service,
+removing only its kiosk override, reloading systemd and restarting the kiosk.
+Retain the private state and rollback image until the owner accepts the release.
+This does not stop OctoPrint or alter printer settings. Physical print acceptance
+requires separate authorization.
+
+## Operations dashboard
+
+`deploy/raspberry-pi/ops/neptune-ops` and `neptune-ops.service` preserve the
+installed six-pane tmux dashboard: Observatory, printer serial log, Docker
+events, OctoPrint core, resources and kiosk. The user service restarts the
+supervisor, which recreates a missing session and respawns dead panes.
+Install the script as `~/.local/bin/neptune-ops` and the unit under the user's
+systemd directory. Existing sessions are retained.
+
+## PR #64 candidate preparation evidence
+
+On 2026-12-27 the Pi prepared candidate
+`6a59b7f588260a93c645bb3ebdad6f07f4a166d5`. The running image had no revision
+label; its installed application files matched the source tree at
+`18c71c35b236298f2d7e480288462af394bb499b`. This does not establish the
+original image build commit. Both package versions reported 0.1.0.
+
+- Running image: `sha256:a25c5f1066366272b0f10fb75a262a9b9fa8e473dbe74941e4b08c490baab4c7`
+- Candidate image: `sha256:81cf757972807e06cbb52a23f80c32ce17257c3ec71bd927e00e8646122908c0`
+- Verified backup SHA-256: `4c92498d372a6060e4d07315d35e02a60a789f3f975e91b016e51cdfa229c33a`
+- Candidate image import and revision checks passed. OctoPrint reported
+  Operational, no active job, USB and a rectangular 220 × 220 × 250 mm profile.
+- Existing Observatory remained running. Print flags and a distinct credential
+  were staged privately. A separate Mac Orca preset was created; the original
+  preset was preserved.
+- The authenticated release view was observed on the physical 1280 × 400
+  display: [approval screen](screenshots/observatory-update-approval-1280x400.png).
+
+Cutover awaits the operator's touchscreen approval. No print, heating or motion
+command was issued. Post-deployment verification and physical acceptance remain
+pending.

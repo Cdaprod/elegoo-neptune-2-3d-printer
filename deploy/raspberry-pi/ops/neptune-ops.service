@@ -1,0 +1,12 @@
+[Unit]
+Description=Neptune Operations Dashboard
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/neptune-ops
+Restart=always
+RestartSec=5
+KillMode=process
+
+[Install]
+WantedBy=default.target

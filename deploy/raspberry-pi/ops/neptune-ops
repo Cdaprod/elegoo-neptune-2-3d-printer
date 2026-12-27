@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SESSION=neptune-ops
+
+create_dashboard() {
+    tmux new-session -d -s "$SESSION" \
+        -n Operations -x 160 -y 60 \
+        'while true; do docker logs -f --tail 50 neptune-observatory 2>&1; sleep 3; done'
+
+    OBS=$(tmux display-message -p -t "$SESSION:Operations" '#{pane_id}')
+
+    SERIAL=$(tmux split-window -v -p 75 -d -P -F '#{pane_id}' -t "$OBS" \
+        'while true; do docker exec neptune-octoprint tail -n 30 -F /octoprint/octoprint/logs/serial.log; sleep 3; done')
+
+    EVENTS=$(tmux split-window -v -p 66 -d -P -F '#{pane_id}' -t "$SERIAL" \
+        'while true; do docker events --filter type=container --filter event=start --filter event=stop --filter event=die --filter event=restart --filter event=health_status --format "{{.Action}} | {{.Actor.Attributes.name}}"; sleep 3; done')
+
+    RESOURCES=$(tmux split-window -v -p 50 -d -P -F '#{pane_id}' -t "$EVENTS" \
+        'while true; do docker stats --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"; sleep 3; done')
+
+    OCTO=$(tmux split-window -h -p 50 -d -P -F '#{pane_id}' -t "$EVENTS" \
+        'while true; do docker exec neptune-octoprint tail -n 30 -F /octoprint/octoprint/logs/octoprint.log; sleep 3; done')
+
+    KIOSK=$(tmux split-window -h -p 50 -d -P -F '#{pane_id}' -t "$RESOURCES" \
+        'while true; do journalctl --user -u neptune-kiosk.service -n 30 -f; sleep 3; done')
+
+    tmux select-pane -t "$OBS" -T "OBSERVATORY"
+    tmux select-pane -t "$SERIAL" -T "PRINTER SERIAL"
+    tmux select-pane -t "$EVENTS" -T "DOCKER EVENTS"
+    tmux select-pane -t "$OCTO" -T "OCTOPRINT CORE"
+    tmux select-pane -t "$RESOURCES" -T "SYSTEM RESOURCES"
+    tmux select-pane -t "$KIOSK" -T "WAVESHARE KIOSK"
+
+    tmux set-option -w -t "$SESSION:Operations" automatic-rename off
+    tmux set-option -w -t "$SESSION:Operations" allow-rename off
+    tmux set-option -w -t "$SESSION:Operations" pane-border-status top
+    tmux set-option -w -t "$SESSION:Operations" pane-border-format ' #{pane_title} '
+    tmux set-option -w -t "$SESSION:Operations" remain-on-exit on
+
+    tmux select-pane -t "$OBS"
+}
+
+while true; do
+    if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
+        create_dashboard
+    fi
+
+    while read -r pane dead; do
+        if [[ "$dead" == "1" ]]; then
+            tmux respawn-pane -k -t "$pane" || true
+        fi
+    done < <(
+        tmux list-panes -s -t "$SESSION" \
+            -F '#{pane_id} #{pane_dead}' 2>/dev/null
+    )
+
+    sleep 5
+done
