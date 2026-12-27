@@ -15,6 +15,7 @@ for file in supervisor.py index.html app.js style.css launch-kiosk.sh; do
   install -m 600 "$src/$file" "$state/$file"
 done
 install -m 600 "$src/../kiosk/authenticated.py" "$state/authenticated.py"
+install -m 600 "$src/../kiosk/update-overlay.js" "$state/update-overlay.js"
 install -m 600 "$src/neptune-update.service" "$units/neptune-update.service"
 cat > "$override" <<'EOF'
 [Service]

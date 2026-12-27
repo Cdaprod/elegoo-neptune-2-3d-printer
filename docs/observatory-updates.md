@@ -1,7 +1,10 @@
 # Observatory candidate updates
 
 The Pi runs a separate user systemd service, `neptune-update.service`, on
-loopback only. The authenticated kiosk links to its release view. The service
+loopback only. The authenticated kiosk opens its release view in a modal over
+the current workspace. After a verified deployment or deferral, the modal
+shows the outcome briefly and closes, preserving the underlying workspace.
+Close also dismisses the view without taking a deployment action. The service
 accepts the existing Observatory session cookie, requires the exact local
 origin for changes, and binds approval to a candidate SHA and one-use nonce.
 The browser cannot supply commands, paths, credentials, image names or Compose
@@ -74,6 +77,8 @@ original image build commit. Both package versions reported 0.1.0.
 - The authenticated release view was observed on the physical 1280 × 400
   display: [approval screen](screenshots/observatory-update-approval-1280x400.png).
 
-Cutover awaits the operator's touchscreen approval. No print, heating or motion
-command was issued. Post-deployment verification and physical acceptance remain
-pending.
+The operator approved the candidate on the touchscreen. The supervisor verified
+the running image, revision, health, configuration and idle USB status. No print,
+heating or motion command was issued. Physical print acceptance remains pending.
+The kiosk now returns to its workspace after
+the update result instead of leaving a standalone release page open.

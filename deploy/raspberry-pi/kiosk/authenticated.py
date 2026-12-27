@@ -61,20 +61,7 @@ def main():
             page = context.pages[0] if context.pages else context.new_page()
             page.add_init_script("window.__NEPTUNE_KIOSK__ = true")
             if os.environ.get("NEPTUNE_UPDATE_UI") == "1":
-                page.add_init_script("""window.addEventListener('DOMContentLoaded', () => {
-                  if (location.origin !== 'http://localhost:8000') return;
-                  const link = document.createElement('a');
-                  link.href = 'http://localhost:18766/';
-                  link.textContent = 'Updates';
-                  link.setAttribute('aria-label', 'Review Observatory update');
-                  link.style.cssText = [
-                    'position:fixed;top:8px;right:125px;z-index:9999;',
-                    'background:#193247;color:#bce6ff;border:1px solid #456b83;',
-                    'border-radius:8px;padding:9px 14px;font:600 15px system-ui;',
-                    'text-decoration:none'
-                  ].join('');
-                  document.body.appendChild(link);
-                })""")
+                page.add_init_script(path=str(Path(__file__).with_name("update-overlay.js")))
             page.goto(url, wait_until="domcontentloaded")
             if page.url.rstrip("/") != expected:
                 raise RuntimeError("Unexpected kiosk navigation")
@@ -150,7 +137,7 @@ def main():
                         "interrupted",
                         "failed",
                     ):
-                        page.goto("http://localhost:18766/", wait_until="domcontentloaded")
+                        page.evaluate("window.__neptuneUpdateOpen?.()")
                 except Exception:
                     print("Update view unavailable; Observatory remains accessible.", flush=True)
 

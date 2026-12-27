@@ -481,7 +481,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "frame-ancestors http://localhost:8000",
         )
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
