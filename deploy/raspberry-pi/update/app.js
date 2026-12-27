@@ -15,9 +15,13 @@ function closeSoon(message) {
 }
 function render(p) {
   plan = p;
-  el('current').textContent = p.current_version + ' · ' + p.current_revision;
+  el('current').textContent = p.status === 'deployed'
+    ? p.candidate_version + ' · ' + p.candidate
+    : p.current_version + ' · ' + p.current_revision;
   el('candidate').textContent = p.candidate_version + ' · ' + p.candidate;
-  if (p.current_source_match) el('current').textContent += ' (source matches ' + p.current_source_match.slice(0,12) + ')';
+  if (p.status !== 'deployed' && p.current_source_match) {
+    el('current').textContent += ' (source matches ' + p.current_source_match.slice(0,12) + ')';
+  }
   el('changes').textContent = p.changes.join(' · ');
   el('checks').textContent = 'Backup verified · Rollback retained · Candidate verified · USB ' +
     p.printer.state + ' at preparation. Active jobs block deployment.';
