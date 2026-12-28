@@ -86,6 +86,7 @@ print(json.dumps({
     'http': healthy,
     'autoconnect_disabled': c.get('printerConnection', {}).get('autoconnect') is False,
     'serial_logging': c.get('plugins', {}).get('serial_connector', {}).get('log') is True,
+    'probe_ready': probe.exists(),
     'plugin_discovery': probe.exists() and json.loads(probe.read_text()) is True,
     'plugins': all((base / 'plugins' / (n + '.py')).is_file() for n in
                    ('neptune_terminal', 'neptune_sd_read', 'neptune_layer_inspection'))
@@ -206,6 +207,8 @@ def qualify(snapshot, revision):
             try:
                 checks = json.loads(run("docker", "exec", name, "python3", "-c", PROBE))
                 if all(checks.values()):
+                    break
+                if checks.get("probe_ready") and not checks.get("plugin_discovery"):
                     break
             except (subprocess.CalledProcessError, ValueError):
                 pass

@@ -176,7 +176,11 @@ migration consistent. USB startup always disables automatic connection.
 The MKS auto-connect opt-in is restricted to the matching Wi-Fi endpoint.
 FilamentManager 1.9.1 imports a removed OctoPrint 1 symbol. The startup
 compatibility check removes that import only after verifying it is unused;
-it fails closed if the plugin begins using the symbol. The offline probe
+it fails closed if the plugin begins using the symbol. Its pinned SQLAlchemy
+1.1 also fails under the image's Python 3.10. The image build patches the
+wheel dependency metadata and its RECORD to use SQLAlchemy 1.4.54, with
+both changes checked against the expected original wheel. Review this
+compatibility patch when upgrading the plugin. The offline probe
 checks that the three Neptune plugins and FilamentManager are enabled by
 the running candidate, rather than relying on files being present.
 

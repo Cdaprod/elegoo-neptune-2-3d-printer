@@ -109,3 +109,29 @@ def test_filamentmanager_compat_only_removes_unused_import(tmp_path):
     with pytest.raises(ValueError, match="uses the removed"):
         module.patch(path)
     assert "admin_permission.require()" in path.read_text()
+
+
+def test_filamentmanager_wheel_updates_dependency_and_record(tmp_path):
+    import base64
+    import csv
+    import hashlib
+    import zipfile
+
+    spec = importlib.util.spec_from_file_location(
+        "compat", ROOT / "integrations/octoprint/compat_filamentmanager.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    wheel = tmp_path / "OctoPrint_FilamentManager-1.9.1-py3-none-any.whl"
+    meta = "plugin.dist-info/METADATA"
+    record = "plugin.dist-info/RECORD"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(meta, "Requires-Dist: SQLAlchemy<1.2,>=1.1.15\n")
+        archive.writestr(record, f"{meta},sha256=old,42\n{record},,\n")
+    module.patch_wheel(tmp_path)
+    with zipfile.ZipFile(wheel) as archive:
+        data = archive.read(meta)
+        rows = list(csv.reader(io.StringIO(archive.read(record).decode())))
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+    assert b"SQLAlchemy>=1.4.54,<2" in data
+    assert rows[0] == [meta, "sha256=" + digest, str(len(data))]

@@ -24,6 +24,8 @@ RUN set -eux; \
 COPY 90-install-octoprint-plugins /etc/cont-init.d/90-install-octoprint-plugins
 RUN chmod 755 /etc/cont-init.d/90-install-octoprint-plugins
 COPY compat_filamentmanager.py /opt/neptune-plugins/compat_filamentmanager.py
+RUN python3 -m pip wheel --wheel-dir /opt/octoprint-plugin-wheels 'SQLAlchemy==1.4.54' && \
+    python3 /opt/neptune-plugins/compat_filamentmanager.py --wheelhouse /opt/octoprint-plugin-wheels
 COPY 90-z-compat-filamentmanager /etc/cont-init.d/90-z-compat-filamentmanager
 RUN chmod 755 /etc/cont-init.d/90-z-compat-filamentmanager
 
