@@ -276,3 +276,10 @@ After cleanup, the unit was inactive/failed, `awdl0` absent, the dedicated
 interface managed, the management guard and Share Sheet health passed, and no
 window configuration or quarantined items remained. No new radio test is
 authorized by this diagnostic correction.
+
+At `80b6ece`, the Pi's read-only `--check-service` reported
+`radio_operation_unsupported`, `failed`, exit status 1, both in the normal
+shell and the sandboxed OpenDrop environment. The receiver diagnostic
+reported `ready: false`; OpenDrop 0.13.0 was present. The guarded unit and
+installed guard matched the checkout. No service was restarted for these
+checks.
