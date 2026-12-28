@@ -28,6 +28,7 @@ PROVIDERS = {
     "removable_media",
     "orca_slicer",
     "lilbitdrop",
+    "native_airdrop",
     "engineering_publication",
     "filesystem_watcher",
     "ci_publication",

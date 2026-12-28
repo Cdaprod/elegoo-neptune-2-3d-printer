@@ -1,0 +1,14 @@
+# Import this snippet inside the existing, privately configured HTTPS site.
+# Keep the site's existing certificate and iPhone trust chain.
+# Restrict site access to the intended LAN/VPN at the firewall or site boundary.
+(neptune_share) {
+    @neptune_share path /share
+    handle @neptune_share {
+        request_body {
+            max_size 52428800
+        }
+        reverse_proxy 127.0.0.1:8092
+    }
+}
+# In the site block: import neptune_share
+# Do not enable request logging for this route or put credentials in URLs.

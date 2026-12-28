@@ -1,0 +1,19 @@
+[Unit]
+Description=LilBitDrop iOS Share Sheet Bridge
+After=lilbitdrop-receiver.service
+Requires=lilbitdrop-receiver.service
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 @REPO@/integrations/lilbitdrop/ios_share.py --token-file @HOME@/.config/lilbitdrop/receiver-token
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+
+[Install]
+WantedBy=default.target

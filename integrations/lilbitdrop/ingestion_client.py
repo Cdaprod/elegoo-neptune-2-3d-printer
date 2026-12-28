@@ -5,9 +5,9 @@ import json
 from urllib.parse import quote, urlencode
 
 
-def forward(path, filename, kind, digest, size, transport, token, port=8000):
+def forward(path, filename, kind, digest, size, transport, token, port=8000, provider="lilbitdrop"):
     query = urlencode({"filename": filename, "artifact_kind": kind})
-    source = "lilbitdrop:" + transport + ":" + quote(filename, safe="")
+    source = provider + ":" + transport + ":" + quote(filename, safe="")
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=310)
     try:
         with open(path, "rb") as stream:
@@ -20,7 +20,7 @@ def forward(path, filename, kind, digest, size, transport, token, port=8000):
                     "Content-Type": "application/octet-stream",
                     "Content-Length": str(size),
                     "X-Content-SHA256": digest,
-                    "X-Artifact-Provider": "lilbitdrop",
+                    "X-Artifact-Provider": provider,
                     "X-Artifact-Source": source,
                 },
             )

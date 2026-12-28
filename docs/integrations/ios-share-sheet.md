@@ -78,6 +78,61 @@ Native AirDrop discovery remains **unverified** until an iPhone actually lists
 CDA Neptune PrintBay in its AirDrop picker and a transfer completes. The
 fallback Share Sheet upload is a different, explicitly labeled capability.
 
+## User service management and qualification
+
+The Pi's existing user units use the same receiver and bridge; do not install a
+second listener. The templates in `deploy/raspberry-pi/lilbitdrop` describe the
+reproducible API-first installation. The user must already own the incoming
+directory and have separate private, owned `receiver-token` and
+`ingestion-token` files under `~/.config/lilbitdrop`. The latter must match
+Observatory's scoped ingestion credential. Neither grants printer control.
+
+Run `python3 deploy/raspberry-pi/lilbitdrop/manage.py --check` for a read-only
+comparison and authenticated loopback health check. After reviewing any
+differences, `--apply` replaces only those two user unit files, records a
+private rollback snapshot, reloads the user manager and checks archive-only
+health. On failure it restores the prior units. `--rollback SNAPSHOT` restores
+the recorded units only if their installed hashes still match. The installer
+does not modify Caddy, private configuration or the archive. Existing working
+units can be retained when their effective configuration has been verified.
+User services require the desktop session or user lingering.
+
+The `Caddyfile.example` snippet is for integration into a reviewed existing
+HTTPS site. Preserve its certificate and the iPhone's trust chain; do not
+replace the live Caddyfile or regenerate the CA. Keep the site restricted to
+the intended LAN/VPN, disable request logging for the share route and validate
+the full Caddy configuration before a separately authorized reload. The
+snippet does not itself enforce network access restrictions.
+
+For an explicitly authorized, nonprinting end-to-end check, run
+`python3 deploy/raspberry-pi/lilbitdrop/qualify.py --submit-fixture`. This
+submits one fixed synthetic OBJ, checks unauthenticated rejection, and verifies
+the SHA-256 and receipt through Observatory. It never stages or prints. Add
+`--https-url https://YOUR_PRIVATE_HOST/share` and, if needed, `--ca-file` with
+the public CA certificate to check the TLS gateway with certificate validation.
+The same fixture and provenance are reused on repeat runs. An iPhone Share
+Sheet interaction remains a separate operator check.
+
+## Native AirDrop boundary
+
+Native discovery and transport are separate from the Share Sheet. The
+read-only `deploy/raspberry-pi/airdrop/check.py` identifies USB wireless
+candidates without configuring interfaces. It cannot establish AWDL support.
+The `neptune-airdrop-ingest@.service` file is an inactive template, not a
+receiver. A future qualified receiver must atomically publish a complete
+regular file to the owned `~/.local/share/neptune/airdrop-complete` spool
+before invoking an instance. The adapter rejects symlinks, unsafe names,
+changing files and oversized or unsupported artifacts, then uses the same
+canonical ingestion API with distinct `native_airdrop` provenance. It never
+deletes the source or stages, selects or prints it.
+
+Do not activate OWL, OpenDrop, Nexmon or monitor interfaces on the management
+radio. Hardware qualification requires a dedicated compatible adapter, an
+isolated transport and an actual iPhone discovery and transfer. A compiled
+binary or USB device alone does not establish native AirDrop support. Preserve
+stock boot firmware and plan any driver replacement or reboot for an approved
+maintenance window with a recovery path.
+
 
 ## API-first handoff (preferred)
 
