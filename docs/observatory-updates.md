@@ -189,7 +189,10 @@ filesystem without pausing the controller and imports only allowlisted image
 defaults. Runtime configuration is retained separately. The resulting image
 is a filesystem snapshot, not the original image identity. To reuse a
 previously verified snapshot after a failed preparation, pass its full image
-ID with `--reuse-rollback-image`; the retained tag must match.
+ID with `--reuse-rollback-image`; the retained tag must match. To reuse a
+rollback image from an earlier candidate, also pass its scoped
+`--reuse-rollback-tag`. Preparation requires a verified prior snapshot
+matching the live image and volume before reusing that tag.
 
 ## Upgrading an existing supervisor
 

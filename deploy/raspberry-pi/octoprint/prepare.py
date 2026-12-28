@@ -123,9 +123,14 @@ def snapshot_image(running, tag):
             export.wait()
 
 
-def prepare(revision, reuse_rollback_image=None):
+def prepare(revision, reuse_rollback_image=None, reuse_rollback_tag=None):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Full candidate revision required")
+    if reuse_rollback_tag and (
+        not reuse_rollback_image
+        or not re.fullmatch(r"neptune-octoprint:rollback-[0-9a-f]{12}", reuse_rollback_tag)
+    ):
+        raise ValueError("A valid rollback tag and image ID are required together")
     candidate = "neptune-octoprint:candidate-" + revision[:7]
     image = json.loads(docker("image", "inspect", candidate))[0]
     if (image["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") != revision:
@@ -135,7 +140,7 @@ def prepare(revision, reuse_rollback_image=None):
     if len(mounts) != 1 or mounts[0]["Type"] != "volume":
         raise ValueError("Expected one named OctoPrint data volume")
     volume = mounts[0]["Name"]
-    rollback = "neptune-octoprint:rollback-" + revision[:12]
+    rollback = reuse_rollback_tag or "neptune-octoprint:rollback-" + revision[:12]
     tagged = subprocess.run(["docker", "image", "inspect", rollback],
                             capture_output=True).returncode == 0
     if tagged and not reuse_rollback_image:
@@ -147,6 +152,23 @@ def prepare(revision, reuse_rollback_image=None):
             raise ValueError("Full rollback image ID required")
         if json.loads(docker("image", "inspect", rollback))[0]["Id"] != reuse_rollback_image:
             raise ValueError("Rollback image does not match the approved snapshot")
+        if reuse_rollback_tag:
+            backups = Path.home() / ".local/state/neptune-octoprint/backups"
+            for manifest in backups.glob("*/manifest.json"):
+                prior = json.loads(manifest.read_text())
+                if (
+                    prior.get("rollback_tag") == rollback
+                    and prior.get("rollback_image") == reuse_rollback_image
+                    and prior.get("original_image") == running["Image"]
+                    and prior.get("volume") == volume
+                ):
+                    archive = manifest.parent / "octoprint.tar.gz"
+                    if digest(archive) != prior["backup_sha256"]:
+                        raise ValueError("Original rollback snapshot checksum mismatch")
+                    verify(archive)
+                    break
+            else:
+                raise ValueError("No matching verified rollback provenance")
         rollback_source = "verified existing rollback snapshot"
     elif present:
         docker("image", "tag", running["Image"], rollback)
@@ -184,10 +206,11 @@ if __name__ == "__main__":
     parser.add_argument("--stream", type=Path)
     parser.add_argument("--prepare")
     parser.add_argument("--reuse-rollback-image")
+    parser.add_argument("--reuse-rollback-tag")
     args = parser.parse_args()
     if args.stream:
         stream_snapshot(args.stream.resolve(), sys.stdout.buffer)
     elif args.prepare:
-        prepare(args.prepare, args.reuse_rollback_image)
+        prepare(args.prepare, args.reuse_rollback_image, args.reuse_rollback_tag)
     else:
         parser.error("Specify --prepare with the candidate revision")

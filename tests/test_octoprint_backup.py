@@ -39,3 +39,8 @@ def test_snapshot_rejects_symlinks(tmp_path):
     (tmp_path / "link").symlink_to("/etc/passwd")
     with pytest.raises(ValueError, match="unsupported"):
         module().stream_snapshot(tmp_path, io.BytesIO())
+
+
+def test_reuse_requires_a_scoped_rollback_tag_and_image():
+    with pytest.raises(ValueError, match="rollback tag and image"):
+        module().prepare("a" * 40, reuse_rollback_tag="unscoped:tag")
