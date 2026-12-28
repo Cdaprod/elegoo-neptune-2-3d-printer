@@ -92,3 +92,20 @@ def test_restore_blocks_traversal_and_disables_connection(tmp_path):
     )
     config = yaml.safe_load((tmp_path / "octoprint/config.yaml").read_text())
     assert config["printerConnection"]["autoconnect"] is False
+
+
+def test_filamentmanager_compat_only_removes_unused_import(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "compat", ROOT / "integrations/octoprint/compat_filamentmanager.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    path = tmp_path / "api.py"
+    path.write_text("from octoprint.server import admin_permission\nvalue = 1\n")
+    assert module.patch(path) is True
+    assert path.read_text() == "value = 1\n"
+    assert module.patch(path) is False
+    path.write_text("from octoprint.server import admin_permission\nadmin_permission.require()\n")
+    with pytest.raises(ValueError, match="uses the removed"):
+        module.patch(path)
+    assert "admin_permission.require()" in path.read_text()

@@ -23,6 +23,9 @@ RUN set -eux; \
 
 COPY 90-install-octoprint-plugins /etc/cont-init.d/90-install-octoprint-plugins
 RUN chmod 755 /etc/cont-init.d/90-install-octoprint-plugins
+COPY compat_filamentmanager.py /opt/neptune-plugins/compat_filamentmanager.py
+COPY 90-z-compat-filamentmanager /etc/cont-init.d/90-z-compat-filamentmanager
+RUN chmod 755 /etc/cont-init.d/90-z-compat-filamentmanager
 
 # Image-bundled source copied into persistent OctoPrint plugin directory at startup.
 COPY neptune_terminal.py /opt/neptune-plugins/neptune_terminal.py

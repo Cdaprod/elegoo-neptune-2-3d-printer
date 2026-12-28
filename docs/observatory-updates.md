@@ -174,6 +174,11 @@ The connection initializer now writes OctoPrint 2's
 `printerConnection` preferences and keeps any pending legacy serial
 migration consistent. USB startup always disables automatic connection.
 The MKS auto-connect opt-in is restricted to the matching Wi-Fi endpoint.
+FilamentManager 1.9.1 imports a removed OctoPrint 1 symbol. The startup
+compatibility check removes that import only after verifying it is unused;
+it fails closed if the plugin begins using the symbol. The offline probe
+checks that the three Neptune plugins and FilamentManager are enabled by
+the running candidate, rather than relying on files being present.
 
 If Docker has lost the running image record, preparation exports the running
 filesystem without pausing the controller and imports only allowlisted image

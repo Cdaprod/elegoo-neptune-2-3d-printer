@@ -24,11 +24,13 @@ PROBE_PLUGIN = """
 import json
 from pathlib import Path
 from octoprint.plugin import StartupPlugin
+__plugin_pythoncompat__ = ">=3.8,<4"
 
 class CutoverProbe(StartupPlugin):
     def on_after_startup(self):
         enabled = self._plugin_manager.enabled_plugins
-        names = ('neptune_terminal', 'neptune_sd_read', 'neptune_layer_inspection')
+        names = ('neptune_terminal', 'neptune_sd_read', 'neptune_layer_inspection',
+                 'filamentmanager')
         Path('/tmp/neptune-cutover-probe.json').write_text(
             json.dumps(all(name in enabled for name in names)))
 
