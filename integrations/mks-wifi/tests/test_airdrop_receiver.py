@@ -3,9 +3,12 @@
 import gzip
 import hashlib
 import importlib
-import importlib.util
 import io
+import json
+import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
@@ -17,10 +20,11 @@ import pytest
 def modules(monkeypatch):
     root = Path(__file__).parents[3] / "integrations/native-airdrop"
     monkeypatch.syspath_prepend(str(root))
-    spec = importlib.util.spec_from_file_location("neptune_airdrop_receiver", root / "receiver.py")
-    receiver = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(receiver)
-    return importlib.import_module("spool"), receiver, importlib.import_module("radio_guard")
+    package = "neptune_native_airdrop"
+    return tuple(
+        importlib.import_module(f"{package}.{name}")
+        for name in ("spool", "receiver", "radio_guard")
+    )
 
 
 def cpio(entries, newc=False):
@@ -183,7 +187,7 @@ def test_supervisor_stops_child_when_management_guard_fails(modules, monkeypatch
 
 
 def test_checksum_mismatch_never_reaches_ingestion(modules, tmp_path, monkeypatch):
-    submit = importlib.import_module("submit")
+    submit = importlib.import_module("neptune_native_airdrop.submit")
     directory = tmp_path / "spool"
     directory.mkdir(mode=0o700)
     (directory / "part.step").write_bytes(b"ISO-10303-21;\nEND-ISO-10303-21;")
@@ -216,15 +220,13 @@ def test_unsliced_3mf_accepted_but_sliced_rejected(modules, tmp_path, monkeypatc
 
 
 def test_quarantine_retains_only_original_envelope(modules, tmp_path, monkeypatch):
-    quarantine = importlib.import_module("quarantine")
+    quarantine = importlib.import_module("neptune_native_airdrop.quarantine")
     monkeypatch.setattr(quarantine.shutil, "disk_usage", lambda _: SimpleNamespace(free=10**12))
     wire = gzip.compress(cpio([("part.step", stat.S_IFREG, b"unreviewed content")]))
     root = tmp_path / "quarantine"
     identity = quarantine.retain(root, io.BytesIO(wire))
     assert sorted(p.name for p in (root / identity).iterdir()) == ["receipt.json", "transfer.cpio"]
     assert (root / identity / "transfer.cpio").read_bytes() == wire
-    import json
-
     receipt = json.loads((root / identity / "receipt.json").read_text())
     assert receipt["wire_sha256"] == hashlib.sha256(wire).hexdigest()
     assert receipt["status"] == "quarantined" and receipt["processed"] is False
@@ -236,7 +238,7 @@ def test_quarantine_retains_only_original_envelope(modules, tmp_path, monkeypatc
 
 
 def test_window_expires_at_earliest_deadline(modules, tmp_path, monkeypatch):
-    window = importlib.import_module("window")
+    window = importlib.import_module("neptune_native_airdrop.window")
     boot = tmp_path / "boot"
     boot.write_text("boot-one")
     monkeypatch.setattr(window, "BOOT_ID", boot)
@@ -254,3 +256,31 @@ def test_window_expires_at_earliest_deadline(modules, tmp_path, monkeypatch):
     boot.write_text("boot-two")
     with pytest.raises(ValueError):
         window.deadline(config)
+
+
+def test_deployment_entrypoint_resolves_native_receiver_with_lilbitdrop_loaded(tmp_path):
+    root = Path(__file__).parents[3]
+    entry = root / "deploy/raspberry-pi/airdrop/start-window.py"
+    lilbitdrop = root / "integrations/lilbitdrop"
+    env = {**os.environ, "PYTHONPATH": str(lilbitdrop)}
+    # Reproduce the conflicting generic module before executing the real entry point.
+    code = (
+        "import receiver, runpy, sys; "
+        "assert not hasattr(receiver, 'transport_ready'); "
+        "sys.argv = [sys.argv[1], '--check-imports']; "
+        "runpy.run_path(sys.argv[0], run_name='__main__')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(entry)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    evidence = json.loads(result.stdout)
+    assert evidence["transport_module"] == "neptune_native_airdrop.receiver"
+    assert (
+        Path(evidence["source"]).resolve()
+        == (root / "integrations/native-airdrop/neptune_native_airdrop/receiver.py").resolve()
+    )

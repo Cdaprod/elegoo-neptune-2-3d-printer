@@ -15,7 +15,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-from submit import artifact_policy, submit
+from .submit import artifact_policy, submit
 
 FORMATS = {".stl", ".step", ".stp", ".3mf"}
 MAX_FILE = artifact_policy.MAX_BYTES

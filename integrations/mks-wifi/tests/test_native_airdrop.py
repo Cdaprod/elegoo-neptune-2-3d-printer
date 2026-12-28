@@ -57,7 +57,7 @@ def test_native_archive_only_and_spool_boundaries(tmp_path, monkeypatch):
             assert receipt["printing"] is False and receipt["staged"] is False
             native_dir = Path(__file__).parents[3] / "integrations/native-airdrop"
             monkeypatch.syspath_prepend(str(native_dir))
-            import spool as native_spool
+            from neptune_native_airdrop import spool as native_spool
             from test_airdrop_receiver import cpio
 
             monkeypatch.setattr(

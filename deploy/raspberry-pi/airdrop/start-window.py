@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -11,7 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "integrations/native-airdrop"))
-from window import SECONDS, create  # noqa: E402
+from neptune_native_airdrop.receiver import transport_ready  # noqa: E402
+from neptune_native_airdrop.spool import private_dir  # noqa: E402
+from neptune_native_airdrop.window import SECONDS, create  # noqa: E402
 
 OWL_HASH = "af69c6e67aa828de0e3a461c10684f5e93c8aa84204c89ea3b76ba80f528f1fc"
 UNIT = "neptune-airdrop-window.service"
@@ -31,7 +34,10 @@ def verify_installed(binary):
     directory = Path("/usr/local/libexec/neptune-airdrop")
     pairs = (
         (directory / "owl", binary),
-        (directory / "radio_guard.py", ROOT / "integrations/native-airdrop/radio_guard.py"),
+        (
+            directory / "radio_guard.py",
+            ROOT / "integrations/native-airdrop/neptune_native_airdrop/radio_guard.py",
+        ),
         (Path("/etc/systemd/system") / TRANSPORT, ROOT / "deploy/raspberry-pi/airdrop" / TRANSPORT),
     )
     for installed, source in pairs:
@@ -47,8 +53,18 @@ def verify_installed(binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--revision", required=True)
+    parser.add_argument("--revision")
+    parser.add_argument("--check-imports", action="store_true")
     args = parser.parse_args()
+    if args.check_imports:
+        module = sys.modules[transport_ready.__module__]
+        expected = ROOT / "integrations/native-airdrop/neptune_native_airdrop/receiver.py"
+        if Path(module.__file__).resolve() != expected.resolve():
+            parser.error("Native receiver resolved outside the reviewed checkout")
+        print(json.dumps({"transport_module": transport_ready.__module__, "source": str(expected)}))
+        return
+    if not args.revision:
+        parser.error("--revision is required to start a window")
     if os.geteuid() == 0:
         parser.error("Run as the normal operator, not as root")
     head = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
@@ -87,8 +103,6 @@ def main():
     verify_installed(binary)
     os.umask(0o077)
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    from spool import private_dir
-
     private_dir(state)
     create(config)
     transport_started = False
@@ -96,8 +110,6 @@ def main():
     try:
         transport_started = True
         run("sudo", "-n", "systemctl", "start", TRANSPORT)
-        from receiver import transport_ready
-
         deadline = time.monotonic() + 30
         while True:
             try:

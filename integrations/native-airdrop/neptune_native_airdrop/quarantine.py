@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-from spool import MAX_WIRE, private_dir, sync_dir, unpack_one, write_json
+from .spool import MAX_WIRE, private_dir, sync_dir, unpack_one, write_json
 
 MAX_ITEMS = 32
 MAX_TOTAL = 512 * 1024**2

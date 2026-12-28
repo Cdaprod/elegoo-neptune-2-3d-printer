@@ -34,7 +34,10 @@ def main():
     DEST.mkdir(parents=True, mode=0o755)
     (DEST / "owl").write_bytes(binary)
     (DEST / "owl").chmod(0o755)
-    shutil.copyfile(ROOT / "integrations/native-airdrop/radio_guard.py", DEST / "radio_guard.py")
+    shutil.copyfile(
+        ROOT / "integrations/native-airdrop/neptune_native_airdrop/radio_guard.py",
+        DEST / "radio_guard.py",
+    )
     (DEST / "radio_guard.py").chmod(0o644)
     shutil.copyfile(ROOT / "deploy/raspberry-pi/airdrop/neptune-awdl.service", UNIT)
     UNIT.chmod(0o644)

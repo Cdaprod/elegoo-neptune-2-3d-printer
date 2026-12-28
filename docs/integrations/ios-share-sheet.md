@@ -236,3 +236,16 @@ unacceptable, keep the native receiver disabled and use the authenticated
 Share Sheet bridge. Active monitor support and iOS visibility remain untested;
 stop if OWL reports unsupported capabilities. No fallback to the onboard radio
 or to a guard bypass is permitted.
+
+### Startup import correction
+
+The first supervised attempt authenticated and installed the system unit, then
+failed because a generic `receiver` import resolved to LilBitDrop. The launcher
+now imports `neptune_native_airdrop.receiver` before authentication. Its
+`--check-imports` option verifies the source without starting services. A
+subprocess regression test preloads LilBitDrop's `receiver` and runs the actual
+launcher. After the failed attempt, the Pi reported the native services
+inactive, no window configuration or quarantined items, no `awdl0`, and the
+dedicated interface back in managed mode. The Share Sheet health check passed.
+The installed guarded system unit is retained and remains disabled at boot.
+Native discovery and transfers have not yet been verified.
