@@ -16,7 +16,15 @@ import tempfile
 
 def digest(path):
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        return stream_digest(f)
+
+
+def stream_digest(source):
+    # OctoPrint's image may use a Python version before file_digest.
+    result = hashlib.sha256()
+    for block in iter(lambda: source.read(1024 * 1024), b""):
+        result.update(block)
+    return result.hexdigest()
 
 
 def stream_snapshot(root, output):
@@ -77,7 +85,7 @@ def verify(path):
             raise ValueError("Empty snapshot")
         for name, expected in manifest.items():
             with archive.extractfile(name) as f:
-                if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+                if stream_digest(f) != expected:
                     raise ValueError("Snapshot checksum mismatch")
 
 
