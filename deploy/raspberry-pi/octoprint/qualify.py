@@ -20,6 +20,22 @@ def run(*args, **kwargs):
     return subprocess.run(args, capture_output=True, check=True, **kwargs).stdout
 
 
+PROBE_PLUGIN = """
+import json
+from pathlib import Path
+from octoprint.plugin import StartupPlugin
+
+class CutoverProbe(StartupPlugin):
+    def on_after_startup(self):
+        enabled = self._plugin_manager.enabled_plugins
+        names = ('neptune_terminal', 'neptune_sd_read', 'neptune_layer_inspection')
+        Path('/tmp/neptune-cutover-probe.json').write_text(
+            json.dumps(all(name in enabled for name in names)))
+
+__plugin_implementation__ = CutoverProbe()
+"""
+
+
 def restore(root, source):
     """Restore only regular files into a disposable volume; inhibit connection."""
     import yaml  # Provided by the candidate image.
@@ -50,18 +66,25 @@ def restore(root, source):
             raise ValueError("Invalid connection configuration")
         value["autoconnect"] = False
     config.write_text(yaml.safe_dump(data, sort_keys=False))
+    plugins = config.parent / "plugins"
+    plugins.mkdir(exist_ok=True)
+    # This diagnostic plugin exists only in the disposable clone.
+    with (plugins / "neptune_cutover_probe.py").open("x") as probe:
+        probe.write(PROBE_PLUGIN)
 
 
 PROBE = """
 import json, pathlib, urllib.request, yaml
 base = pathlib.Path('/octoprint/octoprint')
 c = yaml.safe_load((base / 'config.yaml').read_text())
+probe = pathlib.Path('/tmp/neptune-cutover-probe.json')
 with urllib.request.urlopen('http://127.0.0.1/', timeout=3) as response:
     healthy = response.status == 200
 print(json.dumps({
     'http': healthy,
     'autoconnect_disabled': c.get('printerConnection', {}).get('autoconnect') is False,
     'serial_logging': c.get('plugins', {}).get('serial_connector', {}).get('log') is True,
+    'plugin_discovery': probe.exists() and json.loads(probe.read_text()) is True,
     'plugins': all((base / 'plugins' / (n + '.py')).is_file() for n in
                    ('neptune_terminal', 'neptune_sd_read', 'neptune_layer_inspection'))
 }))
@@ -186,19 +209,7 @@ def qualify(snapshot, revision):
                 pass
             time.sleep(2)
         if not checks or not all(checks.values()):
-            raise ValueError("Isolated candidate failed startup checks")
-        logs = subprocess.run(["docker", "logs", name], capture_output=True, check=True)
-        output = logs.stdout + logs.stderr
-        if not all(
-            n.encode() in output
-            for n in (
-                "Neptune Observatory Terminal",
-                "Neptune Read-only Native SD",
-                "Neptune Layer Inspection",
-            )
-        ):
-            raise ValueError("Isolated candidate plugin discovery failed")
-        checks["plugin_discovery"] = True
+            raise ValueError("Isolated candidate failed startup checks: " + str(checks))
     finally:
         if created:
             subprocess.run(["docker", "rm", "-f", name], capture_output=True)
