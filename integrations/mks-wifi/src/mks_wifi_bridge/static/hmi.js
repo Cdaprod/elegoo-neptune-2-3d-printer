@@ -175,7 +175,16 @@
    const readable=value=>{try{return decodeURIComponent(value);}catch{return String(value);}};
    add('Exact artifact',item.filename+' · SHA-256 '+item.sha256);add('Archived',evidenceDate(item.ingested_at));
    add('Print history',item.executions?.length?item.executions.length+' recorded attempts':'No recorded executions · earlier history unknown');
-   for(const source of item.provenance||[])add('Original / intake',source.filename+' · '+source.provider+' · '+readable(source.source_uri));
+   for(const source of item.provenance||[]){
+    const uri=source.source_uri||'';
+    add('Original / intake',source.filename+' · '+source.provider+' · '+(uri.startsWith('printbay-gateway:v1:')?'Print Bay Gateway':uri.startsWith('printbay-gateway:source:')?'MacBook gateway':readable(uri)));
+   }
+   for(const claim of item.metadata?.gateway_slice_claims||[]){
+    add('Gateway source',claim.original_filename);add('Slicer',claim.orca_version);
+    for(const [kind,name] of Object.entries(claim.profiles||{}))add('Profile · '+kind,name);
+    for(const [kind,value] of Object.entries(claim.estimates||{}))add(kind.replaceAll('_',' '),value);
+    for(const warning of claim.warnings||[])add('Slicing warning',warning);
+   }
    for(const source of item.source_observations||[]){const meta=source.metadata||{};add('Source location',source.source_host+' · '+source.path);
     if(meta.submission_adapter)add('Publication adapter',meta.submission_adapter+' · intake tags do not establish designer or slicer identity');add('File modified',evidenceDate(meta.mtime_ns,true));add('Created on source filesystem',evidenceDate(meta.birthtime_ns,true));add('Filesystem metadata changed',evidenceDate(meta.ctime_ns,true));
     const git=meta.git_context;if(git)add('Observed Git context',JSON.stringify(Object.fromEntries(Object.entries(git).filter(([key])=>['root','repository','repository_root','head','commit','branch','dirty','available'].includes(key))))+' · not proof these bytes were committed');
@@ -204,6 +213,19 @@
    download.hidden=!(file.archive&&file.bytes_available&&/^[a-f0-9]{64}$/.test(original||''));
    if(!download.hidden)download.href='/api/fabrication/artifacts/'+original+'/original';
    text('lifecycle-details',file.identity_state==='candidate'?'Candidate body observation · logical identity and authority unapproved':file.lifecycle?Object.entries(file.lifecycle).filter(([key,value])=>typeof value==='string').map(([key,value])=>key.replaceAll('_',' ')+': '+value.replaceAll('_',' ')).join(' · '):'Discovery and byte availability do not establish print outcome.');
+   const gatewayDetail=$('gateway-job-detail');gatewayDetail.replaceChildren();gatewayDetail.hidden=!file.gateway_job;
+   if(file.gateway_job){
+    const job=file.gateway_job;
+    const line=(label,value)=>{const p=document.createElement('p');p.textContent=label+' · '+value;gatewayDetail.append(p);};
+    line('Print Bay',job.state==='archived_review_required'?'Archived · slicing warning requires review':'Archived · operator review required');
+    line('Intake',evidenceDate(job.intake_at));line('OrcaSlicer',job.orca_version);
+    for(const [kind,name] of Object.entries(job.profiles))line(kind,name);
+    for(const [kind,value] of Object.entries(job.estimates))line(kind.replaceAll('_',' '),value);
+    for(const warning of job.warnings)line('Slicing warning',warning);
+    const target=file.sha256===job.gcode.sha256?job.source:job.gcode;
+    const link=document.createElement('button');link.type='button';link.textContent=(target===job.gcode?'Inspect generated G-code':'Inspect source model')+' · '+target.filename;
+    link.onclick=()=>openInspector(gatewayFile(job,target), 'archive');gatewayDetail.append(link);
+   }
    text("inspector-details","G-code deposited filament · geometry approximation, not a CAD solid.");
    text("inspector-status",hasGeometry(file,source)?"Loading 3D extrusion…":source==="native_cache"?(file.geometry_error||"Verified bytes · no supported deposited-filament geometry"):"No local G-code geometry available; showing cached slicer preview.");
    $('execution-quality').hidden=!(file.archive&&(file.started_at||file.archive_collection==='history'));
@@ -324,6 +346,13 @@
   return activate;
  }
  let galleryCardSequence=0;
+ function gatewayFile(job,part){
+   const surface=part===job.source&&/\.(stl|obj)$/i.test(part.filename);
+   const gcode=part===job.gcode;
+   return {...part,gateway_job:job,archive:true,engineering:surface,source_present:surface||gcode,
+     bytes_available:true,geometry_available:surface||gcode,display_name:part.filename,
+     registered_at:job.intake_at,artifact_kind:gcode?'execution_gcode':'manufacturing_geometry'};
+ }
  function card(file,source){
    const button=document.createElement("div");
    button.className="model";button.dataset.execution=file.state||"unknown";button.dataset.provider=file.archive?$("storage-provider").value:source==="printer_native"||source==="printer"?"printer_sd":source;
@@ -349,6 +378,7 @@
     file.processing_state==='complete'&&file.executable_count?file.executable_count+' archived executable(s)':'G-code not confirmed',
     'Original preserved',
    ].join(' · ');
+   else if(file.gateway_job)info.textContent='AirDrop · MacBook · OrcaSlicer · '+(file.gateway_job.warnings.length?'Slicing warning · review required':'Archived · review required');
    else if(file.gateway_slices?.length)info.textContent='Gateway slice archived · operator review required';
    else if(file.model_id)info.textContent=(file.artifact_kind==='execution_gcode'?'Executable G-code · ':file.source_project_sha?'3MF body · ':'Unsliced model · ')+(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
    else if(file.artifact_kind)info.textContent=file.artifact_kind.replaceAll('_',' ')+' · '+(file.bytes_available?'Archived':'Not archived');
@@ -417,8 +447,8 @@
   if(quick.value!=='advanced'&&[...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
   filterModels();loadFiles();
  });
- const savedPreference=localStorage.getItem('neptune.gallery.provider')||'recent';
- const savedProvider=['recent','slicer_projects','models','history'].includes(savedPreference)?savedPreference:'recent';
+ const savedPreference=localStorage.getItem('neptune.gallery.provider')||'printbay';
+ const savedProvider=['printbay','recent','slicer_projects','models','history'].includes(savedPreference)?savedPreference:'printbay';
  provider.value=[...provider.options].some(option=>option.value===savedProvider)?savedProvider:'recent';
  if([...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
  else{quick.value='advanced';provider.hidden=false;}
@@ -519,6 +549,16 @@
   try{
    const collection=$('storage-provider').value;registryPager.hidden=!registryPages[collection];registryPager.style.display=registryPages[collection]?'inline-flex':'none';$('archive-files').hidden=!!registryPages[collection];
    $('new-model').hidden=!['models','models_source','unassigned'].includes(collection);
+   if(collection==='printbay'){
+    const result=await api('/api/printbay/jobs?'+new URLSearchParams({q:requestedFilter,limit:'200'}));
+    delete host.dataset.layout;host.replaceChildren();host.dataset.collection=collection;
+    for(const job of result.items){
+     const part=/\.(stl|obj)$/i.test(job.source.filename)?job.source:job.gcode;
+     host.append(card(gatewayFile(job,part),'archive'));
+    }
+    if(!result.items.length)host.textContent='No linked Print Bay jobs match. Check the Mac gateway queue or change the filter.';
+    text('model-count',result.items.length+' Print Bay jobs · newest intake first');return;
+   }
    if(['models','models_source','unassigned'].includes(collection)){
     delete host.dataset.layout;
     const pagination=registryPages[collection];

@@ -51,6 +51,14 @@ field. The Observatory change validates that claim against archived source
 and executable hashes and links candidate representations without granting
 print authority. The claim is not independent proof of geometry or authorship.
 
+The gallery's Print Bay view presents linked jobs by intake time, with the
+original name, source and G-code, profiles, estimates and slicer warnings.
+Orca's noncritical warnings are retained with the job; the gateway archives
+the result for operator review and never starts a print. In particular, a
+floating-region warning requires inspecting orientation/supports in Orca
+before using the generated G-code. No support or profile settings are changed.
+Failed jobs can be retried by SHA after updating the worker and Observatory.
+
 ## Qualification and current production boundary
 
 The Mac's OrcaSlicer 2.5.0-rc successfully sliced an existing STL with the

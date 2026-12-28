@@ -182,7 +182,7 @@ def process(db, root, row):
         )
         linked = slice_receipt.get("gateway_link", {}).get("state") == "linked"
         state = (
-            "ready_to_print"
+            ("archived_review_required" if manifest.get("warnings") else "ready_to_print")
             if source_receipt.get("gallery") == "models_registered" and linked
             else "archived_pending_gallery"
         )

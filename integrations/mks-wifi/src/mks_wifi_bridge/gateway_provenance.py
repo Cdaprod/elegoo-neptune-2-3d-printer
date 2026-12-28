@@ -28,8 +28,19 @@ def decode(uri, executable):
         "slice_seconds",
         "estimates",
     }
-    if not isinstance(data, dict) or set(data) != required:
+    if (
+        not isinstance(data, dict)
+        or not required <= set(data)
+        or set(data) - required - {"warnings"}
+    ):
         raise ValueError("Invalid gateway manifest fields")
+    warnings = data.get("warnings", [])
+    if (
+        not isinstance(warnings, list)
+        or len(warnings) > 4
+        or any(not isinstance(w, str) or len(w) > 240 for w in warnings)
+    ):
+        raise ValueError("Invalid gateway warnings")
     if any(
         not isinstance(data[k], str) or not SHA.fullmatch(data[k])
         for k in ("source_sha256", "gcode_sha256", "profile_sha256")
@@ -127,3 +138,62 @@ def receipt(archive_metadata, uri, executable):
         else "not_confirmed",
         "source_sha256": data["source_sha256"],
     }
+
+
+def jobs(archive, query="", limit=100):
+    """Present linked custody records, never the encoded transport envelope."""
+    result = []
+    with archive.db() as db:
+        rows = db.execute(
+            "SELECT p.sha256,p.source_uri,p.first_seen,a.metadata,a.size "
+            "FROM artifact_provenance p JOIN fabrication_artifacts a ON a.sha256=p.sha256 "
+            "JOIN artifact_custody c ON c.sha256=p.sha256 "
+            "WHERE p.provider='filesystem_watcher' AND p.source_uri LIKE 'printbay-gateway:v1:%' "
+            "AND c.archived=1 ORDER BY p.first_seen DESC,p.sha256 DESC"
+        )
+        for row in rows:
+            try:
+                claim = decode(row["source_uri"], row["sha256"])
+                if claim not in json.loads(row["metadata"]).get("gateway_slice_claims", []):
+                    continue
+                if query.casefold() not in claim["original_filename"].casefold():
+                    continue
+                source = db.execute(
+                    "SELECT p.filename,a.size FROM artifact_provenance p "
+                    "JOIN fabrication_artifacts a ON a.sha256=p.sha256 "
+                    "JOIN artifact_custody c ON c.sha256=p.sha256 "
+                    "WHERE p.sha256=? AND p.provider='filesystem_watcher' "
+                    "AND p.source_uri=? AND c.archived=1 LIMIT 1",
+                    (claim["source_sha256"], "printbay-gateway:source:" + claim["source_sha256"]),
+                ).fetchone()
+                if not source:
+                    continue
+                result.append(
+                    {
+                        "id": row["sha256"] + ":" + claim["profile_sha256"],
+                        "intake_at": row["first_seen"],
+                        "source": {
+                            "sha256": claim["source_sha256"],
+                            "filename": claim["original_filename"],
+                            "size": source["size"],
+                        },
+                        "gcode": {
+                            "sha256": row["sha256"],
+                            "filename": claim["gcode_filename"],
+                            "size": row["size"],
+                        },
+                        "profiles": claim["profiles"],
+                        "orca_version": claim["orca_version"],
+                        "slice_seconds": claim["slice_seconds"],
+                        "estimates": claim["estimates"],
+                        "warnings": claim.get("warnings", []),
+                        "state": "archived_review_required"
+                        if claim.get("warnings")
+                        else "archived_for_review",
+                    }
+                )
+                if len(result) >= limit:
+                    break
+            except (ValueError, TypeError, KeyError):
+                continue
+    return result

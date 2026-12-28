@@ -903,6 +903,14 @@ def install(app, read_auth, write_auth, archive):
     registry = ModelRegistry(archive)
     preview_slots = asyncio.Semaphore(2)
 
+    @app.get("/api/printbay/jobs", dependencies=[Depends(read_auth)])
+    def gateway_jobs(q: str = "", limit: int = 100):
+        from .gateway_provenance import jobs
+
+        if len(q) > 200 or not 1 <= limit <= 200:
+            raise HTTPException(422, "Print Bay filter or limit exceeds bounds")
+        return {"schema_version": 1, "items": jobs(archive, q, limit)}
+
     @app.post("/api/model-registry/intake/backfill", dependencies=[Depends(write_auth)])
     async def backfill(request: Request, after: str = ""):
         from .model_intake import backfill as register_page

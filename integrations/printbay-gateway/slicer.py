@@ -78,7 +78,10 @@ def slice_file(source, job_dir, timeout=900):
         "--ensure-on-bed",
         "--slice",
         "1",
-        "--strict",
+        "--debug",
+        "2",
+        "--logfile",
+        str(job_dir / "orca-debug.log"),
         "--outputdir",
         str(out),
         str(source),
@@ -87,7 +90,22 @@ def slice_file(source, job_dir, timeout=900):
 
     started = time.monotonic()
     with (job_dir / "orca.log").open("wb") as log:
-        subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=True)
+        result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
+    debug = job_dir / "orca-debug.log"
+    warnings = []
+    if debug.exists():
+        for line in debug.read_text(errors="replace").splitlines():
+            if "found NON_CRITICAL slicing warnings:" in line:
+                warnings.append(
+                    line.split("found NON_CRITICAL slicing warnings:", 1)[1].strip()[:240]
+                )
+    if result.returncode:
+        raise ValueError(
+            "Orca slicing failed (exit "
+            + str(result.returncode)
+            + ")"
+            + (": " + "; ".join(warnings[:4]) if warnings else "; check the Orca model and presets")
+        )
     files = list(out.rglob("*.gcode"))
     if len(files) != 1 or files[0].stat().st_size < 100:
         raise ValueError("Orca did not produce exactly one nonempty G-code file")
@@ -97,4 +115,5 @@ def slice_file(source, job_dir, timeout=900):
         "orca_version": version,
         "slice_seconds": round(time.monotonic() - started, 3),
         "estimates": estimates(files[0]),
+        "warnings": warnings[:4],
     }

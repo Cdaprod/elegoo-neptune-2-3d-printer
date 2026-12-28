@@ -114,6 +114,24 @@ def test_gateway_archive_and_candidate_link(tmp_path, monkeypatch):
             item["gateway_slices"] and item["gateway_slices"][0]["sha256"] == code_sha
             for item in models
         )
+        jobs = client.get("/api/printbay/jobs?q=part").json()["items"]
+        assert len(jobs) == 1
+        assert jobs[0]["source"]["filename"] == "part.stl"
+        assert jobs[0]["gcode"]["filename"] == "part.gcode"
+        assert jobs[0]["profiles"]["machine"] == "Neptune Observatory"
+        assert "printbay-gateway:" not in str(jobs)
+        assert not client.get("/api/printbay/jobs?q=missing").json()["items"]
+        warning_manifest = dict(manifest, warnings=["Floating regions require review"])
+        warning = client.post(
+            endpoint + "part.gcode",
+            content=code,
+            headers=headers(code_sha, delivery.slice_uri(warning_manifest)),
+        )
+        assert warning.status_code == 200
+        assert any(
+            j["state"] == "archived_review_required"
+            for j in client.get("/api/printbay/jobs").json()["items"]
+        )
         bad = dict(manifest, gcode_sha256="0" * 64)
         assert (
             client.post(
