@@ -316,3 +316,36 @@ production driver and authenticated Share Sheet fallback. Any future hardware
 evaluation should first establish documented OWL support and Pi compatibility
 on an isolated setup; active-monitor support alone would still not establish
 iOS discovery, transfer, or sender authentication.
+
+### OWL hardware evidence (2026-12-28)
+
+The upstream [requirements](https://github.com/seemoo-lab/owl#requirements)
+recommend AR9280 as the development chipset. [Issue 9](https://github.com/seemoo-lab/owl/issues/9)
+also explains that operation without active monitor can be possible in theory,
+but missing ACKs may cause retries and HTTPS discovery timeouts. This does
+not mean the installed OWL launcher supports that configuration: its guarded
+startup rejected the active-monitor request. Do not remove the guard on the
+production Pi.
+
+| Hardware | Historical evidence | Pi 6.18.50 and modern iOS |
+| --- | --- | --- |
+| AR9280 PCI/PCIe | OWL's own development recommendation. [ath9k](https://wiki.debian.org/ath9k) is the PCI/PCIe driver. | Pi 4 has no conventional PCIe card slot; a bare card is not a USB dongle. No verified drop-in Pi configuration or current iOS transfer found. |
+| AR7010 + AR9280 USB | [Linux Wireless lists](https://wireless.docs.kernel.org/en/latest/en/users/drivers/ath9k_htc/devices.html) Netgear WNDA3200, Sony UWA-BR100 and Penguin TPE-NUSBDB examples under ath9k_htc. | Independent USB candidates to investigate, not proven OWL equivalents to PCI AR9280. Confirm exact USB ID, revision and firmware availability; no current Pi/iOS transfer verified. |
+| Archer T1U, reported USB 2357:0105 | The [OWL maintainer's reference](https://github.com/seemoo-lab/owl/issues/9) points to [issue 10](https://github.com/seemoo-lab/owl/issues/10): the 2019 Linux/macOS reporter eventually exchanged IPv6 pings, not a documented AirDrop file transfer. [mt76 issue 310](https://github.com/openwrt/mt76/issues/310) records the earlier TX failure. | MT7610U USB ID appears in [mt76x0u source](https://github.com/raspberrypi/linux/blob/rpi-6.18.y/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c). TP-Link lists [V1 and V2](https://www.tp-link.com/ae/support/download/archer-t1u/); the historical report does not identify the retail revision. No current iOS transfer or Pi test verified. |
+| Existing RTL8821AU | Prior supervised Pi attempt rejected active monitor. | Retain production rtw88 and Share Sheet; the second adapter is untested. |
+
+Read-only inspection on the Pi confirmed `CONFIG_ATH9K=m`,
+`CONFIG_ATH9K_HTC=m` and `CONFIG_MT76x0U=m` and the corresponding module
+files under the running kernel's module directory. This establishes driver
+availability, not adapter operation, firmware loading, active monitor or
+AirDrop compatibility. A separate USB radio can be independent of wlan0, but
+the actual adapter must still be qualified on an isolated setup.
+
+No purchase is recommended on the evidence alone. If evaluating hardware,
+prefer a returnable device with a confirmed USB ID and revision and seek a
+recent successful receive from the same iOS version. Verify discovery and
+complete file receipt under the existing supervised quarantine policy before
+claiming support. [OpenDrop](https://github.com/seemoo-lab/opendrop#current-limitationstodos)
+documents missing Bluetooth triggering and peer authentication; OWL is archived.
+Keep the HTTPS fallback and production network unchanged. No drivers or radio
+configuration were changed for this research.
