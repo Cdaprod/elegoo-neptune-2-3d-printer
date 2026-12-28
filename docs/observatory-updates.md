@@ -158,6 +158,23 @@ maintenance window with the printer disconnected and auto-connect disabled;
 verify plugin discovery and serial logging before reconnecting under separate
 authorization.
 
+After building the candidate with its full revision label, run
+`python3 deploy/raspberry-pi/octoprint/qualify.py --snapshot PRIVATE_SNAPSHOT --revision FULL_SHA`.
+This verifies the snapshot and rollback image, renders the existing Compose
+project with a private candidate overlay, and boots a disposable copy of the
+snapshot with networking and printer devices unavailable. It checks HTTP,
+plugin discovery, serial logging and disabled automatic connection. The
+temporary container and volume are removed afterwards. The overlay and
+preflight receipt remain beside the private snapshot. The script never
+recreates the live service. A new snapshot is required if the live image or
+volume changes; refresh the snapshot immediately before an authorized cutover
+to preserve subsequent data changes.
+
+The connection initializer now writes OctoPrint 2's
+`printerConnection` preferences and keeps any pending legacy serial
+migration consistent. USB startup always disables automatic connection.
+The MKS auto-connect opt-in is restricted to the matching Wi-Fi endpoint.
+
 If Docker has lost the running image record, preparation exports the running
 filesystem without pausing the controller and imports only allowlisted image
 defaults. Runtime configuration is retained separately. The resulting image

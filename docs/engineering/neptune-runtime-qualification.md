@@ -73,10 +73,58 @@ additional link-layer requirements, and [OpenDrop](https://github.com/seemoo-lab
 documents peer authentication limitations. Keep the archive-only boundary
 and isolate any future receiver from the management network.
 
-Repeat the read-only inventory with
-`python3 deploy/raspberry-pi/airdrop/check.py --interface wlan1 --samples 3 --interval 5`.
-It never configures a radio or treats advertised commands as a passed
-transmission test.
+### Register errors: boot timeline
+
+The retained kernel journal places the failures in the first USB enumeration,
+not during later steady operation. Monotonic seconds since boot:
+
+| Time | Observation |
+| --- | --- |
+| 7414.428 | USB device 5 enumerates |
+| 7415.316 | USB descriptor read returns -71 |
+| 7415.756 | Firmware 42.4.0 initializes |
+| 7416.416–7416.417 | Register write/read/write return -71 |
+| 7416.644 | USB device 5 disconnects |
+| 7417.444 | Register read times out with -110 |
+| 7417.756–7417.855 | USB device 6 enumerates and firmware 42.4.0 initializes |
+
+Linux reports -71 as EPROTO and -110 as ETIMEDOUT. The timeout follows the
+disconnect; the journal does not establish why the device disconnected or
+whether that last transfer was already in flight. There were no further
+matching register failures in the retained current boot journal. Earlier
+retained boots had no matching driver messages, so they provide no comparison.
+The Pi reported `get_throttled=0x0` at inspection; this cannot rule out a
+USB signal or power issue at the adapter. The evidence favors an initial
+enumeration/re-enumeration event over a demonstrated persistent fault, but
+does not prove the hardware or driver fault-free. Repeated errors during
+normal operation would change that assessment.
+
+### Upstream compatibility
+
+- The installed kernel is `6.18.50+rpt-rpi-v8`, using its in-tree
+  `rtw88_8821au` module, not the separately maintained
+  [rtw88 backport](https://github.com/lwfinger/rtw88). The module file is
+  present under the running kernel's module tree; package ownership could
+  not be established locally. The [upstream 6.18 device table](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw88/rtw8821au.c)
+  includes 0bda:0811. Its [USB implementation](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/realtek/rtw88/usb.c)
+  uses USB control transfers for register access. This is a comparison
+  to upstream 6.18, not an exact source attestation for the Pi build.
+  See the [kernel USB error documentation](https://docs.kernel.org/driver-api/usb/error-codes.html).
+- Installed [OWL](https://github.com/seemoo-lab/owl) checkout
+  `0ee3263f944ea721c355f826aa90d636d012a512` documents active monitor
+  mode and frame injection as requirements and recommends an Atheros
+  adapter for its own development. The advertised Realtek capabilities
+  do not establish that OWL can transmit successfully or that active
+  acknowledgments work.
+- Installed [OpenDrop](https://github.com/seemoo-lab/opendrop) is 0.13.0
+  from checkout `11fe7ba7861093b302bc0637e8cb10adf2d29337`. Its README
+  documents automatic receipt and incomplete peer authentication. Keep
+  reception isolated and archive-only; native discovery and transfer remain
+  hardware dependent. No radio operation was activated for this review.
+
+The remaining radio qualification requires separate authorization for an
+isolated OWL session and iPhone discovery/transfer. Preserve wlan0, the LAN
+address and default route. No driver replacement is indicated by this log alone.
 
 ## Software checks
 
