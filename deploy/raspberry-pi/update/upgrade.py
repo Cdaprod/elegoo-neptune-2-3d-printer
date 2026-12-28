@@ -33,7 +33,8 @@ def verify():
         connection = http.client.HTTPConnection("127.0.0.1", 18766, timeout=3)
         try:
             connection.request("GET", "/api/state",
-                               headers={"Cookie": "neptune_observatory_session=" + token})
+                               headers={"Host": "localhost:18766",
+                                        "Cookie": "neptune_observatory_session=" + token})
             response = connection.getresponse()
             result = json.loads(response.read(65536))
             if response.status == 200 and result.get("candidate") == plan["candidate"]:
