@@ -136,6 +136,10 @@ def prepare(revision, reuse_rollback_image=None):
         raise ValueError("Expected one named OctoPrint data volume")
     volume = mounts[0]["Name"]
     rollback = "neptune-octoprint:rollback-" + revision[:12]
+    tagged = subprocess.run(["docker", "image", "inspect", rollback],
+                            capture_output=True).returncode == 0
+    if tagged and not reuse_rollback_image:
+        raise ValueError("Rollback tag already exists; supply its verified image ID to reuse it")
     present = subprocess.run(["docker", "image", "inspect", running["Image"]],
                              capture_output=True).returncode == 0
     if reuse_rollback_image:

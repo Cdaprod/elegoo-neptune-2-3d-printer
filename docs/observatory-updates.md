@@ -158,6 +158,13 @@ maintenance window with the printer disconnected and auto-connect disabled;
 verify plugin discovery and serial logging before reconnecting under separate
 authorization.
 
+If Docker has lost the running image record, preparation exports the running
+filesystem without pausing the controller and imports only allowlisted image
+defaults. Runtime configuration is retained separately. The resulting image
+is a filesystem snapshot, not the original image identity. To reuse a
+previously verified snapshot after a failed preparation, pass its full image
+ID with `--reuse-rollback-image`; the retained tag must match.
+
 ## Upgrading an existing supervisor
 
 For an installed supervisor whose previous plan is deployed or rejected,
