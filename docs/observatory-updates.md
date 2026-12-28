@@ -141,6 +141,23 @@ printer or deployment acceptance:
 The HTTP tests exercise the actual supervisor and Observatory handlers with
 isolated state and a fake printer backend. They verify rejection, candidate
 binding, guarded control dispatch and cached SD reads without serial traffic.
+## Preparing OctoPrint separately
+
+The Observatory supervisor targets only Observatory. Recreating OctoPrint
+while it owns a connected printer can interrupt USB and trigger connection
+handshakes, so it is not part of that cutover. Build and qualify the OctoPrint
+image in isolation first. With an image tagged
+`neptune-octoprint:candidate-<short-sha>` and labeled with the full revision,
+`python3 deploy/raspberry-pi/octoprint/prepare.py --prepare FULL_SHA`
+retains the running image and verifies a private snapshot of its named volume.
+The helper has no network or printer devices and mounts the volume read only.
+SQLite databases use the online backup API; logs are omitted. The snapshot
+contains private configuration and must remain private. No container is
+recreated. Perform a separate guarded cutover only during an authorized
+maintenance window with the printer disconnected and auto-connect disabled;
+verify plugin discovery and serial logging before reconnecting under separate
+authorization.
+
 ## Upgrading an existing supervisor
 
 For an installed supervisor whose previous plan is deployed or rejected,

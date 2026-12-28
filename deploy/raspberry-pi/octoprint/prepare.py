@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Prepare a private OctoPrint volume snapshot and rollback image. Never restart it."""
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def stream_snapshot(root, output):
+    """Run in an isolated helper with the live volume mounted read-only."""
+    manifest = {}
+    with tempfile.TemporaryDirectory() as temporary, tarfile.open(
+        fileobj=output, mode="w|gz"
+    ) as archive:
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            base = Path(directory)
+            dirs[:] = sorted(d for d in dirs if d != "logs")
+            if any((base / d).is_symlink() for d in dirs):
+                raise ValueError("Snapshot contains a directory symlink")
+            for name in sorted(files):
+                path = base / name
+                relative = path.relative_to(root).as_posix()
+                if path.is_symlink() or not path.is_file() or relative == "backup-manifest.json":
+                    raise ValueError("Snapshot contains an unsupported file")
+                if name.endswith(".log") or (
+                    name.endswith(("-wal", "-shm")) and Path(str(path)[:-4]).exists()
+                ):
+                    continue
+                before = path.stat()
+                with path.open("rb") as f:
+                    sqlite = f.read(16) == b"SQLite format 3\0"
+                source = path
+                if sqlite:
+                    source = Path(temporary) / "snapshot.sqlite"
+                    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as original:
+                        with sqlite3.connect(source) as copy:
+                            original.backup(copy)
+                            if copy.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                                raise ValueError("SQLite integrity check failed")
+                manifest[relative] = digest(source)
+                info = archive.gettarinfo(str(source), arcname=relative)
+                info.mode = before.st_mode & 0o777
+                info.uid, info.gid = before.st_uid, before.st_gid
+                with source.open("rb") as f:
+                    archive.addfile(info, f)
+                if not sqlite:
+                    after = path.stat()
+                    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                        raise ValueError("Volume file changed during snapshot")
+        data = json.dumps(manifest, sort_keys=True).encode()
+        info = tarfile.TarInfo("backup-manifest.json")
+        info.size, info.mode = len(data), 0o600
+        archive.addfile(info, io.BytesIO(data))
+
+
+def docker(*args):
+    return subprocess.run(["docker", *args], capture_output=True, check=True).stdout
+
+
+def verify(path):
+    with tarfile.open(path, "r:gz") as archive:
+        manifest = json.load(archive.extractfile("backup-manifest.json"))
+        if not manifest:
+            raise ValueError("Empty snapshot")
+        for name, expected in manifest.items():
+            with archive.extractfile(name) as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+                    raise ValueError("Snapshot checksum mismatch")
+
+
+def prepare(revision):
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Full candidate revision required")
+    candidate = "neptune-octoprint:candidate-" + revision[:7]
+    image = json.loads(docker("image", "inspect", candidate))[0]
+    if (image["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") != revision:
+        raise ValueError("Candidate revision mismatch")
+    running = json.loads(docker("inspect", "neptune-octoprint"))[0]
+    mounts = [m for m in running["Mounts"] if m["Destination"] == "/octoprint"]
+    if len(mounts) != 1 or mounts[0]["Type"] != "volume":
+        raise ValueError("Expected one named OctoPrint data volume")
+    volume = mounts[0]["Name"]
+    rollback = "neptune-octoprint:rollback-" + revision[:12]
+    docker("image", "tag", running["Image"], rollback)
+    base = Path.home() / ".local/state/neptune-octoprint/backups"
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if base.stat().st_mode & 0o077:
+        raise ValueError("Backup directory must be private")
+    folder = Path(tempfile.mkdtemp(prefix=revision[:12] + "-", dir=base))
+    backup = folder / "octoprint.tar.gz"
+    with backup.open("xb") as out:
+        subprocess.run(
+            ["docker", "run", "--rm", "-i", "--network", "none", "--read-only",
+             "--tmpfs", "/tmp:rw,size=512m", "-v", volume + ":/source:ro",
+             "--entrypoint", "python", running["Image"], "-", "--stream", "/source"],
+            input=Path(__file__).read_bytes(), stdout=out, stderr=subprocess.PIPE, check=True
+        )
+    verify(backup)
+    record = {"revision": revision, "candidate_image": image["Id"],
+              "rollback_image": running["Image"], "rollback_tag": rollback,
+              "volume": volume, "backup_sha256": digest(backup)}
+    (folder / "manifest.json").write_text(json.dumps(record, indent=2))
+    print("OctoPrint backup verified; no activation performed:", folder)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stream", type=Path)
+    parser.add_argument("--prepare")
+    args = parser.parse_args()
+    if args.stream:
+        stream_snapshot(args.stream.resolve(), sys.stdout.buffer)
+    elif args.prepare:
+        prepare(args.prepare)
+    else:
+        parser.error("Specify --prepare with the candidate revision")
