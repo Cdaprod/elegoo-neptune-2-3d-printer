@@ -28,6 +28,19 @@ with urllib.request.urlopen(urllib.request.Request(base + '/api/connection', dat
     print(r.status)
 """
 
+PRECONNECT = """
+import json, os, urllib.request
+base = os.environ['OCTOPRINT_BASE_URL'].rstrip('/')
+h = {'X-Api-Key': os.environ['OCTOPRINT_API_KEY']}
+with urllib.request.urlopen(urllib.request.Request(base + '/api/connection', headers=h),
+                            timeout=10) as r:
+    data = json.load(r)
+options = data.get('options') or {}
+print(json.dumps(data['current']['state'] in ('Offline', 'Closed', 'Error')
+                 and '/dev/ttyUSB-printer' in (options.get('ports') or [])
+                 and 115200 in (options.get('baudrates') or [])))
+"""
+
 ENABLE_AUTO = """
 import json, os, urllib.request
 base = os.environ['OCTOPRINT_BASE_URL'].rstrip('/')
@@ -331,6 +344,9 @@ def reconnect(snapshot, revision):
         raise RuntimeError("Mapping failed; inspect rollback receipt") from None
 
     # Exactly one connection request. A timeout is ambiguous: poll only, never retry.
+    if json.loads(obs_python(PRECONNECT)) is not True:
+        save("connection_preconditions_failed")
+        raise RuntimeError("OctoPrint did not advertise the configured USB port")
     save("connection_requested")
     try:
         obs_python(CONNECT, timeout=30)

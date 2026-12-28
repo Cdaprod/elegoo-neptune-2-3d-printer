@@ -186,7 +186,7 @@ def test_reconnection_requests_are_scoped_and_compile(monkeypatch):
     spec = importlib.util.spec_from_file_location("reconnect", directory / "reconnect.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    for name in ("CONNECT", "ENABLE_AUTO", "TELEMETRY"):
+    for name in ("PRECONNECT", "CONNECT", "ENABLE_AUTO", "TELEMETRY"):
         compile(getattr(module, name), name, "exec")
     assert "'command': 'connect'" in module.CONNECT
     assert "/api/settings" in module.ENABLE_AUTO
