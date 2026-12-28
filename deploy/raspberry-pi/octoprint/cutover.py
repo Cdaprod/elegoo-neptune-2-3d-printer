@@ -92,6 +92,7 @@ def overlay(tag, rollback_volume=None):
         + tag
         + "\n    pull_policy: never\n    devices: !reset []\n"
         "    environment:\n      OCTOPRINT_TRANSPORT: usb\n"
+        '      S6_KEEP_ENV: "1"\n'
         '      OCTOPRINT_MKS_AUTO_CONNECT: "false"\n'
         '      OCTOPRINT_SERIAL_LOG_ENABLED: "true"\n'
     )
@@ -117,7 +118,7 @@ def private_write(path, text):
             os.unlink(tmp)
 
 
-def compose_args(project, root, files, extra):
+def compose_args(project, root, files, extra=None):
     args = [
         "docker",
         "compose",
@@ -128,9 +129,40 @@ def compose_args(project, root, files, extra):
         "--env-file",
         str(root / ".env"),
     ]
-    for f in [*files, str(extra)]:
+    for f in [*files, *([str(extra)] if extra else [])]:
         args.extend(["-f", f])
     return args
+
+
+def base_files(files, live, volume):
+    """Remove only a verified overlay from our previous rollback."""
+    result = []
+    for f in files:
+        path = Path(f).resolve()
+        if path.name == "rollback.yaml" and path.parent.name.startswith("deployment-"):
+            base = (Path.home() / ".local/state/neptune-octoprint/backups").resolve()
+            if not path.is_relative_to(base):
+                raise ValueError("Unexpected rollback overlay location")
+            receipt = json.loads((path.parent / "deployment.json").read_text())
+            if (
+                receipt.get("status") != "rolled_back"
+                or receipt.get("rollback_image") != live["Image"]
+                or receipt.get("rollback_volume") != volume
+            ):
+                raise ValueError("Previous rollback provenance does not match")
+        else:
+            result.append(f)
+    return result
+
+
+def usb_absent(project, root, files):
+    config = json.loads(run(*compose_args(project, root, files), "config", "--format", "json"))
+    devices = config["services"]["octoprint"].get("devices") or []
+    return (
+        len(devices) == 1
+        and devices[0]["target"] == "/dev/ttyUSB-printer"
+        and not Path(devices[0]["source"]).exists()
+    )
 
 
 def rendered_service(args, expected_image, volume):
@@ -143,6 +175,7 @@ def rendered_service(args, expected_image, volume):
         or len(mounts) != 1
         or config["volumes"][mounts[0]["source"]]["name"] != volume
         or service["environment"].get("OCTOPRINT_TRANSPORT") != "usb"
+        or service["environment"].get("S6_KEEP_ENV") != "1"
         or service["environment"].get("OCTOPRINT_MKS_AUTO_CONNECT") != "false"
         or service["environment"].get("OCTOPRINT_SERIAL_LOG_ENABLED") != "true"
     ):
@@ -212,7 +245,7 @@ def cutover(snapshot, revision):
     if (
         live["Image"] != record["original_image"]
         or not live["State"]["Running"]
-        or len(devices) != 1
+        or len(devices) > 1
         or any(Path(d["PathOnHost"]).exists() for d in devices)
         or not disconnected(read_observatory())
     ):
@@ -240,13 +273,16 @@ def cutover(snapshot, revision):
     files = labels["com.docker.compose.project.config_files"].split(",")
     if not (root / ".env").is_file() or not all(Path(f).is_file() for f in files):
         raise ValueError("Compose configuration missing")
+    files = base_files(files, live, record["volume"])
+    if not usb_absent(project, root, files):
+        raise ValueError("Configured USB device is present or mapping is unexpected")
     env_hash = hashlib.sha256((root / ".env").read_bytes()).digest()
     file_hashes = [digest(Path(f)) for f in files]
     folder = Path(tempfile.mkdtemp(prefix="deployment-", dir=snapshot))
     rollback_volume = "neptune-octoprint-rollback-" + uuid.uuid4().hex
     candidate_file = folder / "candidate.yaml"
     rollback_file = folder / "rollback.yaml"
-    private_write(candidate_file, overlay(tag))
+    private_write(candidate_file, overlay(tag, record["volume"]))
     private_write(rollback_file, overlay(rollback_tag, rollback_volume))
     candidate_args = compose_args(project, root, files, candidate_file)
     rollback_args = compose_args(project, root, files, rollback_file)
@@ -296,6 +332,7 @@ def cutover(snapshot, revision):
     if (
         current["Id"] != live["Id"]
         or any(Path(d["PathOnHost"]).exists() for d in devices)
+        or not usb_absent(project, root, files)
         or not disconnected(read_observatory())
         or hashlib.sha256((root / ".env").read_bytes()).digest() != env_hash
         or [digest(Path(f)) for f in files] != file_hashes

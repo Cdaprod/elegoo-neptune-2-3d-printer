@@ -86,6 +86,8 @@ with urllib.request.urlopen('http://127.0.0.1/', timeout=3) as response:
 print(json.dumps({
     'http': healthy,
     'autoconnect_disabled': c.get('printerConnection', {}).get('autoconnect') is False,
+    'usb_selected': (((c.get('printerConnection') or {}).get('preferred') or {})
+                      .get('parameters') or {}).get('port') == '/dev/ttyUSB-printer'),
     'serial_logging': c.get('plugins', {}).get('serial_connector', {}).get('log') is True,
     'probe_ready': probe.exists(),
     'plugin_discovery': probe.exists() and json.loads(probe.read_text()) is True,
@@ -154,7 +156,7 @@ def qualify(snapshot, revision):
     service = rendered["services"]["octoprint"]
     if service["image"] != tag or service["environment"].get("OCTOPRINT_TRANSPORT") != "usb":
         raise ValueError("Rendered candidate is not the existing USB service")
-    if len(service.get("devices", [])) != 1:
+    if len(service.get("devices", [])) != len(live["HostConfig"].get("Devices") or []):
         raise ValueError("Unexpected printer device mapping")
 
     name = "neptune-cutover-" + uuid.uuid4().hex
@@ -198,6 +200,8 @@ def qualify(snapshot, revision):
             "-e",
             "OCTOPRINT_TRANSPORT=usb",
             "-e",
+            "S6_KEEP_ENV=1",
+            "-e",
             "OCTOPRINT_MKS_AUTO_CONNECT=false",
             "-e",
             "OCTOPRINT_SERIAL_LOG_ENABLED=true",
@@ -216,6 +220,11 @@ def qualify(snapshot, revision):
             time.sleep(2)
         if not checks or not all(checks.values()):
             raise ValueError("Isolated candidate failed startup checks: " + str(checks))
+        logs = subprocess.run(["docker", "logs", name], capture_output=True, check=True)
+        if b"Remote Connection: usb transport; selected=True; autoconnect=False" not in (
+            logs.stdout + logs.stderr
+        ):
+            raise ValueError("Connection initializer did not complete")
     finally:
         if created:
             subprocess.run(["docker", "rm", "-f", name], capture_output=True)
