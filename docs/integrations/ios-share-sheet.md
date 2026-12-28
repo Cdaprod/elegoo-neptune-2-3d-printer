@@ -283,3 +283,36 @@ shell and the sandboxed OpenDrop environment. The receiver diagnostic
 reported `ready: false`; OpenDrop 0.13.0 was present. The guarded unit and
 installed guard matched the checkout. No service was restarted for these
 checks.
+
+### RTL8821AU driver research (2026-12-28)
+
+OWL's [monitor request](https://github.com/seemoo-lab/owl/blob/0ee3263f944ea721c355f826aa90d636d012a512/daemon/netutils.c#L202)
+uses `NL80211_MNTR_FLAG_ACTIVE`. The Pi kernel's
+[nl80211 gate](https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/net/wireless/nl80211.c#L4313)
+requires the wiphy to advertise `NL80211_FEATURE_ACTIVE_MONITOR`. Ordinary
+monitor mode and TX status reporting are separate capabilities. The prior
+supervised attempt on one adapter returned `Operation not supported`; the
+second adapter has not been exercised. Matching chipset names do not prove
+matching hardware revisions or behavior.
+
+| Candidate | Source and maintenance evidence | Assessment |
+| --- | --- | --- |
+| Pi in-tree rtw88 | [Pi 6.18 branch snapshot](https://github.com/raspberrypi/linux/tree/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/net/wireless/realtek/rtw88) includes [RTL8821AU USB ID 0bda:0811](https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/net/wireless/realtek/rtw88/rtw8821au.c). The driver source does not explicitly advertise the active-monitor feature; [hardware registration](https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/net/wireless/realtek/rtw88/main.c#L2132) reports TX status separately. | Maintained in the Pi kernel; observed rejection on the installed combination. Keep production unchanged. |
+| [morrownr/8821au-20210708](https://github.com/morrownr/8821au-20210708) | [Source at 1a81999](https://github.com/morrownr/8821au-20210708/blob/1a819991f5b75e64dfcf922b96a6681f367cbba0/os_dep/linux/ioctl_cfg80211.c#L10153) declares monitor interface types, not the active-monitor feature. README describes ARM64 and community kernel support, and recommends the in-tree driver on newer kernels. | Vendor-derived candidate only; no verified Pi 6.18.50 build or OWL interoperability. A claimed kernel range is not proof of active monitoring. |
+| [kimocoder/8821au](https://github.com/kimocoder/8821au) | [Source at f25c9b0](https://github.com/kimocoder/8821au/blob/f25c9b074abd8b0bf5966227949636aa5089f806/os_dep/linux/ioctl_cfg80211.c#L9479) declares monitor types but no active-monitor feature. Last inspected commit dates to 2020; README targets much older kernels. | No evidence for Pi 6.18.50 or OWL; not a maintained replacement to deploy. |
+| [lwfinger/rtw88](https://github.com/lwfinger/rtw88) | Backport of the same driver family, rather than an independent RTL8821AU implementation. | No demonstrated active-monitor improvement over the in-tree driver. No reason to replace the production module. |
+
+The Pi branch snapshot is source evidence, not a verified build match for
+`6.18.50+rpt-rpi-v8`. The vendor source trees were inspected for explicit
+`NL80211_FEATURE_ACTIVE_MONITOR`, `NL80211_MNTR_FLAG_ACTIVE` and
+`MONITOR_FLAG_ACTIVE` declarations; none were found in their C/header files.
+Absence of those declarations does not establish what every downstream build
+does. No replacement driver was built, installed or tested on the Pi.
+
+[OWL](https://github.com/seemoo-lab/owl) is experimental and archived; its
+documented reference hardware does not establish RTL8821AU interoperability.
+There is no verified drop-in option for either adapter. Retain the current
+production driver and authenticated Share Sheet fallback. Any future hardware
+evaluation should first establish documented OWL support and Pi compatibility
+on an isolated setup; active-monitor support alone would still not establish
+iOS discovery, transfer, or sender authentication.
