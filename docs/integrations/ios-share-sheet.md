@@ -249,3 +249,9 @@ inactive, no window configuration or quarantined items, no `awdl0`, and the
 dedicated interface back in managed mode. The Share Sheet health check passed.
 The installed guarded system unit is retained and remains disabled at boot.
 Native discovery and transfers have not yet been verified.
+
+At `8b778e4`, the Pi checkout resolved `transport_ready` to the dedicated
+package both normally and with LilBitDrop's `receiver` preloaded. The same
+check passed under the OpenDrop virtual environment in a transient user unit
+with the receiver's sandbox properties. The installed root guard and unit
+matched the checkout. These checks did not start the radio or receiver.
