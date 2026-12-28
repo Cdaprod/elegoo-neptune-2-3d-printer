@@ -1931,6 +1931,7 @@ def create_app(
                         ) from exc
                     if not (
                         host.get("host_adapter") is True
+                        and host.get("native_resume_interlock_implemented") is True
                         and host.get("automatic_parking") is True
                         and host.get("parking_commissioned") is True
                         and host.get("motherboard_sd") is False
@@ -2932,7 +2933,11 @@ def create_app(
             active = await active_layer_inspection()
             if not active.get("available") or body.get("stage_id") != active.get("stage_id"):
                 raise HTTPException(409, "Exact active inspection job is unavailable")
-            if not active.get("automatic_parking") or not active.get("parking_commissioned"):
+            if (
+                active.get("native_resume_interlock_implemented") is not True
+                or not active.get("automatic_parking")
+                or not active.get("parking_commissioned")
+            ):
                 raise HTTPException(409, "Parking has not been commissioned")
             command = body["command"]
             fields = {"stage_id": active["stage_id"]}

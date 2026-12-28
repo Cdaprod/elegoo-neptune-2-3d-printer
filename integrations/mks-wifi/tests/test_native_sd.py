@@ -294,7 +294,7 @@ def test_octoprint_plugin_uses_owner_and_rejects_unsafe_states(monkeypatch):
     permissions = types.ModuleType("octoprint.access.permissions")
     allowed = {"monitor": True, "control": True}
     permissions.Permissions = types.SimpleNamespace(
-        MONITOR=types.SimpleNamespace(can=lambda: allowed["monitor"]),
+        STATUS=types.SimpleNamespace(can=lambda: allowed["monitor"]),
         CONTROL=types.SimpleNamespace(can=lambda: allowed["control"]),
     )
     flask = types.ModuleType("flask")

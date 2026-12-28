@@ -134,7 +134,7 @@ def install(app, read_auth, archive, backend=None):
             and host.get("parking_commissioned") is True
             and host.get("automatic_parking") is True
             and host.get("motherboard_sd") is False
-            and host.get("native_resume_interlock_implemented") is not False
+            and host.get("native_resume_interlock_implemented") is True
         )
         return {
             "schema_version": 1,
@@ -149,7 +149,7 @@ def install(app, read_auth, archive, backend=None):
                 else "Host adapter unavailable"
                 if not isinstance(host, dict) or host.get("host_adapter") is not True
                 else "Native resume interlock not implemented"
-                if host.get("native_resume_interlock_implemented") is False
+                if host.get("native_resume_interlock_implemented") is not True
                 else "Host parking commissioning unavailable"
             ),
         }

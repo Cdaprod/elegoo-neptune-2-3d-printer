@@ -75,7 +75,7 @@ class NeptuneTerminalPlugin(octoprint.plugin.SimpleApiPlugin):
         return line
 
     def on_api_get(self, request):
-        if not Permissions.MONITOR.can():
+        if not Permissions.STATUS.can():
             flask.abort(403)
         try:
             limit = int(request.args.get("limit", "250"))

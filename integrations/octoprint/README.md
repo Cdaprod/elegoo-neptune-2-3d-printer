@@ -91,3 +91,22 @@ The custom image bundles and installs [Themeify](https://github.com/birkbjo/Octo
 ### Startup plugin recovery
 
 The image builds a local wheelhouse under `/opt/octoprint-plugin-wheels`. The s6 initialization script `/etc/cont-init.d/90-install-octoprint-plugins` installs Remote Connection 0.1.1 and Themeify 1.2.2 using `--no-index`, then verifies both `octoprint.plugin` entry points. This addresses the observed case where packages existed in the built image but were absent in the running container. No plugin download is needed at container startup; installation is idempotent and preserves the `/octoprint` configuration volume. If the startup check fails, inspect `docker compose logs octoprint` for `[neptune-plugins]` lines. Verify with `docker exec neptune-octoprint python3 -m pip list | grep -Ei 'themeify|remote'`. The initialization fix still requires validation on the MacBook.
+# Waveshare review evidence — December 28
+
+The operator supplied ten ordered photos. They show the G-code inspector,
+toolpath legend and view controls, separate gallery variant cards, a single-layer
+view, the incoming queue, the exact Snug executable review, and preflight checks.
+The final photo shows inspection selected with “Host adapter unavailable” and
+the start button disabled. The photos do not show a print starting. The private
+ordered evidence and hashes are retained locally; do not publish the photos.
+
+Read-only production investigation found OctoPrint 2.0.2 returned HTTP 500 for
+the inspection endpoint: `Permissions.MONITOR` is absent in this version.
+The source now uses `Permissions.STATUS` for read access in the inspection,
+terminal and SD plugins. Control permissions remain separate. The installed
+plugin must be rebuilt and qualified before this fix is live.
+
+Scheduled parking remains disabled: the native resume interlock is deliberately
+unimplemented and machine-specific parking is uncommissioned. A successful
+status response does not authorize or commission motion. Observatory requires
+an explicit positive interlock signal before accepting inspection requests.

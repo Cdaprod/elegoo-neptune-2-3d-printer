@@ -316,7 +316,7 @@ class NeptuneSdReadPlugin(
         )
 
     def on_api_get(self, request):
-        if not Permissions.MONITOR.can():
+        if not Permissions.STATUS.can():
             flask.abort(403)
         return flask.jsonify(
             {
@@ -414,7 +414,7 @@ class NeptuneSdReadPlugin(
         permission = (
             Permissions.CONTROL
             if operation in {"select", "initialize"}
-            else Permissions.MONITOR
+            else Permissions.STATUS
         )
         if not permission.can():
             flask.abort(403)

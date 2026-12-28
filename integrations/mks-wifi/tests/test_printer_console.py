@@ -203,7 +203,7 @@ def test_bundled_live_plugin_only_reads_messages_without_modification() -> None:
     octoprint.plugin = plugin_module
     access = types.ModuleType("octoprint.access")
     permissions = types.ModuleType("octoprint.access.permissions")
-    permissions.Permissions = types.SimpleNamespace(MONITOR=types.SimpleNamespace(can=lambda: True))
+    permissions.Permissions = types.SimpleNamespace(STATUS=types.SimpleNamespace(can=lambda: True))
     flask = types.ModuleType("flask")
     flask.jsonify = lambda data: data
     flask.abort = lambda status: (_ for _ in ()).throw(ValueError(status))
