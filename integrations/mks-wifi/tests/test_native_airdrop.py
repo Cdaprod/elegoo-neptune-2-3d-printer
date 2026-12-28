@@ -1,10 +1,11 @@
 """Native receiver handoff uses canonical archive only, with no radio or printer."""
+
 import hashlib
 import importlib.util
-from pathlib import Path
 import socket
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import uvicorn

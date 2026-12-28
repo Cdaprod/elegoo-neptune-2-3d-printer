@@ -1,4 +1,5 @@
 """Exercise user-unit rollback without touching systemd or production paths."""
+
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,8 +20,11 @@ def test_user_unit_install_and_rollback(tmp_path, monkeypatch):
     monkeypatch.setattr(manage, "preflight", lambda repo: None)
     monkeypatch.setattr(manage, "health", lambda: None)
     calls = []
-    monkeypatch.setattr(manage, "systemctl",
-                        lambda *args, **kwargs: (calls.append(args), SimpleNamespace(returncode=0))[1])
+    monkeypatch.setattr(
+        manage,
+        "systemctl",
+        lambda *args, **kwargs: (calls.append(args), SimpleNamespace(returncode=0))[1],
+    )
     for name in manage.UNITS:
         (units_dir / name).write_bytes(b"original")
     manage.install(tmp_path, {name: b"candidate" for name in manage.UNITS})

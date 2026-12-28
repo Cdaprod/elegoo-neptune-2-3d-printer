@@ -81,6 +81,40 @@ def verify(path):
                     raise ValueError("Snapshot checksum mismatch")
 
 
+def snapshot_image(running, tag):
+    config = running["Config"]
+    if config.get("Entrypoint") != ["/init"] or config.get("Cmd") or config.get("User"):
+        raise ValueError("Unrecognized OctoPrint image startup configuration")
+    workdir = config.get("WorkingDir") or "/"
+    if not re.fullmatch(r"/[A-Za-z0-9_./-]*", workdir):
+        raise ValueError("Unrecognized working directory")
+    # Container environment can contain credentials. Restore only known image
+    # defaults; Compose supplies private runtime settings at deployment.
+    allowed = {"PATH", "LANG", "PYTHON_VERSION", "PYTHON_SHA256", "octoprint_ref",
+               "PIP_USER", "PYTHONUSERBASE", "CAMERA_DEV"}
+    changes = ["--change", 'ENTRYPOINT ["/init"]', "--change", "WORKDIR " + workdir]
+    for item in config.get("Env", []):
+        key, _, value = item.partition("=")
+        if key in allowed:
+            if not re.fullmatch(r"[A-Za-z0-9_./,:+@%=-]+", value):
+                raise ValueError("Unrecognized image default")
+            changes.extend(["--change", "ENV " + key + "=" + value])
+    export = subprocess.Popen(["docker", "export", running["Id"]], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE)
+    try:
+        result = subprocess.run(["docker", "import", *changes, "-", tag], stdin=export.stdout,
+                                capture_output=True)
+        export.stdout.close()
+        export.stderr.read()
+        export.wait()
+        if result.returncode or export.returncode:
+            raise RuntimeError("Unpaused filesystem export or import failed")
+    finally:
+        if export.poll() is None:
+            export.kill()
+            export.wait()
+
+
 def prepare(revision):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Full candidate revision required")
@@ -94,7 +128,15 @@ def prepare(revision):
         raise ValueError("Expected one named OctoPrint data volume")
     volume = mounts[0]["Name"]
     rollback = "neptune-octoprint:rollback-" + revision[:12]
-    docker("image", "tag", running["Image"], rollback)
+    present = subprocess.run(["docker", "image", "inspect", running["Image"]],
+                             capture_output=True).returncode == 0
+    if present:
+        docker("image", "tag", running["Image"], rollback)
+        rollback_source = "original image"
+    else:
+        # Export excludes mounted volumes and does not pause the controller.
+        snapshot_image(running, rollback)
+        rollback_source = "unpaused filesystem export with sanitized image defaults"
     base = Path.home() / ".local/state/neptune-octoprint/backups"
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     if base.stat().st_mode & 0o077:
@@ -110,7 +152,9 @@ def prepare(revision):
         )
     verify(backup)
     record = {"revision": revision, "candidate_image": image["Id"],
-              "rollback_image": running["Image"], "rollback_tag": rollback,
+              "rollback_image": json.loads(docker("image", "inspect", rollback))[0]["Id"],
+              "original_image": running["Image"], "rollback_source": rollback_source,
+              "rollback_tag": rollback,
               "volume": volume, "backup_sha256": digest(backup)}
     (folder / "manifest.json").write_text(json.dumps(record, indent=2))
     print("OctoPrint backup verified; no activation performed:", folder)

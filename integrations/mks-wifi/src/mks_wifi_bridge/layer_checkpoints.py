@@ -2,8 +2,8 @@
 
 import re
 from dataclasses import dataclass, field
-from io import BytesIO
 from functools import lru_cache
+from io import BytesIO
 
 
 class InspectionUnavailable(ValueError):

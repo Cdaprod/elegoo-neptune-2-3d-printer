@@ -200,10 +200,14 @@ def test_authenticated_api_transfer_to_geometry(tmp_path, monkeypatch):
             raise HTTPException(403)
 
     printer = SimpleNamespace(
-        backend=object(), io_lock=asyncio.Lock(),
-        status_payload=lambda: {"stale": False, "connection": {"connected": True},
-            "data_age_seconds": 0, "telemetry": {"connection_transport": "usb",
-            "printer_state": {"value": "idle"}}},
+        backend=object(),
+        io_lock=asyncio.Lock(),
+        status_payload=lambda: {
+            "stale": False,
+            "connection": {"connected": True},
+            "data_age_seconds": 0,
+            "telemetry": {"connection_transport": "usb", "printer_state": {"value": "idle"}},
+        },
     )
     native_sd_api.install(app, auth, write_auth, printer)
     with TestClient(app) as client:
@@ -218,9 +222,14 @@ def test_authenticated_api_transfer_to_geometry(tmp_path, monkeypatch):
         assert firmware.history == []
         assert client.post("/api/native-sd/refresh", json={}).status_code == 422
         assert firmware.history == []
-        response = client.post("/api/native-sd/refresh", json={
-            "confirmation": "REFRESH NATIVE SD", "attended": True, "printer_idle_confirmed": True
-        })
+        response = client.post(
+            "/api/native-sd/refresh",
+            json={
+                "confirmation": "REFRESH NATIVE SD",
+                "attended": True,
+                "printer_idle_confirmed": True,
+            },
+        )
         assert response.status_code == 200
         assert response.json()["entries"][0]["name"] == "PART.GCO"
         sent = list(firmware.history)

@@ -3026,9 +3026,8 @@ def create_app(
                 if (
                     selected.get("origin") != "local"
                     or selected.get("path") != verified["path"]
-                    or str(job.get("state", "")).lower() not in (
-                        {"printing", "paused"} if operation == "cancel" else {required}
-                    )
+                    or str(job.get("state", "")).lower()
+                    not in ({"printing", "paused"} if operation == "cancel" else {required})
                 ):
                     raise HTTPException(409, "The active OctoPrint job changed; inspect again.")
             last_sent = app.state.octoprint_command_last_accepted_at.get(operation)
