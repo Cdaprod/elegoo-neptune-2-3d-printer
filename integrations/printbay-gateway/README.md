@@ -203,3 +203,24 @@ produced zero support. The earlier default normal support produced
 122.574 mm³, so the snug result used substantially less material, but its
 support near the model still needs inspection. No profile was installed and
 no candidate was approved for printing.
+
+### Publishing existing candidates for review
+
+The Print Bay gallery groups linked candidates by source SHA-256. Open a job,
+choose Standard, Tree or Snug, and inspect its exact G-code and toolpath colors.
+The inspector shows support volume, estimates and warnings. Sending a selected
+artifact to Print Bay still requires the existing preflight and warning review;
+selection never starts a print. Missing support paths do not establish that a
+bridge is printable.
+
+To prepare the three existing sweep outputs for archive-only publication:
+
+```sh
+python3 integrations/printbay-gateway/archive_sweep.py /path/to/model.stl \
+  --sweep /private/path/existing-sweep
+```
+
+Add `--archive` only to publish through the authenticated archive-only gateway.
+The source hash must match the sweep. This does not slice, stage or print.
+Older sweeps without recorded CLI elapsed time use a labeled filesystem estimate.
+Keep the sweep and its geometry private. Routine intake does not run the sweep.

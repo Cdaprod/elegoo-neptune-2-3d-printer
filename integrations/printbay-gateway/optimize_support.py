@@ -468,6 +468,8 @@ def run(source, root, previews):
                     sum(f.get("support", {}).get("volume", 0) for f in filaments), 3
                 ),
                 "profile_sha256": meta["profile_sha256"],
+                "orca_version": meta["orca_version"],
+                "slice_seconds": meta["slice_seconds"],
                 "metrics": metrics,
                 "state": "review_required",
             }
