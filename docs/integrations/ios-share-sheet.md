@@ -223,3 +223,20 @@ No radio was activated for model intake qualification. Native discovery and
 an iPhone transfer remain unverified. The authenticated Share Sheet and
 local spool adapter were exercised against the same isolated canonical API;
 this does not establish native AirDrop compatibility.
+
+### Guarded qualification checkpoint
+
+At revision `4980e81`, the Pi checkout was fast-forwarded without changing
+tracked local edits. The dedicated-adapter guard and OWL binary hash check
+passed. The user units were staged with a disabled configuration; the receiver
+and drain timer remain inactive. The Share Sheet archive-only health check
+passed. The system unit was not installed: the SSH account requires interactive
+sudo authentication. No radio service was started.
+
+Before a supervised native test, the owner must authenticate the privileged
+installation and explicitly acknowledge that OpenDrop cannot authenticate the
+sender as their iPhone. Link-local scope is not identity. If this exposure is
+unacceptable, keep the native receiver disabled and use the authenticated
+Share Sheet bridge. Active monitor support and iOS visibility remain untested;
+stop if OWL reports unsupported capabilities. No fallback to the onboard radio
+or to a guard bypass is permitted.
