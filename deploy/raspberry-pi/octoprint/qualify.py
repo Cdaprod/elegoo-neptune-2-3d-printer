@@ -86,8 +86,8 @@ with urllib.request.urlopen('http://127.0.0.1/', timeout=3) as response:
 print(json.dumps({
     'http': healthy,
     'autoconnect_disabled': c.get('printerConnection', {}).get('autoconnect') is False,
-    'usb_selected': (((c.get('printerConnection') or {}).get('preferred') or {})
-                      .get('parameters') or {}).get('port') == '/dev/ttyUSB-printer'),
+    'usb_selected': ((c.get('printerConnection') or {}).get('preferred') or {})
+                      .get('parameters', {}).get('port') == '/dev/ttyUSB-printer',
     'serial_logging': c.get('plugins', {}).get('serial_connector', {}).get('log') is True,
     'probe_ready': probe.exists(),
     'plugin_discovery': probe.exists() and json.loads(probe.read_text()) is True,

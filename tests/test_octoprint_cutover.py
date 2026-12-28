@@ -153,3 +153,8 @@ def test_cutover_requires_offline_and_removes_usb_mapping(monkeypatch):
     assert 'OCTOPRINT_MKS_AUTO_CONNECT: "false"' in candidate
     assert "octoprint-rollback:/octoprint" in rollback
     assert "name: private-volume" in rollback
+    probe_spec = importlib.util.spec_from_file_location("qualify", directory / "qualify.py")
+    probe = importlib.util.module_from_spec(probe_spec)
+    probe_spec.loader.exec_module(probe)
+    compile(probe.PROBE, "probe", "exec")
+    compile(probe.PROBE_PLUGIN, "probe-plugin", "exec")
