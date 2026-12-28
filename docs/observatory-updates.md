@@ -141,3 +141,12 @@ printer or deployment acceptance:
 The HTTP tests exercise the actual supervisor and Observatory handlers with
 isolated state and a fake printer backend. They verify rejection, candidate
 binding, guarded control dispatch and cached SD reads without serial traffic.
+## Upgrading an existing supervisor
+
+For an installed supervisor whose previous plan is deployed or rejected,
+`python3 deploy/raspberry-pi/update/upgrade.py` compares the four installed
+files. With owner authorization, `--apply` snapshots those files privately,
+restarts only the user supervisor and verifies its authenticated state endpoint.
+On failure it restores the snapshot. `--rollback SNAPSHOT` checks the recorded
+hashes before restoring. This does not approve or deploy an application
+candidate. Retire a completed plan before preparing the next candidate.
