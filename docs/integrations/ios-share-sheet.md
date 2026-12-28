@@ -349,3 +349,71 @@ claiming support. [OpenDrop](https://github.com/seemoo-lab/opendrop#current-limi
 documents missing Bluetooth triggering and peer authentication; OWL is archived.
 Keep the HTTPS fallback and production network unchanged. No drivers or radio
 configuration were changed for this research.
+
+### Modern AirDrop alternatives (2026-12-28)
+
+Direct native reception remains unqualified on this Pi. The target is an
+actual picker entry and a complete iOS 18.7.8 file transfer into the verified
+canonical archive, not just an AWDL peer or an HTTP listener. The following
+are upstream reports, not results reproduced on our equipment:
+
+| Project | Evidence and limitations | Fit |
+| --- | --- | --- |
+| [opendrop-rs](https://github.com/ayourtch-llm/opendrop-rs) | Rust port of OWL/OpenDrop reports iOS 18 → Linux transfers. Its [protocol notes](https://github.com/ayourtch-llm/opendrop-rs/blob/main/docs/airdrop-protocol.md) identify iOS 18.6.2 and chunked/dvzip differences. Uses ordinary monitor mode with frame transmission; no active-monitor requirement in its design. Reports Atheros carl9170 as known good and Realtek 8822BU data TX failure. Large transfers can stall. | Strongest protocol lead for iOS 18; no proof for 18.7.8, RTL8821AU or this Pi. No BLE wake for an idle phone. |
+| [airdropd](https://github.com/alexfrih/airdropd) | Rust receiver built around the same filin/luftlift approach. Claims iOS 18/26/27 support and documents verified Intel AX201 and carl9170, not RTL8821AU. Its link design uses an additional IBSS interface for acknowledgements. | Recent desktop-oriented project; its installer changes network management/firewall/service policy. Review and isolate any future integration; do not run its installer on production. |
+| [Owly](https://github.com/t4t5/owly) / [Omdrop](https://github.com/netmojo-systems/omdrop-plugin) | Newer Linux AWDL and AirDrop stack with a JSON interface and per-transfer acceptance. Supports ordinary monitor based modes on some hardware. [RTL8821AU report](https://github.com/t4t5/owly/issues/93) saw peers but no usable data path and a picker timeout. | Worth tracking for integration, not evidence of success on either ALFA. Its hardware table is not a Pi 6.18 qualification. |
+| [LilBitDrop upstream PoC](https://github.com/matsuo-koya/LilBitDrop) | Separate project from our local ingestion adapter. Reports iPhone iOS 27.2 picker visibility and 0.1–4 MB photo reception on Pi 4B with AR9170/carl9170. Uses opendrop-rs; exact hardware revisions matter. | Strongest Pi-specific report, but different radio, iOS and file types. Not a verified STL/STEP/3MF solution for this installation. |
+
+The archived OWL launcher requests active monitor, whereas newer stacks can
+use ordinary monitor plus other link-layer strategies. This is not proof that
+every ordinary-monitor radio can carry AWDL data. The existing Pi's guarded
+OWL startup was rejected; the separate Owly report is stronger evidence
+against assuming RTL8821AU works, but neither of our adapters has been tested
+with these alternatives. No driver, radio, or service was changed.
+
+Source review at opendrop-rs `dccc798`, airdropd `2279801`, Owly `b611c30`
+and LilBitDrop `578721d`: the [opendrop-rs upload handler](https://github.com/ayourtch-llm/opendrop-rs/blob/dccc798e244363eb92d35e3c52e9a913188dda91/crates/luftlift-rs/src/handlers.rs)
+auto-accepts requests and the [server](https://github.com/ayourtch-llm/opendrop-rs/blob/dccc798e244363eb92d35e3c52e9a913188dda91/crates/luftlift-rs/src/server.rs)
+writes received files. It is not a drop-in replacement for our quarantine
+boundary. [Owly's JSON contract](https://github.com/t4t5/owly/blob/b611c3024924cf9fa20a048dfeaaafd3ce1e39c2/docs/cli-json.md)
+offers per-request decisions and completion events, but its reported RTL
+failure still applies. Airdropd documents an optional confirmation mode;
+none of these claims establishes our required storage limits, sender identity,
+or canonical receipt semantics. Any integration needs a bounded private
+quarantine, fail-closed review and the existing archive-only adapter. Do not
+enable automatic acceptance or run upstream installers on the Pi.
+
+#### Mac-assisted fallback
+
+Apple documents native AirDrop acceptance and automatic acceptance between
+devices on the same Apple Account; some received files land in Downloads
+and some may be handled by their originating app. [Apple's guide](https://support.apple.com/en-by/guide/mac-help/mh35868/mac)
+and [Folder Actions](https://support.apple.com/en-eg/guide/automator/aut7cac58839/2.10/mac/15.0)
+support a Mac gateway design. The local Mac reports macOS 15.7.3; no transfer
+or automation was performed. The native picker would show the **Mac**, not
+an independently discoverable Neptune receiver. This does not meet direct
+native acceptance.
+
+| | Direct Pi | Mac-assisted |
+| --- | --- | --- |
+| Hardware | Separate qualified radio; existing RTL8821AU unproven. | Existing Mac and its native Wi-Fi/Bluetooth; Mac must be awake and reachable. |
+| Reliability / latency | Radio, timing and iOS protocol remain unverified; observed upstream reports are hardware specific. | Apple handles AirDrop; forwarding adds a LAN/SSH hop and needs a logged-in session. Latency has not been measured. |
+| Maintenance / security | Privileged radio service and reverse-engineered protocol; isolate from wlan0, require bounded quarantine and explicit review. | User-session agent and scoped SSH/ingestion credential; macOS folder permissions and partial downloads need handling. Do not forward all Downloads. |
+
+For an optional gateway, use an explicitly opted-in intake folder or reviewed
+selection, wait for stable completed files, and reuse the existing
+`integrations/lilbitdrop/send.py` SSH handoff to the loopback receiver. Require
+an API-mode canonical receipt with matching SHA-256 and no printer actions;
+retain failures for retry, never delete originals on an unverified receipt.
+The existing sender checks hash and `printing` only, so tighten receipt checks
+before unattended forwarding. Keep credentials on their respective hosts,
+use strict SSH host verification, and avoid processing unrelated Downloads.
+No gateway agent has been installed or enabled.
+
+Next: evaluate the modern protocol code and its bounded quarantine interface
+without radio activation first. A direct acceptance test still needs an
+isolated qualified radio and a supervised iPhone transfer of each requested
+format, with canonical receipt and library confirmation. Seek explicit
+authorization before any radio activation. Keep the HTTPS Share Sheet path
+independent and operational. No hardware purchase is justified by these
+reports alone.
