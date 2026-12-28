@@ -180,3 +180,64 @@ def test_gateway_archive_and_candidate_link(tmp_path, monkeypatch):
             ).status_code
             == 422
         )
+
+
+def test_toolpath_inspection_requires_extrusion_not_just_annotations(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    toolpath = importlib.import_module("toolpath")
+    code = tmp_path / "part.gcode"
+    code.write_text(
+        "G90\nM82\nG92 E0\n;TYPE:Outer wall\nG1 X10 E1\n"
+        ";TYPE:Support\nG1 X20 F1000\nM83\nG1 X25 E0.5\n"
+        ";TYPE:Support interface\nG1 X30 E0.5\n"
+        ";TYPE:Internal solid infill\nG1 Z0.2\nG1 X35 E0.5\n"
+    )
+    result = toolpath.inspect(code, continuity=True)
+    assert result["extrusion_moves"] == {
+        "walls": 1,
+        "support": 1,
+        "support_interface": 1,
+        "solid": 1,
+    }
+    assert len(result["layers"]) == 2
+    assert "coarse" in result["note"]
+
+
+def test_gateway_rejects_inconsistent_support_evidence(monkeypatch):
+    import pytest
+
+    from mks_wifi_bridge.gateway_provenance import decode, warnings_for_metadata
+
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    delivery = importlib.import_module("delivery")
+    manifest = {
+        "original_filename": "part.stl",
+        "source_sha256": "a" * 64,
+        "gcode_filename": "part.gcode",
+        "gcode_sha256": "b" * 64,
+        "profiles": {"machine": "Neptune", "process": "Print Bay AutoSupport", "filament": "PLA"},
+        "profile_sha256": "c" * 64,
+        "orca_version": "2.5",
+        "slice_seconds": 1,
+        "estimates": {},
+        "warnings": ["Review support coverage"],
+        "support": {
+            "version": "1",
+            "selected": "Print Bay AutoSupport",
+            "generated": True,
+            "standard_hash": "d" * 64,
+            "autosupport_hash": "c" * 64,
+            "original_warnings": [],
+            "standard_estimates": {},
+            "path_counts": {"support": 2, "support_interface": 1},
+            "orca_support_mm3": 1.2,
+            "verification": "support_paths_review_required",
+        },
+    }
+    assert decode(delivery.slice_uri(manifest), "b" * 64)["support"]["generated"]
+    assert warnings_for_metadata({"gateway_slice_claims": [dict(manifest, warnings=[])]})
+    manifest["support"]["path_counts"] = {"walls": 3}
+    with pytest.raises(ValueError, match="Inconsistent"):
+        decode(delivery.slice_uri(manifest), "b" * 64)

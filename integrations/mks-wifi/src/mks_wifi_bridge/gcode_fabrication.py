@@ -23,12 +23,12 @@ MAX_SOURCE_BYTES = 50 * 1024 * 1024
 MAX_SOURCE_LINES = 1_500_000
 MAX_SEGMENTS = 350_000
 MAX_CACHE_BYTES = 80 * 1024 * 1024
-CACHE_VERSION = "filament-v4-connected"
+CACHE_VERSION = "filament-v5-features"
 COMMAND = re.compile(r"^\s*(?:N\d+\s*)?([GMT])\s*(\d+)", re.I)
 NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 PARAMETER = re.compile(r"([XYZEIFJR])\s*(" + NUMBER + r")", re.I)
 WIDTH = re.compile(r"^;\s*(?:line_width|extrusion_width)\s*=\s*(" + NUMBER + r")", re.I)
-COLORS = ("#9db5c6", "#618eac", "#dfb57e", "#cbd9e2")
+COLORS = ("#9db5c6", "#618eac", "#dfb57e", "#cbd9e2", "#f28a60", "#e8ce67", "#ab91df")
 
 
 class ModelPreviewError(ValueError):
@@ -40,11 +40,15 @@ def _feature(comment: str, current: int) -> int:
     if not value.startswith(("TYPE:", "FEATURE:")):
         return current
     if "SUPPORT" in value:
-        return 2
-    if "INFILL" in value or "FILL" in value:
-        return 1
+        return 5 if "INTERFACE" in value else 2
+    if "BRIDGE" in value:
+        return 4
+    if "OVERHANG" in value:
+        return 6
     if any(tag in value for tag in ("SKIN", "TOP", "BOTTOM", "SOLID")):
         return 3
+    if "INFILL" in value or "FILL" in value:
+        return 1
     return 0
 
 

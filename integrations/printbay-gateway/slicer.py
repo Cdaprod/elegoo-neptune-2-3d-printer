@@ -1,5 +1,6 @@
 """Run the installed Orca CLI with isolated settings and output directories."""
 
+import json
 import re
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from profiles import PROCESS_VERSION, fingerprint, resolve, write_settings
+from toolpath import inspect
 
 ORCA = Path("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer")
 MESH = {".stl", ".obj", ".3mf"}
@@ -53,7 +55,7 @@ def estimates(path):
     return found
 
 
-def slice_with_profile(source, job_dir, profile, timeout):
+def slice_with_profile(source, job_dir, profile, timeout, statistics=True):
     job_dir.mkdir(parents=True, exist_ok=True)
     presets = resolve(process_profile=profile)
     settings = write_settings(presets, job_dir)
@@ -89,8 +91,10 @@ def slice_with_profile(source, job_dir, profile, timeout):
         str(job_dir / "orca-debug.log"),
         "--outputdir",
         str(out),
-        str(source),
     ]
+    if statistics:
+        command.append("--export-statistics")
+    command.append(str(source))
     import time
 
     started = time.monotonic()
@@ -98,18 +102,27 @@ def slice_with_profile(source, job_dir, profile, timeout):
         result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
     debug = job_dir / "orca-debug.log"
     warnings = []
+    critical = []
     if debug.exists():
         for line in debug.read_text(errors="replace").splitlines():
             if "found NON_CRITICAL slicing warnings:" in line:
                 warnings.append(
                     line.split("found NON_CRITICAL slicing warnings:", 1)[1].strip()[:240]
                 )
+            elif "found slicing warnings:" in line:
+                message = line.split("found slicing warnings:", 1)[1].strip()[:240]
+                warnings.append(message)
+                critical.append(message)
     if result.returncode:
         raise ValueError(
             "Orca slicing failed (exit "
             + str(result.returncode)
             + ")"
-            + (": " + "; ".join(warnings[:4]) if warnings else "; check the Orca model and presets")
+            + (
+                ": " + "; ".join((critical or warnings)[:4])
+                if warnings
+                else "; check the Orca model and presets"
+            )
         )
     files = list(out.rglob("*.gcode"))
     if len(files) != 1 or files[0].stat().st_size < 100:
@@ -117,6 +130,13 @@ def slice_with_profile(source, job_dir, profile, timeout):
     with files[0].open(errors="replace") as stream:
         if not any(re.match(r"^G[01]\s+.*\bE[-+\d.]", line) for line in stream):
             raise ValueError("Orca output contains no extrusion moves")
+    stats_files = list(out.glob("*.statistics.json"))
+    stats = json.loads(stats_files[0].read_text()).get("summary", {}) if stats_files else {}
+    volume = (
+        sum(float(f.get("support", {}).get("volume", 0)) for f in stats.get("filaments", []))
+        if stats.get("filaments")
+        else None
+    )
     return files[0], {
         "profiles": {k: {"name": v["name"], "chain": v["chain"]} for k, v in presets.items()},
         "profile_sha256": fingerprint(presets),
@@ -124,6 +144,7 @@ def slice_with_profile(source, job_dir, profile, timeout):
         "slice_seconds": round(time.monotonic() - started, 3),
         "estimates": estimates(files[0]),
         "warnings": warnings[:4],
+        "orca_support_mm3": volume,
     }
 
 
@@ -141,19 +162,39 @@ def slice_file(source, job_dir, timeout=900):
         shutil.copyfile(standard, job_dir / "standard-review.gcode")
     standard_hash = first["profile_sha256"]
     auto_hash = fingerprint(resolve(process_profile="Print Bay AutoSupport"))
-    with selected.open(errors="replace") as stream:
-        generated = any(
-            re.search(r"^;\s*(?:TYPE:|FEATURE:)\s*Support", line, re.I) for line in stream
+    counts = inspect(selected)["extrusion_moves"]
+    path_support = counts.get("support", 0) + counts.get("support_interface", 0) > 0
+    volume = details.pop("orca_support_mm3", None)
+    generated = path_support and volume is not None and volume > 0
+    if volume is None:
+        details["warnings"].append("Orca support statistics are unavailable; review the toolpaths.")
+    if volume is not None and path_support != (volume > 0):
+        details["warnings"].append(
+            "Orca support statistics disagree with G-code extrusion annotations."
         )
     if retry and not generated:
         details["warnings"].append(
             "AutoSupport produced no support paths; inspect the original floating regions "
             "before printing."
         )
+    elif retry:
+        details["warnings"].append(
+            "Support paths were generated; inspect their coverage before printing."
+        )
+    # Keep the operator action even if Orca emitted several diagnostics.
+    if len(details["warnings"]) > 4:
+        details["warnings"] = details["warnings"][:3] + details["warnings"][-1:]
     details["support"] = {
         "version": PROCESS_VERSION,
         "selected": "Print Bay AutoSupport" if retry else "Print Bay Standard",
         "generated": generated,
+        "path_counts": counts,
+        "orca_support_mm3": volume,
+        "verification": "support_paths_review_required"
+        if retry and generated
+        else "no_support_paths_review_required"
+        if retry
+        else "not_requested",
         "standard_hash": standard_hash,
         "autosupport_hash": auto_hash,
         "original_warnings": first["warnings"],

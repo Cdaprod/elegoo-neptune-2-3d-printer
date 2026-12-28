@@ -226,6 +226,8 @@
     if(job.support){
      line('Support strategy',job.support.selected+' · '+(job.support.generated?'support paths generated':'no support paths detected'));
      line('Profile version',job.support.version+' · '+job.support.standard_hash.slice(0,12)+' / '+job.support.autosupport_hash.slice(0,12));
+     if(job.support.verification)line('Support verification',job.support.verification.replaceAll('_',' '));
+     for(const [kind,count] of Object.entries(job.support.path_counts||{}))line('Extrusion moves · '+kind.replaceAll('_',' '),count);
      for(const warning of job.support.original_warnings)line('Standard warning',warning);
      for(const [kind,value] of Object.entries(job.support.standard_estimates))line('Standard '+kind.replaceAll('_',' '),value);
     }
@@ -771,7 +773,10 @@
   const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});text('inspector-status','Sent to Incoming Print Jobs in Print Bay.');
  }catch(error){text('inspector-status',error.message);}});
 
- const updateGeometryPresentation=()=>inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);
+ const updateGeometryPresentation=()=>{
+  inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);
+  text('geometry-layer-status',$('model-viewer-host').dataset.viewerLayer?'Layer '+$('model-viewer-host').dataset.viewerLayer:'');
+ };
  $('geometry-mode').addEventListener('change',updateGeometryPresentation);$('geometry-range').addEventListener('input',updateGeometryPresentation);
  let nativeTransfer=null;
  $("retrieve-sd").addEventListener("click",async()=>{

@@ -9,14 +9,15 @@ SHA = re.compile(r"[a-f0-9]{64}")
 
 
 def warnings_for_metadata(metadata):
-    return list(
-        dict.fromkeys(
-            w
-            for claim in metadata.get("gateway_slice_claims", [])
-            for w in claim.get("warnings", [])
-            if isinstance(w, str)
-        )
-    )
+    warnings = []
+    for claim in metadata.get("gateway_slice_claims", []):
+        warnings.extend(w for w in claim.get("warnings", []) if isinstance(w, str))
+        support = claim.get("support") or {}
+        if support.get("verification") == "no_support_paths_review_required":
+            warnings.append("No support paths were verified; inspect floating regions.")
+        elif support.get("verification") == "support_paths_review_required":
+            warnings.append("Inspect generated support coverage before printing.")
+    return list(dict.fromkeys(warnings))
 
 
 def decode(uri, executable):
@@ -55,8 +56,7 @@ def decode(uri, executable):
     support = data.get("support")
     if support is not None and (
         not isinstance(support, dict)
-        or set(support)
-        != {
+        or not {
             "version",
             "selected",
             "generated",
@@ -65,6 +65,60 @@ def decode(uri, executable):
             "original_warnings",
             "standard_estimates",
         }
+        <= set(support)
+        or set(support)
+        - {
+            "version",
+            "selected",
+            "generated",
+            "standard_hash",
+            "autosupport_hash",
+            "original_warnings",
+            "standard_estimates",
+            "path_counts",
+            "verification",
+            "orca_support_mm3",
+        }
+        or (
+            "path_counts" in support
+            and (
+                not isinstance(support["path_counts"], dict)
+                or any(
+                    k
+                    not in {
+                        "walls",
+                        "infill",
+                        "support",
+                        "solid",
+                        "bridge",
+                        "support_interface",
+                        "overhang",
+                        "other",
+                    }
+                    or type(v) is not int
+                    or not 0 <= v <= 1_500_000
+                    for k, v in support["path_counts"].items()
+                )
+            )
+        )
+        or (
+            "verification" in support
+            and support["verification"]
+            not in (
+                "not_requested",
+                "support_paths_review_required",
+                "no_support_paths_review_required",
+            )
+        )
+        or (
+            "orca_support_mm3" in support
+            and support["orca_support_mm3"] is not None
+            and (
+                type(support["orca_support_mm3"]) not in (int, float)
+                or not 0 <= support["orca_support_mm3"] <= 1e9
+            )
+        )
+        or not isinstance(support["selected"], str)
         or support["selected"] not in {"Print Bay Standard", "Print Bay AutoSupport"}
         or support["version"] != "1"
         or type(support["generated"]) is not bool
@@ -88,6 +142,19 @@ def decode(uri, executable):
         ]
     ):
         raise ValueError("Invalid gateway support strategy")
+    if (
+        support
+        and "path_counts" in support
+        and support["generated"]
+        != bool(
+            (
+                support["path_counts"].get("support", 0)
+                + support["path_counts"].get("support_interface", 0)
+            )
+            and ("orca_support_mm3" not in support or (support["orca_support_mm3"] or 0) > 0)
+        )
+    ):
+        raise ValueError("Inconsistent gateway support evidence")
     if any(
         not isinstance(data[k], str) or not SHA.fullmatch(data[k])
         for k in ("source_sha256", "gcode_sha256", "profile_sha256")
@@ -236,7 +303,7 @@ def jobs(archive, query="", limit=100):
                         "warnings": claim.get("warnings", []),
                         "support": claim.get("support"),
                         "state": "archived_review_required"
-                        if claim.get("warnings")
+                        if warnings_for_metadata({"gateway_slice_claims": [claim]})
                         else "archived_for_review",
                     }
                 )

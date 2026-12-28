@@ -160,3 +160,18 @@ def test_closed_perimeters_and_travel_gaps_survive_simplification():
         spans = model["segments"][run["start"] : run["start"] + run["count"]]
         assert spans[0][:3] == spans[-1][3:6]
         assert all(a[3:6] == b[:3] for a, b in zip(spans, spans[1:], strict=False))
+
+
+def test_feature_colors_distinguish_support_bridges_and_solid_infill() -> None:
+    from mks_wifi_bridge.gcode_fabrication import _feature
+
+    tags = [
+        "Outer wall",
+        "Sparse infill",
+        "Support",
+        "Internal solid infill",
+        "Bridge",
+        "Support interface",
+        "Overhang wall",
+    ]
+    assert [_feature("TYPE:" + tag, 0) for tag in tags] == list(range(7))

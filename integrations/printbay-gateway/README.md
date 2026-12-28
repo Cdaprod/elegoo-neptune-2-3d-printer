@@ -103,3 +103,55 @@ DevTools pipe without retaining a Playwright driver process. Geometry work is
 limited to two concurrent jobs even after a client disconnects; closing an
 inspector aborts its fetch and disposes its WebGL context. A busy renderer
 reports an actionable retry response.
+
+## Support qualification and toolpath inspection
+
+A vanished floating-region warning is not evidence that support was deposited.
+The worker counts positive XY extrusion moves by Orca feature annotation and
+cross-checks the support volume from Orca's `--export-statistics` output.
+Missing or contradictory evidence requires review. An automatic support retry
+always requires operator review, even when paths exist; it does not establish
+coverage or grant print authority. Source orientation, scale and presets are
+preserved. The gallery's toolpath view colors walls, infill, solid, bridges,
+supports, support interfaces and overhangs separately. Single layer mode clips
+the reconstructed paths to one layer.
+
+Run the isolated diagnostic on a local STL (it never contacts the printer):
+
+```sh
+python3 integrations/printbay-gateway/qualify_support.py /path/to/model.stl --output /private/path/new-report
+```
+
+The new directory contains the generated G-code, resolved settings, Orca logs
+and `qualification.json`. Keep it private: these files can contain model
+geometry and local paths. The report includes a connected cantilever positive
+control, standard/tree/normal comparisons, applied G-code settings, feature
+counts and layer proximity samples. The proximity grid is approximate and
+cannot establish structural continuity or safe support coverage. Omitting
+`--output` deletes the temporary outputs after printing the summary.
+
+### December 28 qualification, OrcaSlicer 2.5.0-rc
+
+The positive control produced 20,485 tree support moves and 118 interface moves
+(552.025 mm³ reported support volume); normal support produced 1,420 and 172
+respectively. Standard reported zero. The operator's label produced zero tree
+support or interface moves and zero reported support volume, despite the
+warning disappearing. Its standard and tree estimates were both 3m45s and
+0.20 g. Normal support produced 990 support and 370 interface moves
+(122.574 mm³); its estimates were 6m03s and 0.35 g. These are slicer estimates,
+not physical measurements.
+
+The emitted settings confirmed tree support was enabled. Disabling small
+overhang filtering, reducing XY clearance from 0.35 to 0.15 mm, or changing
+the threshold to 15° individually still produced no tree paths. Arachne
+changed wall segmentation but retained the floating-region warning; reducing
+its minimum feature size to 10% did not resolve it. Classic thin-wall detection
+failed with Orca reporting empty layers between Z 4.8 and 5.4 mm.
+
+At Z 5.0 and 5.2 mm the standard/tree output had six wall moves per layer.
+At Z 5.4 mm it had 13 wall, 22 overhang and nine infill moves. The coarse
+prior-layer check flagged overhang samples there; normal supports added paths
+near those layers but still left some samples without nearby prior-layer paths.
+This does not prove the snap bridges are printable or that normal supports
+cover every region. Compare individual layers in the viewer and inspect the
+source model before approving a print. No physical print was performed.

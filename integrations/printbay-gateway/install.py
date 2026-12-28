@@ -17,7 +17,14 @@ LABEL = "com.cdaprod.printbay-gateway"
 WATCH_LABEL = "com.cdaprod.printbay-intake"
 PLIST = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
 WATCH_PLIST = PLIST.parent / (WATCH_LABEL + ".plist")
-FILES = ("gateway.py", "profiles.py", "slicer.py", "delivery.py", "keychain.py")
+FILES = (
+    "gateway.py",
+    "profiles.py",
+    "slicer.py",
+    "toolpath.py",
+    "delivery.py",
+    "keychain.py",
+)
 
 
 def launchctl(*args, check=True):
@@ -49,7 +56,9 @@ def main():
             raise SystemExit("Existing LaunchAgent is not the managed gateway")
         launchctl("bootout", domain + "/" + LABEL, check=False)
         app = STATE / "app"
-        previous = {name: (app / name).read_bytes() for name in FILES}
+        previous = {
+            name: (app / name).read_bytes() if (app / name).exists() else None for name in FILES
+        }
         try:
             for name in FILES:
                 temp = app / (name + ".new")
@@ -58,7 +67,10 @@ def main():
             launchctl("bootstrap", domain, str(PLIST))
         except Exception:
             for name, data in previous.items():
-                (app / name).write_bytes(data)
+                if data is None:
+                    (app / name).unlink(missing_ok=True)
+                else:
+                    (app / name).write_bytes(data)
             launchctl("bootstrap", domain, str(PLIST), check=False)
             raise
         print("Updated managed worker; intake helper and job data preserved")

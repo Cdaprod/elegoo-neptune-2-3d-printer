@@ -29,6 +29,27 @@ PROCESS_PROFILES = {
         "support_object_xy_distance": "0.35",
     },
 }
+DIAGNOSTIC_PROFILES = {
+    "Print Bay NormalSupport": {
+        **PROCESS_PROFILES["Print Bay AutoSupport"],
+        "support_type": "normal(auto)",
+    },
+    "Diagnostic Arachne": {"wall_generator": "arachne"},
+    "Diagnostic ThinWall": {"wall_generator": "classic", "detect_thin_wall": "1"},
+    "Diagnostic TreeSmallOverhang": {
+        **PROCESS_PROFILES["Print Bay AutoSupport"],
+        "support_remove_small_overhang": "0",
+    },
+    "Diagnostic TreeClearance": {
+        **PROCESS_PROFILES["Print Bay AutoSupport"],
+        "support_object_xy_distance": "0.15",
+    },
+    "Diagnostic TreeThreshold": {
+        **PROCESS_PROFILES["Print Bay AutoSupport"],
+        "support_threshold_angle": "15",
+    },
+    "Diagnostic ArachneMin": {"wall_generator": "arachne", "min_feature_size": "10%"},
+}
 
 
 def resolve(root=ROOT, names=NAMES, process_profile="Print Bay Standard"):
@@ -64,9 +85,12 @@ def resolve(root=ROOT, names=NAMES, process_profile="Print Bay Standard"):
         merged.pop("inherits", None)
         merged["name"] = name
         if kind == "process":
-            if process_profile not in PROCESS_PROFILES:
+            if (
+                process_profile not in PROCESS_PROFILES
+                and process_profile not in DIAGNOSTIC_PROFILES
+            ):
                 raise ValueError("Unknown Print Bay process profile")
-            overrides = PROCESS_PROFILES[process_profile]
+            overrides = {**PROCESS_PROFILES, **DIAGNOSTIC_PROFILES}[process_profile]
             if process_profile in user_keys:
                 installed = index[process_profile]
                 if installed.get("inherits") != name:

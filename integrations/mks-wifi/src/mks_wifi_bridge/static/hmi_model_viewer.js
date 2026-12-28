@@ -2,10 +2,10 @@
 import * as THREE from "/static/vendor/three.module.js";
 import { OrbitControls } from "/static/vendor/OrbitControls.js";
 
-const MATERIALS = [0xa6bdcc, 0x6899b7, 0xd8a76c, 0xd0e1e8];
+const MATERIALS = [0x9db5c6, 0x618eac, 0xdfb57e, 0xcbd9e2, 0xf28a60, 0xe8ce67, 0xab91df];
 
 function connectedGeometry(model, center) {
-  const buckets=Array.from({length:4},()=>({positions:[],indices:[]}));
+  const buckets=Array.from({length:MATERIALS.length},()=>({positions:[],indices:[]}));
   for(const run of model.path_ranges){
     const spans=model.segments.slice(run.start,run.start+run.count);
     if(!spans.length)continue;
@@ -111,7 +111,7 @@ export function mountViewer(host, model) {
       const mesh=new THREE.Mesh(geometry,material);mesh.frustumCulled=false;scene.add(mesh);meshes.push(mesh);
     });
   }else{
-  const groups = [[],[],[],[]];
+  const groups = MATERIALS.map(()=>[]);
   for (const segment of segments) {
     const category = segment[7];
     if (Number.isInteger(category) && category>=0 && category<groups.length) groups[category].push(segment);
@@ -147,14 +147,24 @@ export function mountViewer(host, model) {
   const pathPositions=new Float32Array(segments.length*6);
   segments.forEach((s,i)=>{pathPositions.set([s[0]-center[0],s[2]-center[2],-(s[1]-center[1]),s[3]-center[0],s[5]-center[2],-(s[4]-center[1])],i*6);});
   const pathGeometry=new THREE.BufferGeometry();pathGeometry.setAttribute('position',new THREE.BufferAttribute(pathPositions,3));
-  const paths=new THREE.LineSegments(pathGeometry,new THREE.LineBasicMaterial({color:0x6cdbed}));paths.visible=false;scene.add(paths);
+  const pathColors=new Float32Array(segments.length*6), palette=MATERIALS.map(c=>new THREE.Color(c));
+  segments.forEach((s,i)=>{const c=palette[s[7]]||palette[0];pathColors.set([c.r,c.g,c.b,c.r,c.g,c.b],i*6);});
+  pathGeometry.setAttribute('color',new THREE.BufferAttribute(pathColors,3));
+  const paths=new THREE.LineSegments(pathGeometry,new THREE.LineBasicMaterial({vertexColors:true}));paths.visible=false;scene.add(paths);
   const section=new THREE.Plane(new THREE.Vector3(0,-1,0),0);
+  const bottom=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+  const layerZ=[...new Set(segments.filter(s=>Math.abs(s[2]-s[5])<.001).map(s=>s[2]))].sort((a,b)=>a-b);
   function setPresentation(mode='shaded',fraction=1){
     if(surface)mode='shaded';fraction=Math.max(0,Math.min(1,Number(fraction)||0));
     const toolpath=mode==='toolpath';for(const mesh of meshes)mesh.visible=!toolpath;
     paths.visible=toolpath;pathGeometry.setDrawRange(0,Math.max(0,Math.round(segments.length*fraction))*2);
     section.constant=lo[2]-center[2]+(hi[2]-lo[2])*fraction;
-    renderer.clippingPlanes=mode==='layers'?[section]:[];
+    if(mode==='singlelayer'&&layerZ.length){
+      const index=Math.min(layerZ.length-1,Math.floor(fraction*layerZ.length));
+      const z=layerZ[index], previous=index?layerZ[index-1]:lo[2]-.2;
+      section.constant=z-center[2]+.001;bottom.constant=-(previous-center[2])+.001;
+      renderer.clippingPlanes=[section,bottom];host.dataset.viewerLayer=String(index+1)+' / '+layerZ.length;
+    }else{renderer.clippingPlanes=mode==='layers'?[section]:[];delete host.dataset.viewerLayer;}
     host.dataset.viewerPresentation=mode;host.dataset.viewerRange=String(fraction);invalidate();
   }
 
@@ -263,6 +273,7 @@ export function mountViewer(host, model) {
       delete host.dataset.viewerPipeline;delete host.dataset.viewerDrawCalls;delete host.dataset.viewerTriangles;delete host.dataset.viewerGeometryBytes;delete host.dataset.viewerPixelRatio;delete host.dataset.viewerFraming;
       delete host.dataset.viewerFrames;
       delete host.dataset.viewerStatus;delete host.dataset.viewerPresentation;delete host.dataset.viewerRange;
+      delete host.dataset.viewerLayer;
     }
   };
 }
