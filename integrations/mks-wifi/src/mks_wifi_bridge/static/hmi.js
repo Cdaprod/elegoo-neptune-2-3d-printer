@@ -128,6 +128,8 @@
    inspectorEpoch++;
    inspectorRequest?.abort();inspectorRequest=null;
    if(inspectorViewer){inspectorViewer.dispose();inspectorViewer=null;}
+   galleryGeometryCache.clear();
+   $("inspector-image").removeAttribute("src");
    $("model-viewer-host").replaceChildren();$("geometry-presentation").hidden=true;
    $("model-viewer-host").hidden=true;
    $("inspector-image").hidden=false;
@@ -221,6 +223,12 @@
     line('Intake',evidenceDate(job.intake_at));line('OrcaSlicer',job.orca_version);
     for(const [kind,name] of Object.entries(job.profiles))line(kind,name);
     for(const [kind,value] of Object.entries(job.estimates))line(kind.replaceAll('_',' '),value);
+    if(job.support){
+     line('Support strategy',job.support.selected+' · '+(job.support.generated?'support paths generated':'no support paths detected'));
+     line('Profile version',job.support.version+' · '+job.support.standard_hash.slice(0,12)+' / '+job.support.autosupport_hash.slice(0,12));
+     for(const warning of job.support.original_warnings)line('Standard warning',warning);
+     for(const [kind,value] of Object.entries(job.support.standard_estimates))line('Standard '+kind.replaceAll('_',' '),value);
+    }
     for(const warning of job.warnings)line('Slicing warning',warning);
     const target=file.sha256===job.gcode.sha256?job.source:job.gcode;
     const link=document.createElement('button');link.type='button';link.textContent=(target===job.gcode?'Inspect generated G-code':'Inspect source model')+' · '+target.filename;
@@ -378,7 +386,7 @@
     file.processing_state==='complete'&&file.executable_count?file.executable_count+' archived executable(s)':'G-code not confirmed',
     'Original preserved',
    ].join(' · ');
-   else if(file.gateway_job)info.textContent='AirDrop · MacBook · OrcaSlicer · '+(file.gateway_job.warnings.length?'Slicing warning · review required':'Archived · review required');
+   else if(file.gateway_job){const job=file.gateway_job;info.textContent=(job.support?.selected||'AirDrop · MacBook · OrcaSlicer')+' · '+(job.estimates.print_time||'')+' · '+(job.estimates.filament_grams||'')+' g · '+(job.warnings.length?'Warning: '+job.warnings.join('; '):'Archived · review required');}
    else if(file.gateway_slices?.length)info.textContent='Gateway slice archived · operator review required';
    else if(file.model_id)info.textContent=(file.artifact_kind==='execution_gcode'?'Executable G-code · ':file.source_project_sha?'3MF body · ':'Unsliced model · ')+(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
    else if(file.artifact_kind)info.textContent=file.artifact_kind.replaceAll('_',' ')+' · '+(file.bytes_available?'Archived':'Not archived');

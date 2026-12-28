@@ -464,6 +464,19 @@ function reviewStage(){
 }
 function resetReviewChecks(){
  for(const checkbox of document.querySelectorAll('[data-review-check]'))checkbox.checked=false;
+ if($('review-gateway-warning-check'))$('review-gateway-warning-check').checked=false;
+}
+function gatewayWarningReview(item,monitoring){
+ let host=$('review-gateway-warning');
+ if(!host){
+  host=document.createElement('label');host.id='review-gateway-warning';host.style.cssText='display:flex;align-items:center;gap:8px;color:#f1c68e;padding:5px;';
+  const check=document.createElement('input');check.type='checkbox';check.id='review-gateway-warning-check';check.style.cssText='width:22px;height:22px;flex:none';
+  check.onchange=()=>paintReview();const description=document.createElement('span');description.id='review-gateway-warning-text';host.append(check,description);$('review-checks').before(host);
+ }
+ const warnings=item.gateway_warnings||[];host.style.display=monitoring||!warnings.length?'none':'flex';
+ $('review-gateway-warning-text').textContent='I reviewed these slicing warnings: '+warnings.join(' · ');
+ $('review-gateway-warning-check').disabled=stageActionInFlight;
+ return !warnings.length||$('review-gateway-warning-check').checked;
 }
 function resetReviewSession(){
  ++reviewDiagnosticGeneration;
@@ -505,7 +518,8 @@ function paintReview(){
  $('review-inspection-status').dataset.state=reviewDiagnosticsPending?'loading':reviewLayerError||reviewCapabilityError?'failed':inspectionReady?'ready':'unavailable';
  $('review-checks').hidden=monitoring;
  const checks=[...document.querySelectorAll('[data-review-check]')];
- const checked=checks.length===4&&checks.every(input=>input.checked);
+ const warningReviewed=gatewayWarningReview(item,monitoring);
+ const checked=checks.length===4&&checks.every(input=>input.checked)&&warningReviewed;
  $('review-monitor').hidden=!monitoring;
  $('review-confirm').hidden=monitoring;
  $('review-back').textContent=monitoring?'Back to queue':'Back to selection';
@@ -586,6 +600,7 @@ async function submitReviewedPrint(){
   }else if(status!=='delivered_octoprint_local')throw Error('Submission no longer eligible for physical start');
   if(!stageRefreshHealthy||!reviewStage()||reviewStage().id!==stageId||reviewStage().sha256!==sha)throw Error('Submission changed before start');
   const started=await postStageAction(stageId,'start',{confirmation:'START '+stageId,
+   ...(item.gateway_warnings?.length&&$('review-gateway-warning-check')?.checked?{gateway_warning_ack:sha}:{}),
    inspection:{enabled,after_layer:afterLayer}});
   if(started.stage_id!==stageId||started.sha256!==sha||started.accepted!==true||started.print_start_requested!==true)throw Error('Start acknowledgement unverified; inspect printer and OctoPrint before retrying');
   reviewStep='monitoring';

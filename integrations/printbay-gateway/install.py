@@ -29,7 +29,14 @@ def main():
     parser.add_argument("--repair", action="store_true")
     parser.add_argument("--update-worker", action="store_true")
     parser.add_argument("--request-downloads", action="store_true")
+    parser.add_argument("--install-process-profiles", action="store_true")
     args = parser.parse_args()
+    if args.install_process_profiles:
+        from profiles import install_process_profiles
+
+        install_process_profiles()
+        print("Print Bay process presets installed without changing existing presets")
+        return
     os.umask(0o077)
     domain = "gui/" + str(os.getuid())
     if args.update_worker:

@@ -11,8 +11,27 @@ NAMES = {
     "filament": "Panchroma PLA Matte - Neptune 2",
 }
 
+# Versioned overrides use Orca 2.5's installed process schema. Everything else
+# is inherited from the operator's existing Neptune process.
+PROCESS_VERSION = "1"
+PROCESS_PROFILES = {
+    "Print Bay Standard": {},
+    "Print Bay AutoSupport": {
+        "enable_support": "1",
+        "support_type": "tree(auto)",
+        "support_style": "default",
+        "support_threshold_angle": "30",
+        "support_on_build_plate_only": "0",
+        "support_top_z_distance": "0.20",
+        "support_bottom_z_distance": "0.20",
+        "support_interface_top_layers": "2",
+        "support_interface_spacing": "0.25",
+        "support_object_xy_distance": "0.35",
+    },
+}
 
-def resolve(root=ROOT, names=NAMES):
+
+def resolve(root=ROOT, names=NAMES, process_profile="Print Bay Standard"):
     result = {}
     for kind, name in names.items():
         index = {}
@@ -44,9 +63,26 @@ def resolve(root=ROOT, names=NAMES):
             merged.update(data)
         merged.pop("inherits", None)
         merged["name"] = name
+        if kind == "process":
+            if process_profile not in PROCESS_PROFILES:
+                raise ValueError("Unknown Print Bay process profile")
+            overrides = PROCESS_PROFILES[process_profile]
+            if process_profile in user_keys:
+                installed = index[process_profile]
+                if installed.get("inherits") != name:
+                    raise ValueError(
+                        "Print Bay profile must inherit the configured Neptune process"
+                    )
+                overrides = {
+                    k: installed[k]
+                    for k in PROCESS_PROFILES["Print Bay AutoSupport"]
+                    if k in installed
+                }
+            merged.update(overrides)
+            merged["name"] = process_profile
         result[kind] = {
-            "name": name,
-            "chain": [n for n, _ in chain],
+            "name": process_profile if kind == "process" else name,
+            "chain": ([process_profile] if kind == "process" else []) + [n for n, _ in chain],
             "settings": merged,
         }
     return result
@@ -55,6 +91,34 @@ def resolve(root=ROOT, names=NAMES):
 def fingerprint(profiles):
     raw = json.dumps(profiles, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(raw).hexdigest()
+
+
+def install_process_profiles(root=ROOT):
+    """Add named Orca user presets without overwriting existing settings."""
+    bases = [
+        p
+        for p in root.glob("user/*/process/*.json")
+        if json.loads(p.read_text()).get("name") == NAMES["process"]
+    ]
+    if len(bases) != 1:
+        raise ValueError("Cannot identify the installed Neptune process directory")
+    version = json.loads(bases[0].read_text()).get("version")
+    for name, overrides in PROCESS_PROFILES.items():
+        path = bases[0].parent / (name + ".json")
+        data = {
+            "name": name,
+            "inherits": NAMES["process"],
+            "from": "User",
+            "version": version,
+            **overrides,
+        }
+        encoded = json.dumps(data, indent=2) + "\n"
+        if path.exists():
+            if json.loads(path.read_text()) != data:
+                raise ValueError("Existing Orca profile differs; preserve and review: " + name)
+        else:
+            with path.open("x") as out:
+                out.write(encoded)
 
 
 def write_settings(profiles, directory):

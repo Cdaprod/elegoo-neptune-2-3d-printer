@@ -66,8 +66,8 @@ export function mountViewer(host, model) {
   scene.add(grid);
 
   // Small previews can supersample; large toolpaths must preserve Pi 4 GPU headroom.
-  const renderer = new THREE.WebGLRenderer({antialias:true, alpha:false, powerPreference:"high-performance"});
-  const dpr = Math.min(1.5, (window.devicePixelRatio || 1) * (segments.length > 20000 ? 1 : segments.length > 6000 ? 1.15 : 1.3));
+  const renderer = new THREE.WebGLRenderer({antialias:false, alpha:false, powerPreference:"low-power"});
+  const dpr = Math.min(1, window.devicePixelRatio || 1);
   renderer.setPixelRatio(dpr);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.domElement.style.width = "100%";

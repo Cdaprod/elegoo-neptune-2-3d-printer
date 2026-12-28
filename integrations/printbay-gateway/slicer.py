@@ -1,11 +1,12 @@
 """Run the installed Orca CLI with isolated settings and output directories."""
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from zipfile import ZipFile
 
-from profiles import fingerprint, resolve, write_settings
+from profiles import PROCESS_VERSION, fingerprint, resolve, write_settings
 
 ORCA = Path("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer")
 MESH = {".stl", ".obj", ".3mf"}
@@ -52,9 +53,9 @@ def estimates(path):
     return found
 
 
-def slice_file(source, job_dir, timeout=900):
-    validate_project(source)
-    presets = resolve()
+def slice_with_profile(source, job_dir, profile, timeout):
+    job_dir.mkdir(parents=True, exist_ok=True)
+    presets = resolve(process_profile=profile)
     settings = write_settings(presets, job_dir)
     banner = subprocess.run(
         [str(ORCA), "--help"], capture_output=True, text=True, timeout=30, check=False
@@ -75,6 +76,10 @@ def slice_file(source, job_dir, timeout=900):
         "--skip-modified-gcodes",
         "--arrange",
         "1",
+        "--allow-rotations=0",
+        "--align-to-y-axis=0",
+        "--orient",
+        "0",
         "--ensure-on-bed",
         "--slice",
         "1",
@@ -109,6 +114,9 @@ def slice_file(source, job_dir, timeout=900):
     files = list(out.rglob("*.gcode"))
     if len(files) != 1 or files[0].stat().st_size < 100:
         raise ValueError("Orca did not produce exactly one nonempty G-code file")
+    with files[0].open(errors="replace") as stream:
+        if not any(re.match(r"^G[01]\s+.*\bE[-+\d.]", line) for line in stream):
+            raise ValueError("Orca output contains no extrusion moves")
     return files[0], {
         "profiles": {k: {"name": v["name"], "chain": v["chain"]} for k, v in presets.items()},
         "profile_sha256": fingerprint(presets),
@@ -117,3 +125,38 @@ def slice_file(source, job_dir, timeout=900):
         "estimates": estimates(files[0]),
         "warnings": warnings[:4],
     }
+
+
+def slice_file(source, job_dir, timeout=900):
+    validate_project(source)
+    standard, first = slice_with_profile(
+        source, job_dir / "standard", "Print Bay Standard", timeout
+    )
+    selected, details = standard, first
+    retry = any(re.search(r"floating|support|overhang", w, re.I) for w in first["warnings"])
+    if retry:
+        selected, details = slice_with_profile(
+            source, job_dir / "autosupport", "Print Bay AutoSupport", timeout
+        )
+        shutil.copyfile(standard, job_dir / "standard-review.gcode")
+    standard_hash = first["profile_sha256"]
+    auto_hash = fingerprint(resolve(process_profile="Print Bay AutoSupport"))
+    with selected.open(errors="replace") as stream:
+        generated = any(
+            re.search(r"^;\s*(?:TYPE:|FEATURE:)\s*Support", line, re.I) for line in stream
+        )
+    if retry and not generated:
+        details["warnings"].append(
+            "AutoSupport produced no support paths; inspect the original floating regions "
+            "before printing."
+        )
+    details["support"] = {
+        "version": PROCESS_VERSION,
+        "selected": "Print Bay AutoSupport" if retry else "Print Bay Standard",
+        "generated": generated,
+        "standard_hash": standard_hash,
+        "autosupport_hash": auto_hash,
+        "original_warnings": first["warnings"],
+        "standard_estimates": first["estimates"],
+    }
+    return selected, details

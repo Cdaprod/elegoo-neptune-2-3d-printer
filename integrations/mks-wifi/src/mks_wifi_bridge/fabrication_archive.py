@@ -1031,10 +1031,11 @@ class FabricationArchive:
             session_join = (
                 "LEFT JOIN print_sessions ps ON ps.id=c.execution_id " if has_sessions else ""
             )
-            return [
+            rows = [
                 dict(row)
                 for row in db.execute(
-                    "SELECT s.*,a.filename,b.baseline_id,p.package_sha,p.plate_id,p.member,"
+                    "SELECT s.*,a.filename,a.metadata AS gateway_metadata,b.baseline_id,"
+                    "p.package_sha,p.plate_id,p.member,"
                     "c.execution_id,h.sha1 AS execution_sha1,"
                     + session_fields
                     + "FROM artifact_stages s "
@@ -1048,6 +1049,13 @@ class FabricationArchive:
                     + "ORDER BY s.created_at DESC,s.id DESC LIMIT 100"
                 )
             ]
+            from .gateway_provenance import warnings_for_metadata
+
+            for row in rows:
+                row["gateway_warnings"] = warnings_for_metadata(
+                    json.loads(row.pop("gateway_metadata"))
+                )
+            return rows
 
     def stage_artifact(
         self, sha, source_execution_id=None, baseline_id=None, package_sha=None, plate_id=None

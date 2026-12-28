@@ -901,7 +901,7 @@ def install(app, read_auth, write_auth, archive):
     from fastapi import Depends, HTTPException, Request
 
     registry = ModelRegistry(archive)
-    preview_slots = asyncio.Semaphore(2)
+    from .preview_jobs import render
 
     @app.get("/api/printbay/jobs", dependencies=[Depends(read_auth)])
     def gateway_jobs(q: str = "", limit: int = 100):
@@ -955,8 +955,7 @@ def install(app, read_auth, write_auth, archive):
 
         try:
             registry.digest(sha)
-            async with preview_slots:
-                return await asyncio.to_thread(EngineeringPreview(archive).geometry, sha)
+            return await render(EngineeringPreview(archive).geometry, sha)
         except (OSError, ValueError) as error:
             raise HTTPException(404, str(error)) from error
 
@@ -968,8 +967,7 @@ def install(app, read_auth, write_auth, archive):
 
         try:
             registry.digest(sha)
-            async with preview_slots:
-                data = await asyncio.to_thread(EngineeringPreview(archive).thumbnail, sha)
+            data = await render(EngineeringPreview(archive).thumbnail, sha)
             return Response(
                 data,
                 media_type="image/png",

@@ -289,12 +289,17 @@ def prepare(root, sha):
         "import mks_wifi_bridge.observatory; import mks_wifi_bridge.print_execution",
         timeout=120,
     )
-    base = (current["Config"].get("Labels") or {}).get("org.opencontainers.image.revision") or source_match
+    base = (current["Config"].get("Labels") or {}).get(
+        "org.opencontainers.image.revision"
+    ) or source_match
     changes = []
     if base and re.fullmatch(r"[0-9a-f]{40}", base):
         try:
-            changes = run("git", "-C", str(root), "log", "-8", "--format=%s",
-                          base + ".." + sha).decode().splitlines()
+            changes = (
+                run("git", "-C", str(root), "log", "-8", "--format=%s", base + ".." + sha)
+                .decode()
+                .splitlines()
+            )
         except RuntimeError:
             pass  # An image revision need not exist in this checkout.
     plan = {
@@ -303,7 +308,10 @@ def prepare(root, sha):
             {"name": "Database and archive backup", "result": "verified"},
             {"name": "Rollback image", "result": "retained"},
             {"name": "Candidate image revision and imports", "result": "verified"},
-            {"name": "Printer idle at preparation", "result": ready["transport"] + " · " + ready["state"]},
+            {
+                "name": "Printer idle at preparation",
+                "result": ready["transport"] + " · " + ready["state"],
+            },
             {"name": "Compose configuration", "result": "validated"},
         ],
         "candidate": sha,
@@ -464,12 +472,13 @@ def public(plan):
         "current_source_match": plan.get("current_source_match"),
         "current_image": plan.get("current_image", "unknown"),
         "target": "neptune-observatory",
-        "approval_available": plan["status"] in ("ready", "deferred") and bool(plan.get("qualification")),
+        "approval_available": plan["status"] in ("ready", "deferred")
+        and bool(plan.get("qualification")),
         "changes": plan.get("changes", ["Change summary not recorded for this candidate"]),
-        "qualification": plan.get("qualification", [
-            {"name": "Preparation evidence", "result": "Not recorded in this plan"}
-        ]),
-
+        "qualification": plan.get(
+            "qualification",
+            [{"name": "Preparation evidence", "result": "Not recorded in this plan"}],
+        ),
     }
 
 
@@ -546,7 +555,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     event(plan, "Candidate rejected by authenticated operator")
                 elif self.path == "/api/approve":
                     if not plan.get("qualification"):
-                        return self.reply(409, {"error": "Candidate qualification evidence is missing"})
+                        return self.reply(
+                            409, {"error": "Candidate qualification evidence is missing"}
+                        )
                     plan["status"] = "deploying"
                     plan["nonce"] = secrets.token_hex(24)
                     event(plan, "Candidate approved by authenticated operator")
@@ -566,15 +577,22 @@ def main():
     p.add_argument("sha")
     sub.add_parser("serve")
     sub.add_parser("retire")
+    supersede = sub.add_parser("supersede")
+    supersede.add_argument("candidate")
     args = parser.parse_args()
     os.umask(0o077)
     if args.action == "prepare":
         prepare(args.root, args.sha)
         print("Candidate prepared; approval required")
         return
-    if args.action == "retire":
+    if args.action in ("retire", "supersede"):
         plan = load()
-        if plan["status"] not in ("deployed", "rejected"):
+        if args.action == "supersede":
+            if plan["status"] not in ("ready", "deferred") or plan["candidate"] != args.candidate:
+                raise SystemExit("Only the named unapproved candidate may be superseded")
+            plan["status"] = "superseded"
+            save(plan)
+        elif plan["status"] not in ("deployed", "rejected"):
             raise SystemExit("Only a verified deployment or rejected candidate may be retired")
         history = STATE / "history" / (plan["candidate"] + "-" + plan["nonce"][:8])
         history.mkdir(parents=True, mode=0o700)

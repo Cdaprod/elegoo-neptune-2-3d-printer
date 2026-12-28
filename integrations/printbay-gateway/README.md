@@ -77,3 +77,29 @@ registration and linking. Live iPhone discovery, AirDrop metadata and the
 Downloads permission must still be qualified on the Mac. If the hint is
 missing, use explicit `submit` rather than treating all downloads as AirDrop.
 No physical printer operation or Pi radio activation is part of this workflow.
+
+## Process profiles and review
+
+`install.py --install-process-profiles` adds Print Bay Standard and Print Bay
+AutoSupport to the existing Orca user process directory without overwriting
+different presets. Both inherit the configured Neptune process. Edit supported
+support settings in the installed AutoSupport preset to customize them; the
+resolved settings are fingerprinted for each slice. Managed defaults and the
+schema version live in `profiles.py`. Existing printer, filament, speed,
+temperature and start/end settings are inherited unchanged.
+
+Standard is attempted first. A floating-region, support or overhang warning
+causes exactly one AutoSupport attempt. Arrangement may translate objects;
+rotation and scaling are disabled. The worker checks for extrusion moves and
+records both estimates, warning messages, selected profile hashes and whether
+support paths were actually emitted. A result with warnings requires explicit,
+artifact-specific review in the print workflow. Fatal slice failures are not
+retried automatically. Standard comparison G-code is retained beside the
+selected output in the private job directory. `reslice SHA256` preserves
+earlier manifests and receipts in the local job history.
+
+The Pi kiosk launches Chromium directly and authenticates through a private
+DevTools pipe without retaining a Playwright driver process. Geometry work is
+limited to two concurrent jobs even after a client disconnects; closing an
+inspector aborts its fetch and disposes its WebGL context. A busy renderer
+reports an actionable retry response.

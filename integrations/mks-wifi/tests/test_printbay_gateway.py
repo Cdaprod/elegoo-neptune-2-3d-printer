@@ -52,6 +52,45 @@ def test_gateway_rejects_ambiguous_or_sliced_3mf(tmp_path, monkeypatch):
             slicer.validate_project(project)
 
 
+def test_gateway_support_strategy_and_permanent_failure(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    slicer = importlib.import_module("slicer")
+    gateway = importlib.import_module("gateway")
+    calls = []
+
+    def slice_profile(source, directory, profile, timeout):
+        calls.append(profile)
+        directory.mkdir()
+        output = directory / "part.gcode"
+        output.write_text("G1 X1 E1\n")
+        return output, {
+            "profile_sha256": "a" * 64,
+            "warnings": ["floating regions"] if len(calls) == 1 else [],
+            "estimates": {},
+        }
+
+    monkeypatch.setattr(slicer, "slice_with_profile", slice_profile)
+    monkeypatch.setattr(slicer, "resolve", lambda **kw: {})
+    monkeypatch.setattr(slicer, "fingerprint", lambda _: "b" * 64)
+    _, details = slicer.slice_file(tmp_path / "part.stl", tmp_path)
+    assert calls == ["Print Bay Standard", "Print Bay AutoSupport"]
+    assert details["support"]["generated"] is False
+    assert details["warnings"] and (tmp_path / "standard-review.gcode").exists()
+
+    db = gateway.database(tmp_path / "state")
+    source = tmp_path / "part.stl"
+    source.write_bytes(b"solid part\nendsolid part\n")
+    sha = gateway.enqueue(db, tmp_path / "state", source, "test")
+
+    def fail(*args):
+        raise gateway.SliceFailure("deterministic")
+
+    monkeypatch.setattr(gateway, "process", fail)
+    assert gateway.work_one(db, tmp_path / "state")
+    assert db.execute("SELECT state FROM jobs WHERE sha=?", (sha,)).fetchone()[0] == "failed"
+
+
 def test_gateway_archive_and_candidate_link(tmp_path, monkeypatch):
     root = Path(__file__).parents[3] / "integrations/printbay-gateway"
     monkeypatch.syspath_prepend(str(root))

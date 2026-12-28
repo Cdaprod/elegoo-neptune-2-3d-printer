@@ -8,6 +8,17 @@ PREFIX = "printbay-gateway:v1:"
 SHA = re.compile(r"[a-f0-9]{64}")
 
 
+def warnings_for_metadata(metadata):
+    return list(
+        dict.fromkeys(
+            w
+            for claim in metadata.get("gateway_slice_claims", [])
+            for w in claim.get("warnings", [])
+            if isinstance(w, str)
+        )
+    )
+
+
 def decode(uri, executable):
     if not uri.startswith(PREFIX):
         return None
@@ -31,7 +42,7 @@ def decode(uri, executable):
     if (
         not isinstance(data, dict)
         or not required <= set(data)
-        or set(data) - required - {"warnings"}
+        or set(data) - required - {"warnings", "support"}
     ):
         raise ValueError("Invalid gateway manifest fields")
     warnings = data.get("warnings", [])
@@ -41,6 +52,42 @@ def decode(uri, executable):
         or any(not isinstance(w, str) or len(w) > 240 for w in warnings)
     ):
         raise ValueError("Invalid gateway warnings")
+    support = data.get("support")
+    if support is not None and (
+        not isinstance(support, dict)
+        or set(support)
+        != {
+            "version",
+            "selected",
+            "generated",
+            "standard_hash",
+            "autosupport_hash",
+            "original_warnings",
+            "standard_estimates",
+        }
+        or support["selected"] not in {"Print Bay Standard", "Print Bay AutoSupport"}
+        or support["version"] != "1"
+        or type(support["generated"]) is not bool
+        or any(
+            not isinstance(support[k], str) or not SHA.fullmatch(support[k])
+            for k in ("standard_hash", "autosupport_hash")
+        )
+        or not isinstance(support["original_warnings"], list)
+        or len(support["original_warnings"]) > 4
+        or any(not isinstance(w, str) or len(w) > 240 for w in support["original_warnings"])
+        or not isinstance(support["standard_estimates"], dict)
+        or not set(support["standard_estimates"]) <= {"print_time", "filament_grams", "filament_mm"}
+        or any(
+            not isinstance(v, str) or len(v) > 100 for v in support["standard_estimates"].values()
+        )
+        or data["profile_sha256"]
+        != support[
+            "autosupport_hash"
+            if support["selected"] == "Print Bay AutoSupport"
+            else "standard_hash"
+        ]
+    ):
+        raise ValueError("Invalid gateway support strategy")
     if any(
         not isinstance(data[k], str) or not SHA.fullmatch(data[k])
         for k in ("source_sha256", "gcode_sha256", "profile_sha256")
@@ -187,6 +234,7 @@ def jobs(archive, query="", limit=100):
                         "slice_seconds": claim["slice_seconds"],
                         "estimates": claim["estimates"],
                         "warnings": claim.get("warnings", []),
+                        "support": claim.get("support"),
                         "state": "archived_review_required"
                         if claim.get("warnings")
                         else "archived_for_review",

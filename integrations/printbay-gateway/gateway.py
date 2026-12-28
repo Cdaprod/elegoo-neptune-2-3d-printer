@@ -9,6 +9,7 @@ import select
 import shutil
 import sqlite3
 import stat
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -20,6 +21,10 @@ from slicer import ARCHIVE_ONLY, MESH, slice_file
 STATE = Path.home() / "Library/Application Support/Print Bay Gateway"
 MAX_BYTES = 50 * 1024**2
 EXTENSIONS = MESH | ARCHIVE_ONLY
+
+
+class SliceFailure(ValueError):
+    """The same model and profiles must not be retried automatically."""
 
 
 def safe_name(name):
@@ -44,6 +49,9 @@ def database(root=STATE):
           output TEXT, slice_receipt TEXT, error TEXT);
         CREATE TABLE IF NOT EXISTS observations(
           path TEXT PRIMARY KEY, signature TEXT NOT NULL, status TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS slice_history(
+          sha TEXT NOT NULL, saved REAL NOT NULL, manifest TEXT, output TEXT,
+          source_receipt TEXT, slice_receipt TEXT);
     """)
     # Reconcile older workers that treated a canonical receipt as gallery registration.
     with db:
@@ -142,11 +150,27 @@ def process(db, root, row):
         update(db, sha, state="slicing", error=None)
         run = Path(tempfile.mkdtemp(prefix="slice-", dir=folder))
         try:
-            output, details = slice_file(source, run)
+            try:
+                output, details = slice_file(source, run)
+            except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+                raise SliceFailure(str(error)[:300]) from error
             if output.stat().st_size > MAX_BYTES:
                 raise ValueError("Generated G-code exceeds Observatory's 50 MiB limit")
-            gcode = folder / (Path(row["name"]).stem + ".gcode")
+            stem = Path(row["name"]).stem
+            suffix = (
+                ".autosupport" if details["support"]["selected"] == "Print Bay AutoSupport" else ""
+            )
+            gcode = folder / (stem + suffix + ".gcode")
+            if gcode.exists():
+                gcode = folder / (stem + suffix + "-" + delivery.digest(output)[:12] + ".gcode")
             shutil.copyfile(output, gcode)
+            comparison = run / "standard-review.gcode"
+            if comparison.exists():
+                baseline = folder / (
+                    stem + ".standard-review-" + delivery.digest(comparison)[:12] + ".gcode"
+                )
+                if not baseline.exists():
+                    shutil.copyfile(comparison, baseline)
             manifest = {
                 **details,
                 "original_filename": row["original_name"],
@@ -203,10 +227,11 @@ def work_one(db, root):
         process(db, root, row)
     except Exception as error:  # noqa: BLE001 - persist failures so launchd can continue
         attempts = row["attempts"] + 1
+        permanent = isinstance(error, SliceFailure)
         update(
             db,
             row["sha"],
-            state="failed" if attempts >= 5 else "retry",
+            state="failed" if permanent or attempts >= 5 else "retry",
             attempts=attempts,
             next_attempt=time.time() + min(300, 5 * 2**attempts),
             error=type(error).__name__ + ": " + str(error)[:300],
@@ -270,6 +295,8 @@ def main():
     submit.add_argument("path", type=Path)
     retry = sub.add_parser("retry")
     retry.add_argument("sha")
+    reslice = sub.add_parser("reslice")
+    reslice.add_argument("sha")
     args = parser.parse_args()
     if args.action == "provision":
         keychain.provision()
@@ -284,6 +311,37 @@ def main():
             print(json.dumps({"worked": work_one(db, args.state)}))
         elif args.action == "submit":
             print(json.dumps({"sha256": enqueue(db, args.state, args.path, "explicit_operator")}))
+        elif args.action == "reslice":
+            with db:
+                row = db.execute("SELECT * FROM jobs WHERE sha=?", (args.sha,)).fetchone()
+                if (
+                    not row
+                    or Path(row["name"]).suffix.lower() not in MESH
+                    or row["state"]
+                    not in (
+                        "failed",
+                        "archived_pending_gallery",
+                        "archived_review_required",
+                        "ready_to_print",
+                    )
+                ):
+                    raise SystemExit("No completed or failed mesh job with that SHA")
+                db.execute(
+                    "INSERT INTO slice_history VALUES(?,?,?,?,?,?)",
+                    (
+                        args.sha,
+                        time.time(),
+                        row["manifest"],
+                        row["output"],
+                        row["source_receipt"],
+                        row["slice_receipt"],
+                    ),
+                )
+                db.execute(
+                    "UPDATE jobs SET state='queued',attempts=0,next_attempt=0,error=NULL,"
+                    "manifest=NULL,output=NULL,source_receipt=NULL,slice_receipt=NULL WHERE sha=?",
+                    (args.sha,),
+                )
         elif args.action == "retry":
             with db:
                 changed = db.execute(

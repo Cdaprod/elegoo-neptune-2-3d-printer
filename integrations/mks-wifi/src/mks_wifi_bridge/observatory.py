@@ -56,6 +56,7 @@ from .octoprint_local_import import (
     upload_local_gcode,
     validate_gcode_filename,
 )
+from .preview_jobs import render as render_preview
 from .protocol import READ_ONLY_COMMANDS, telemetry_payload
 from .robin_sd_read import SdReadError, capability_for_device, validate_sd_name
 from .workflows import GuidedWorkflowManager, WorkflowError
@@ -1400,11 +1401,10 @@ def create_app(
                 )
             if derivative == "geometry":
                 preview_source = await asyncio.to_thread(fabrication_archive.preview_source, sha)
-                async with model_preview_slots:
-                    geometry = await asyncio.to_thread(
-                        fabrication_archive.previews.geometry,
-                        preview_source.relative_to(fabrication_archive.root).as_posix(),
-                    )
+                geometry = await render_preview(
+                    fabrication_archive.previews.geometry,
+                    preview_source.relative_to(fabrication_archive.root).as_posix(),
+                )
                 fabrication_archive.mark_derivative(sha, "geometry", "generated")
                 return geometry
             if derivative == "thumbnail":
@@ -1416,11 +1416,9 @@ def create_app(
                     else fabrication_archive.previews.preview
                 )
                 preview_source = await asyncio.to_thread(fabrication_archive.preview_source, sha)
-                async with model_preview_slots:
-                    svg = await asyncio.to_thread(
-                        method,
-                        preview_source.relative_to(fabrication_archive.root).as_posix(),
-                    )
+                svg = await render_preview(
+                    method, preview_source.relative_to(fabrication_archive.root).as_posix()
+                )
                 fabrication_archive.mark_derivative(sha, "thumbnail", "generated")
                 return Response(svg, media_type="image/png" if format == "png" else "image/svg+xml")
             raise ValueError("Unknown derivative")
@@ -1806,6 +1804,11 @@ def create_app(
             confirmation = json.loads(raw)
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, "Explicit operator confirmation required") from exc
+        warning_ack = (
+            confirmation.pop("gateway_warning_ack", None)
+            if isinstance(confirmation, dict)
+            else None
+        )
         from .layer_checkpoints import (
             InspectionUnavailable,
             parse_inspection_request,
@@ -1817,10 +1820,16 @@ def create_app(
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return await start_stage(stage_id, inspection)
+        return await start_stage(stage_id, inspection, warning_ack=warning_ack)
 
     async def start_stage(
-        stage_id, inspection, *, select_only=False, require_declared=False, authorize=None
+        stage_id,
+        inspection,
+        *,
+        select_only=False,
+        require_declared=False,
+        authorize=None,
+        warning_ack=None,
     ):
         from .layer_checkpoints import InspectionPolicy, InspectionUnavailable, host_execution_copy
 
@@ -1857,6 +1866,22 @@ def create_app(
                     ).fetchone()
                 if row is None or row["status"] != "delivered_octoprint_local":
                     raise ValueError("Stage is not verified as delivered or was already started")
+                if not select_only:
+                    from .gateway_provenance import warnings_for_metadata
+
+                    with fabrication_archive.db() as db:
+                        metadata = db.execute(
+                            "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
+                            (row["sha256"],),
+                        ).fetchone()
+                    if (
+                        metadata
+                        and warnings_for_metadata(json.loads(metadata[0]))
+                        and warning_ack != row["sha256"]
+                    ):
+                        raise ValueError(
+                            "Review the slicing warnings for this exact G-code before starting"
+                        )
                 filename = row["delivered_filename"]
                 if not filename:
                     raise ValueError("Older delivery lacks an exact verified OctoPrint name")
@@ -2452,13 +2477,10 @@ def create_app(
     async def hmi_model_preview(path: str, view: str = "iso", format: str = "svg") -> Response:
         """3D-rendered preview from a local, read-only G-code source."""
         try:
-            async with model_preview_slots:
-                if format not in {"png", "svg"}:
-                    raise ModelPreviewError("Unsupported thumbnail format")
-                method = (
-                    model_previews.raster_preview if format == "png" else model_previews.preview
-                )
-                svg = await asyncio.to_thread(method, path, view)
+            if format not in {"png", "svg"}:
+                raise ModelPreviewError("Unsupported thumbnail format")
+            method = model_previews.raster_preview if format == "png" else model_previews.preview
+            svg = await render_preview(method, path, view)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ModelPreviewError as exc:
@@ -2477,8 +2499,7 @@ def create_app(
     async def hmi_model_geometry(path: str) -> dict[str, Any]:
         """Sampled extrusion tubes for the optional touch-friendly Three.js inspector."""
         try:
-            async with model_preview_slots:
-                return await asyncio.to_thread(model_previews.geometry, path)
+            return await render_preview(model_previews.geometry, path)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ModelPreviewError as exc:
