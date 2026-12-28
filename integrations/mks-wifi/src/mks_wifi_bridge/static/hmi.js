@@ -25,6 +25,11 @@
   }
  }
  let pauseNotice=null,lastPauseSnapshot=null;
+ let printStatus=null,lastPrintSnapshot=null;
+ import('/static/print_status_notice.js').then(({mountPrintStatus})=>{
+  printStatus=mountPrintStatus(()=>route('print-bay'));
+  if(lastPrintSnapshot)printStatus.update(lastPrintSnapshot);
+ }).catch(()=>{});
  import('/static/pause_notice.js').then(({mountPauseNotice})=>{
   const host=document.createElement('span');document.querySelector('header .topdata a').before(host);
   pauseNotice=mountPauseNotice(host);if(lastPauseSnapshot)pauseNotice.update(lastPauseSnapshot);
@@ -59,6 +64,7 @@
  document.querySelector("main").addEventListener("pointerup",e=>{if(!gesture)return;const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;gesture=null;if(Math.abs(dx)>90&&Math.abs(dx)>Math.abs(dy)*1.6){const views=["overview","print-bay","models","observations","controls","settings"];route(views[Math.max(0,Math.min(4,views.indexOf(state.view)+(dx<0?1:-1)))]);}});
  let previouslyLive=false,previouslyError=false;
  function renderStatus(s){
+  lastPrintSnapshot=s;printStatus?.update(s);
   lastPauseSnapshot=s;pauseNotice?.update(s);
   window.dispatchEvent(new CustomEvent('hmi:telemetry',{detail:s}));
   $('print-bay-frame')?.contentWindow?.postMessage({type:'neptune:printer-snapshot',snapshot:s},location.origin);
@@ -930,7 +936,7 @@
  $("login-form").addEventListener("submit",async e=>{e.preventDefault();text("login-error","");try{const res=await fetch("/api/auth/session",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:$("token").value})});if(!res.ok)throw new Error("Access token rejected");$("token").value="";$("login").classList.remove("visible");state.login=false;await refresh();await checkImportStatus();}catch(err){text("login-error",err.message);}});
  async function refresh(){
   if(document.hidden||state.login)return;
-  try{const s=await api("/api/printer/status");renderStatus(s);}catch(err){if(err.message!=="Authentication required"){text("health","● API unavailable");$("health").dataset.state="offline";text("integrity","Unavailable");text("observations-note",err.message);}}
+  try{const s=await api("/api/printer/status");renderStatus(s);}catch(err){lastPrintSnapshot=null;printStatus?.update(null);if(err.message!=="Authentication required"){text("health","● API unavailable");$("health").dataset.state="offline";text("integrity","Unavailable");text("observations-note",err.message);}}
   try{const temperatures=await api("/api/printer/temperatures");renderChart(temperatures);window.dispatchEvent(new CustomEvent('hmi:temperatures',{detail:temperatures}));}catch(err){if(err.message!=="Authentication required")text("observations-note","Temperature history unavailable: "+err.message);}
  }
  document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
