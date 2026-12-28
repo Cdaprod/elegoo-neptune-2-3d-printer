@@ -204,6 +204,8 @@ def test_gateway_archive_and_candidate_link(tmp_path, monkeypatch):
         jobs = client.get("/api/printbay/jobs?q=part").json()["items"]
         assert len(jobs) == 1
         assert jobs[0]["source"]["filename"] == "part.stl"
+        assert jobs[0]["source"]["model_id"] == models[0]["id"]
+        assert jobs[0]["source"]["revision_id"]
         assert jobs[0]["gcode"]["filename"] == "part.gcode"
         assert jobs[0]["profiles"]["machine"] == "Neptune Observatory"
         assert "printbay-gateway:" not in str(jobs)

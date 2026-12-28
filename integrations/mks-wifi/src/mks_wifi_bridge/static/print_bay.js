@@ -48,6 +48,7 @@ function setBayMode(mode){
  if(stageActionInFlight||mode!=='incoming'&&$('incoming-selection').dataset.step==='review')return;
  document.body.dataset.workspace=mode==='cad'?'cad':mode==='incoming'?'incoming':'archive';
  syncInlineGeometry();
+ $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-archive').setAttribute('aria-pressed',String(mode==='archive'));
  $('bay-mode-incoming').setAttribute('aria-pressed',String(mode==='incoming'));
  $('bay-mode-cad').setAttribute('aria-pressed',String(mode==='cad'));
@@ -778,11 +779,13 @@ function refreshArchiveStages({fresh=false}={}){
  return task.finally(()=>{if(stageRefreshPromise===task)stageRefreshPromise=null;});
 }
 async function readArchiveStages(current){
- try{const response=await fetch('/api/fabrication/staging/queue');if(response.status===401){if(current())$('login').hidden=false;throw Error('Operator authentication required');}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
+ try{const focus=incomingFocus?.stageId||selectedStageId;
+  const query=/^[0-9a-f]{32}$/.test(focus||'')?'?focus='+focus:'';
+  const response=await fetch('/api/fabrication/staging/queue'+query);if(response.status===401){if(current())$('login').hidden=false;throw Error('Operator authentication required');}if(!response.ok)throw Error('Stage inventory unavailable ('+response.status+')');
   const data=await response.json();
   if(!current())return;
   $('login').hidden=true;
-  const items=[...(data.items||[])].sort((a,b)=>Number(b.status==='staged_requires_compatibility_confirmation')-Number(a.status==='staged_requires_compatibility_confirmation')||String(b.created_at||'').localeCompare(String(a.created_at||'')));
+  const items=[...(data.items||[])];
   let capabilities=null;
   try{
    const response=await fetch('/api/octoprint/control/capabilities',{credentials:'same-origin',cache:'no-store'});
@@ -876,17 +879,18 @@ async function choosePreparedPlate(item){
 }
 function renderArchiveStages(data,capabilities){
   const preparations=(data.preparations||[]).map(p=>({...p,id:'prepare:'+p.package_sha,sha256:p.package_sha,status:'package_preparation'}));
-  const items=[...preparations,...(data.items||[])];
+  const items=[...preparations,...(data.items||[])]
+   .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id).localeCompare(String(a.id)));
   if(incomingFocus){
    const target=incomingFocus;
    const match=items.find(item=>target.preparation?item.status==='package_preparation'&&item.package_sha===target.sha256:target.stageId?item.id===target.stageId&&(!target.sha256||item.sha256===target.sha256):item.status!=='package_preparation'&&item.sha256===target.sha256);
-   if(match){if(target.sha256&&match.sha256&&incomingVisualCache.has(target.sha256)&&match.sha256!==target.sha256){incomingVisualCache.set(match.sha256,{...incomingVisualCache.get(target.sha256),exact:false});}selectedStageId=match.id;incomingFocus=null;pendingPreparedStage=null;archiveStageKey='';}
+   if(match){if(target.sha256&&match.sha256&&incomingVisualCache.has(target.sha256)&&match.sha256!==target.sha256){incomingVisualCache.set(match.sha256,{...incomingVisualCache.get(target.sha256),exact:false});}selectedStageId=match.id;pages.incoming=Math.floor(items.indexOf(match)/pageSize('incoming'));incomingFocus=null;pendingPreparedStage=null;archiveStageKey='';}
   }
   if(pendingPreparedStage&&selectedStageId===pendingPreparedStage.id){
    const expected=pendingPreparedStage;
    const exact=items.find(item=>item.id===expected.id&&item.sha256===expected.sha256&&item.package_sha===expected.packageSha&&String(item.plate_id)===String(expected.plateId));
    if(exact&&stageRefreshHealthy&&!stageActionInFlight){pendingPreparedStage=null;openReview(exact);return;}
-  }else if(!items.some(item=>item.id===selectedStageId))selectedStageId=items[0]?.id||'';
+  }else if(!items.some(item=>item.id===selectedStageId)){selectedStageId=items[0]?.id||'';pages.incoming=0;}
   if(reviewStageId&&!items.some(item=>item.id===reviewStageId&&item.sha256===reviewStageSha))resetReviewSession();
   const key=JSON.stringify([data,capabilities?.enabled===true,selectedStageId,stageActionInFlight,reviewStageId,reviewStep]);
   if(key===archiveStageKey){paintReview();return;}archiveStageKey=key;
@@ -908,7 +912,7 @@ function renderArchiveStages(data,capabilities){
   }
   selectedTitle.textContent=selected?.filename||(pendingPreparedStage?'Waiting for prepared plate':'No incoming submission');
   selectedTitle.title=selected?.filename||'';
-  selectedStatus.textContent=selected?selected.status.replaceAll('_',' ')+' · G-code '+selected.sha256.slice(0,12):'Send a sliced plate from OrcaSlicer';
+  selectedStatus.textContent=selected?'#'+(items.indexOf(selected)+1)+' of '+items.length+' · '+selected.status.replaceAll('_',' ')+' · G-code '+selected.sha256.slice(0,12):'Send a sliced plate from OrcaSlicer';
   selectedProvenance.textContent='Source 3MF relationship unverified';
   selectedProvenance.title='';
   if(previewChanged||!nextPreviewIdentity)caption.textContent='Waiting for an executable preview';
@@ -956,7 +960,7 @@ function renderArchiveStages(data,capabilities){
     if(item.status==='staged_requires_compatibility_confirmation')card.append(button);
    }
    if(document.body.classList.contains('hmi')){
-    const entry=text('button','');entry.append(text('strong',item.filename),text('small',item.status.replaceAll('_',' ')));entry.type='button';entry.className='incoming-queue-item';entry.dataset.stageId=item.id;
+    const entry=text('button','');entry.append(text('strong','#'+(items.indexOf(item)+1)+' · '+item.filename),text('small',item.status.replaceAll('_',' ')));entry.type='button';entry.className='incoming-queue-item';entry.dataset.stageId=item.id;
     entry.setAttribute('aria-pressed',String(item.id===selectedStageId));
     entry.title=item.status.replaceAll('_',' ')+' · '+item.filename;
     entry.onclick=()=>{if(!stageSnapshot||stageActionInFlight)return;++preparationGeneration;pendingPreparedStage=null;closePlateViewer();resetReviewSession();selectedStageId=item.id;renderArchiveStages(stageSnapshot,stageCapabilities);};

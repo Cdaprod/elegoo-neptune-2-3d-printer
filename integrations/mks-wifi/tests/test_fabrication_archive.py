@@ -613,3 +613,12 @@ def test_preparation_atomic_resolution(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="no longer exists"):
         store.resolve_preparation(sha, stage["plate_id"])
     assert len(store.stages()) == 1
+    # A reused older stage must remain addressable beyond the recent queue limit.
+    with store.db() as db:
+        db.executemany(
+            "INSERT INTO artifact_stages(id,sha256,created_at,status) VALUES(?,?,?,?)",
+            [(f"{i:032x}", stage["sha256"], "2099-01-01T00:00:00Z", stage["status"])
+             for i in range(101)],
+        )
+    assert stage["id"] not in {item["id"] for item in store.stages()}
+    assert stage["id"] in {item["id"] for item in store.stages(stage["id"])}

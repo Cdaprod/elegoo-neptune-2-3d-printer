@@ -282,6 +282,24 @@ def jobs(archive, query="", limit=100):
                 ).fetchone()
                 if not source:
                     continue
+                # Group revisions only when the registry establishes a unique
+                # model identity. Filenames alone are not identity evidence.
+                identities = db.execute(
+                    "SELECT DISTINCT m.id,m.name,r.id AS revision_id,r.label "
+                    "FROM model_representations p JOIN model_revisions r ON r.id=p.revision_id "
+                    "JOIN models m ON m.id=r.model_id WHERE p.sha256=? AND p.active=1 "
+                    "AND p.role IN ('manufacturing_geometry','slicer_configuration')",
+                    (claim["source_sha256"],),
+                ).fetchall()
+                model_ids = {item["id"] for item in identities}
+                identity = {}
+                if len(model_ids) == 1:
+                    identity = {
+                        "model_id": identities[0]["id"], "model_name": identities[0]["name"]
+                    }
+                    if len(identities) == 1:
+                        identity.update(revision_id=identities[0]["revision_id"],
+                                        revision_label=identities[0]["label"])
                 result.append(
                     {
                         "id": row["sha256"] + ":" + claim["profile_sha256"],
@@ -290,6 +308,7 @@ def jobs(archive, query="", limit=100):
                             "sha256": claim["source_sha256"],
                             "filename": claim["original_filename"],
                             "size": source["size"],
+                            **identity,
                         },
                         "gcode": {
                             "sha256": row["sha256"],

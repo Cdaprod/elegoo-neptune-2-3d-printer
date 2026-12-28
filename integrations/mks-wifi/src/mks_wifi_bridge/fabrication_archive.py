@@ -1018,7 +1018,7 @@ class FabricationArchive:
                 )
             ]
 
-    def stages(self):
+    def stages(self, focus_id=None):
         with self.db() as db:
             has_sessions = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='print_sessions'"
@@ -1046,7 +1046,9 @@ class FabricationArchive:
                     "LEFT JOIN artifact_content_hashes h "
                     "ON h.sha256=COALESCE(c.execution_sha256,s.sha256) "
                     + session_join
-                    + "ORDER BY s.created_at DESC,s.id DESC LIMIT 100"
+                    + ("ORDER BY CASE WHEN s.id=? THEN 0 ELSE 1 END," if focus_id else "ORDER BY ")
+                    + "s.created_at DESC,s.id DESC LIMIT 100",
+                    (focus_id,) if focus_id else (),
                 )
             ]
             from .gateway_provenance import warnings_for_metadata

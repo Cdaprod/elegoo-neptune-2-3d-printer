@@ -241,7 +241,8 @@
      for(const choice of choices){
       const process=choice.profiles.process||'';
       const snug=process.match(/snug\s+([\d.]+\s*mm)/i);
-      const name=/normal snug/i.test(process)?'Snug'+(snug?' · '+snug[1]:''):/\btree\b/i.test(process)?'Tree':/standard/i.test(process)?'Standard':process||choice.gcode.filename;
+      let name=/normal snug/i.test(process)?'Snug'+(snug?' · '+snug[1]:''):/\btree\b/i.test(process)?'Tree':/standard/i.test(process)?'Standard':process||choice.gcode.filename;
+      if(new Set(choices.map(c=>c.source.sha256)).size>1)name=(choice.source.revision_label||choice.source.filename)+' · '+name;
       const option=new Option(name,choice.id);option.title=choice.gcode.filename;select.add(option);
      }
      select.value=file.gateway_candidate_selected?job.id:'';
@@ -610,7 +611,7 @@
     delete host.dataset.layout;host.replaceChildren();host.dataset.collection=collection;
     const groups=new Map();
     for(const job of result.items){
-     const key=job.source.sha256;
+     const key=job.source.model_id||job.source.sha256;
      if(!groups.has(key))groups.set(key,[]);
      const group=groups.get(key);
      if(!group.some(c=>c.id===job.id))group.push(job);
@@ -618,7 +619,7 @@
     for(const choices of groups.values()){
      const job=choices.find(c=>c.profiles.process==='Print Bay Standard')||choices[0];
      const file=gatewayFile(job,job.gcode,choices);
-     file.display_name=job.source.filename;
+     file.display_name=job.source.model_name||job.source.filename;
      host.append(card(file,'archive'));
     }
     if(!groups.size)host.textContent='No linked Print Bay jobs match. Check the Mac gateway queue or change the filter.';
@@ -819,14 +820,20 @@
   trigger.disabled=true;
   try{
    await api('/api/fabrication/slicer-projects/'+encodeURIComponent(sha)+'/prepare',{method:'POST'});
-   if(epoch===inspectorEpoch)text('inspector-status','Sent to Incoming Print Jobs in Print Bay.');
+   if(epoch===inspectorEpoch)focusIncoming({sha256:sha,preparation:true});
   }catch(error){if(epoch===inspectorEpoch)text('inspector-status',error.message);}
   finally{trigger.disabled=false;}
  });
- $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
-  const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
-  const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});text('inspector-status','Sent to Incoming Print Jobs in Print Bay.');
- }catch(error){text('inspector-status',error.message);}});
+ $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;
+  const trigger=$('print-again'),file=inspected.file,epoch=inspectorEpoch;trigger.disabled=true;
+  try{
+   const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
+   const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});
+   if(!result.id||result.sha256!==file.sha256)throw Error('Staged executable identity could not be confirmed');
+   if(epoch===inspectorEpoch)focusIncoming({stageId:result.id,sha256:result.sha256});
+  }catch(error){if(epoch===inspectorEpoch)text('inspector-status',error.message);}
+  finally{trigger.disabled=false;}
+ });
 
  const updateGeometryPresentation=()=>{
   inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);

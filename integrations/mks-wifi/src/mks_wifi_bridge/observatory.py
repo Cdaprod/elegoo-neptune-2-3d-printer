@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -1604,9 +1605,11 @@ def create_app(
             raise HTTPException(409, str(exc)) from exc
 
     @app.get("/api/fabrication/staging/queue", dependencies=[Depends(require_auth)])
-    async def archive_stages():
+    async def archive_stages(focus: str | None = None):
+        if focus is not None and not re.fullmatch(r"[0-9a-f]{32}", focus):
+            raise HTTPException(422, "Invalid stage identity")
         return {
-            "items": await asyncio.to_thread(fabrication_archive.stages),
+            "items": await asyncio.to_thread(fabrication_archive.stages, focus),
             "preparations": await asyncio.to_thread(fabrication_archive.package_preparations),
             "usb_delivery_enabled": app.state.hmi_import_enabled,
             "native_sd_delivery": "unsupported_unverified_write_transport",
