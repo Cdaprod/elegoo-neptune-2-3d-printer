@@ -168,7 +168,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, re, subprocess
-          groups = json.loads('[{"name":"fabrication","suites":"scripts/test-hmi-orca-workflow.cjs scripts/test-native-sd-hmi.cjs scripts/test-fabrication-lifecycle-hmi.cjs scripts/test-model-registry-hmi.cjs"},{"name":"core","suites":"scripts/test-hmi-navigation.cjs scripts/test-hmi-3d-gallery.cjs scripts/test-hmi-gcode-import.cjs"},{"name":"appliance","suites":"scripts/test-appliance-hmi.cjs scripts/test-hmi-operator.cjs"},{"name":"rendering","suites":"scripts/test-hmi-three-performance.cjs scripts/test-sculpture-browser.cjs"},{"name":"cinematic","suites":"scripts/test-hmi-cinematic.cjs"}]')
+          groups = json.loads('[{"name":"fabrication","suites":"scripts/test-hmi-orca-workflow.cjs scripts/test-native-sd-hmi.cjs scripts/test-fabrication-lifecycle-hmi.cjs scripts/test-model-registry-hmi.cjs scripts/test-unsliced-model-hmi.cjs"},{"name":"core","suites":"scripts/test-hmi-navigation.cjs scripts/test-hmi-3d-gallery.cjs scripts/test-hmi-gcode-import.cjs"},{"name":"appliance","suites":"scripts/test-appliance-hmi.cjs scripts/test-hmi-operator.cjs"},{"name":"rendering","suites":"scripts/test-hmi-three-performance.cjs scripts/test-sculpture-browser.cjs"},{"name":"cinematic","suites":"scripts/test-hmi-cinematic.cjs"}]')
           selected = groups
           if os.environ.get("MODE") == "fabrication":
               selected = groups[:1]

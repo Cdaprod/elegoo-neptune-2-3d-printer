@@ -186,6 +186,8 @@
    for(const rel of item.relationships||[])add('Verified file relationship',rel.parent_filename+' '+rel.relationship.replaceAll('_',' ')+' '+rel.child_filename);
    for(const rep of item.related_representations||[])add('Revision representation',rep.filename+' · '+rep.role+' · '+rep.model_name+' (identity reviewed separately)');
    for(const candidate of item.model_representations||[])add('Model / revision',candidate.name+' · '+candidate.label+' · '+candidate.role);
+   const description=item.metadata?.model_intake?.description;
+   if(description)for(const [key,value] of Object.entries(description))add('Source '+key.replaceAll('_',' '),value);
    for(const parent of item.metadata?.source_3mf_candidates||[]){const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+parent+'/original';link.textContent='Download original parent 3MF · '+parent.slice(0,12);link.style.display='block';host.append(link);}
    const declaration=item.printer_declaration;if(declaration)add('Printer declaration',(declaration.printer_model||declaration.printer_settings_id||'Unspecified')+' · '+declaration.compatibility.replaceAll('_',' ')+' · execution requires runtime validation');
   }catch(error){if(epoch===inspectorEpoch&&error.name!=='AbortError')text('artifact-origin-summary','Origin evidence unavailable: '+error.message);}
@@ -197,6 +199,10 @@
    populateProvenance(file,epoch);
    inspected={file,source};
    text("inspector-title",file.display_name||file.filename||file.name);$("manage-model").hidden=!!file.engineering;
+   const original=file.source_project_sha||file.metadata?.source_3mf||file.sha256;
+   const download=$('download-original');
+   download.hidden=!(file.archive&&file.bytes_available&&/^[a-f0-9]{64}$/.test(original||''));
+   if(!download.hidden)download.href='/api/fabrication/artifacts/'+original+'/original';
    text('lifecycle-details',file.identity_state==='candidate'?'Candidate body observation · logical identity and authority unapproved':file.lifecycle?Object.entries(file.lifecycle).filter(([key,value])=>typeof value==='string').map(([key,value])=>key.replaceAll('_',' ')+': '+value.replaceAll('_',' ')).join(' · '):'Discovery and byte availability do not establish print outcome.');
    text("inspector-details","G-code deposited filament · geometry approximation, not a CAD solid.");
    text("inspector-status",hasGeometry(file,source)?"Loading 3D extrusion…":source==="native_cache"?(file.geometry_error||"Verified bytes · no supported deposited-filament geometry"):"No local G-code geometry available; showing cached slicer preview.");
@@ -219,17 +225,18 @@
    text('inspector-empty-note',hasGeometry(file,source)?'Reading verified source geometry…':'This directory entry has no acquired G-code. Archive an original through upload, LilBitDrop or an external SD reader. USB selection does not download its contents.');
    const showPreview=url=>{preview.onerror=()=>{preview.hidden=true;empty.hidden=false;text('inspector-empty-title','Preview unavailable');};preview.onload=()=>{if(epoch!==inspectorEpoch)return;preview.hidden=false;empty.hidden=true;};preview.src=url;};
    if(hasGeometry(file,source))showPreview(modelUrl(file));
+   else if(file.thumbnail_available)showPreview('/api/model-registry/artifacts/'+file.sha256+'/thumbnail');
    else if(file.preview_available)showPreview(legacyPreview(file,source));
    $('archive-original').hidden=hasGeometry(file,source);
    document.querySelector('.inspector-actions').style.display=hasGeometry(file,source)?'flex':'none';$('geometry-guide').hidden=!hasGeometry(file,source);
    document.querySelectorAll('[data-view-angle]').forEach(button=>button.disabled=!hasGeometry(file,source));
-   if(!hasGeometry(file,source)){text('inspector-status','Metadata only · no reconstructed model');text('inspector-details','Directory or history observation · original bytes not acquired');}
+   if(!hasGeometry(file,source)){text('inspector-status',file.bytes_available?'Original archived · no interactive preview':'Metadata only · no reconstructed model');text('inspector-details',file.bytes_available?'Unsliced source or archived artifact · slice in OrcaSlicer before printing':'Directory or history observation · original bytes not acquired');}
    const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
    $("print-again").hidden=!executableFile||!!file.source_project_sha;
    $("print-again").textContent="Send to Print Bay";
    const packageSha=file.source_project_sha||file.metadata?.source_3mf||
-     (/\.gcode\.3mf$|\.3mf$/i.test(file.filename||"")?file.sha256:null);
-   $("prepare-package").hidden=!packageSha||!/^[a-f0-9]{64}$/.test(packageSha);
+     (/\.gcode\.3mf$/i.test(file.filename||"")?file.sha256:null);
+   $("prepare-package").hidden=true;
    $("prepare-package").dataset.packageSha=packageSha||"";
    $("prepare-package").dataset.plate=file.selected_plate||"";
 
@@ -246,7 +253,14 @@
    if(sourceProject)api('/api/fabrication/slicer-projects/'+sourceProject,{signal:inspectorRequest.signal}).then(project=>{
     if(epoch!==inspectorEpoch)return;
     const root=$('slicer-metadata');const description=document.createElement('p');description.textContent=project.bodies.length+' extracted bodies · '+project.plates.length+' plates · '+project.units+' · Original 3MF archived; model identity/authority unresolved';root.append(description);
-    const browse=document.createElement('button');browse.type='button';browse.textContent='Browse build plates';browse.onclick=()=>browsePackagePlates();root.append(browse);
+    api('/api/fabrication/slicer-projects/'+sourceProject+'/plates',{signal:inspectorRequest.signal}).then(inventory=>{
+     if(epoch!==inspectorEpoch||inventory.package_sha!==sourceProject)return;
+     if(!inventory.plates.some(plate=>plate.executables?.length)){
+      description.textContent+=' · Unsliced · open the original in OrcaSlicer';return;
+     }
+     $('prepare-package').hidden=false;
+     const browse=document.createElement('button');browse.type='button';browse.textContent='Browse build plates';browse.onclick=()=>browsePackagePlates();root.append(browse);
+    }).catch(()=>{});
     const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+sourceProject+'/original';link.textContent='Download original 3MF';root.append(link);
     const settings=document.createElement('pre');settings.style.cssText='font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere';settings.textContent=JSON.stringify(project.settings,null,2);root.append(settings);
    }).catch(error=>{if(error.name!=='AbortError')text('slicer-metadata',error.message);});
@@ -273,7 +287,7 @@
      const dims=bounds[1].map((v,i)=>(v-bounds[0][i]).toFixed(1)).join(" × ");
      if(geometry.surface_vertices){
       text('inspector-details',dims+(geometry.units==='mm'?' mm · 3MF-declared units; not physical measurement':' source coordinate units · units unverified'));
-      text('inspector-status',(geometry.source==='derived_3mf_surface'?'3MF body surface':'Original STL surface')+' · '+geometry.stats.rendered_triangles+' triangles · fingerprint verified'+(geometry.display?.method==='vertex_clustering'?' · optimized display mesh':''));
+     text('inspector-status',(geometry.source==='derived_3mf_surface'?'3MF body surface':geometry.source==='original_obj_surface'?'Original OBJ surface':'Original STL surface')+' · '+geometry.stats.rendered_triangles+' triangles · fingerprint verified'+(geometry.display?.method==='vertex_clustering'?' · optimized display mesh':''));
      }else{
      text("inspector-details",dims+" mm · "+(stats.rendered_segments||0)+" connected extrusion spans");
      text("inspector-status","Interactive 3D · "+(stats.extrusion_segments||0)+" original extrusion moves"+(stats.simplification?" · connected paths · ≤"+stats.max_deviation_mm.toFixed(3)+" mm display deviation":"")+
@@ -313,7 +327,7 @@
  function card(file,source){
    const button=document.createElement("div");
    button.className="model";button.dataset.execution=file.state||"unknown";button.dataset.provider=file.archive?$("storage-provider").value:source==="printer_native"||source==="printer"?"printer_sd":source;
-   button.dataset.kind=file.is_plate?'project':file.artifact_kind==='execution_gcode'||/\.(gcode|gco|gc|g)$/i.test(file.filename||'')?'gcode':file.model_id||/\.(stl|obj|step|stp)$/i.test(file.filename||'')?'model':'sd';
+   button.dataset.kind=file.is_plate?'project':file.artifact_kind==='execution_gcode'||/\.(gcode|gco|gc|g)$/i.test(file.filename||'')?'gcode':file.model_id||/\.(stl|obj|step|stp|fcstd|3mf)$/i.test(file.filename||'')?'model':'sd';
    button.dataset.source=file.archive?'archive':source==='local'?'octoprint':source==='printer'||source==='printer_native'||source==='native_cache'?'printer':'archive';
    button.dataset.manufacturing=file.started_at||file.archive_collection==='history'?'history':button.dataset.kind==='gcode'&&file.bytes_available?'ready':file.is_plate&&!file.executable_count?'needs_gcode':'unknown';
    button.dataset.stamp=String(file.registered_at||file.ingested_at||file.started_at||file.source_modified_at||file.observed_at||'');
@@ -335,7 +349,7 @@
     file.processing_state==='complete'&&file.executable_count?file.executable_count+' archived executable(s)':'G-code not confirmed',
     'Original preserved',
    ].join(' · ');
-   else if(file.model_id)info.textContent=(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
+   else if(file.model_id)info.textContent=(file.artifact_kind==='execution_gcode'?'Executable G-code · ':file.source_project_sha?'3MF body · ':'Unsliced model · ')+(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
    else if(file.artifact_kind)info.textContent=file.artifact_kind.replaceAll('_',' ')+' · '+(file.bytes_available?'Archived':'Not archived');
    button.append(image,name,info);
    setPreviewImage(image,file,source);
@@ -514,8 +528,9 @@
     registryPrevious.onclick=()=>{pagination.before=pagination.previous.pop();loadFiles();};registryNext.onclick=()=>{pagination.previous.push(pagination.before);pagination.before=result.next;loadFiles();};
     for(const row of result.items){
      const file=collection!=='unassigned'?{...row.preview,source_modified_at:row.source_modified_at,registered_at:row.created_at,model_id:row.id,identity_state:row.identity_state,display_name:row.name,filename:row.preview?.filename||row.name,sha256:row.preview?.sha256}:row;
-     const stl=/\.stl$/i.test(file.filename||'');const gcode=/\.(gcode|gco|gc|g)$/i.test(file.filename||'')&&file.archived===1;
-     host.append(card({...file,archive:true,engineering:stl,source_present:stl||gcode,bytes_available:!!file.archived,geometry_available:stl||gcode},'archive'));
+     const surface=/\.(stl|obj)$/i.test(file.filename||'')&&file.archived===1;const gcode=/\.(gcode|gco|gc|g)$/i.test(file.filename||'')&&file.archived===1;
+     const thumbnail=file.metadata?.model_intake?.description?.preview==='embedded_thumbnail';
+     host.append(card({...file,archive:true,engineering:surface||thumbnail,thumbnail_available:thumbnail,source_present:surface||gcode,bytes_available:!!file.archived,geometry_available:surface||gcode},'archive'));
     }
     if(!result.items.length)host.textContent=collection!=='unassigned'?'No declared models yet. Review unassigned files and create a logical model.':'No fingerprinted engineering inventory loaded. Source files remain untouched.';
     return;
@@ -609,6 +624,34 @@
  // never replace a model currently being inspected.
  setInterval(()=>{if(!document.hidden&&state.view==='models'&&!state.loading&&!$('model-inspector').open)loadFiles();},15000);
  $('archive-original').onclick=()=>$('archive-original-file').click();
+ let backfillCursor='';
+ $('model-backfill').onclick=async()=>{
+  if(!confirm('Register the next batch of archived model originals as candidates? No authority or print action is created.'))return;
+  const button=$('model-backfill'),status=$('model-upload-status');button.disabled=true;
+  try{
+   const result=await api('/api/model-registry/intake/backfill?after='+encodeURIComponent(backfillCursor),{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'REGISTER ARCHIVED MODELS'})});
+   backfillCursor=result.next||'';
+   const failed=result.items.filter(item=>item.state==='failed').length;
+   status.textContent='Processed '+result.items.length+' originals · '+failed+' failed'+(backfillCursor?' · more available':' · batch scan complete');
+   quick.value='models';quick.dispatchEvent(new Event('change'));
+  }catch(error){status.textContent='Registration failed: '+error.message;}
+  finally{button.disabled=false;}
+ };
+ $('model-upload').onclick=()=>$('model-upload-file').click();
+ $('model-upload-file').onchange=async()=>{
+  const input=$('model-upload-file'),file=input.files[0];if(!file)return;
+  const status=$('model-upload-status');$('model-upload').disabled=true;status.textContent='Archiving and registering…';
+  try{
+   if(file.size>50*1024*1024||!/\.(stl|obj|step|stp|3mf|fcstd)$/i.test(file.name))throw Error('Choose a supported model up to 50 MiB');
+   const result=await api('/api/fabrication/ingest?filename='+encodeURIComponent(file.name),{
+    method:'POST',headers:{'Content-Type':'application/octet-stream','X-Artifact-Source':'hmi:model-upload'},body:file});
+   status.textContent=result.gallery==='models_registered'?'Archived · model candidates registered':
+    'Archived · '+(result.model_processing?.reason||result.project_processing?.reason||'registration not confirmed');
+   quick.value='models';quick.dispatchEvent(new Event('change'));
+  }catch(error){status.textContent='Model upload failed: '+error.message;}
+  finally{input.value='';$('model-upload').disabled=false;}
+ };
  $('archive-original-file').onchange=async()=>{const file=$('archive-original-file').files[0];if(!file)return;try{
   if(file.size>50*1024*1024)throw Error('G-code exceeds 50 MiB archive limit');
   const result=await api('/api/fabrication/ingest?filename='+encodeURIComponent(file.name),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Artifact-Source':'hmi:original-upload'},body:file});

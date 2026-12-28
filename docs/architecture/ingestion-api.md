@@ -33,9 +33,10 @@ registration, which is not granted by the ingestion scope.
 
 Remote admission: G-code/GCO/GC/G, 3MF, STL, OBJ, STEP/STP, FCStd; 50 MiB.
 Signature/container checks are not geometry validation or print-safety checks.
-STL and G-code have existing preview implementations. OBJ, STEP and FCStd
-are archive-only. 3MF originals are archived; body and plate processing remains
-the existing explicit Mac publication workflow. No auto slicing or execution.
+STL and OBJ have bounded surface previews; FCStd may display its embedded thumbnail.
+STEP/STP expose header metadata without a CAD preview. Unsliced originals register
+provisional model candidates; unsliced 3MF bodies use the existing package
+processor. Sliced packages retain the Orca workflow. No auto slicing or execution.
 
 ## LilBitDrop
 
@@ -57,8 +58,11 @@ The iOS bridge still needs a trusted HTTPS gateway. Native AirDrop is separate.
 
 ## Registry and UI handoff
 
-The receipt reports canonical_archive=verified, processing=not_confirmed
-and gallery=not_confirmed. These intentionally do not promise processing.
+The receipt reports canonical_archive=verified. For supported unsliced models,
+model_processing or project_processing reports the actual registration result.
+gallery=models_registered is returned only for completed registrations. A failure
+keeps the original archived and reports the processing failure; retrying the same
+bytes is safe. Other submissions can report not_confirmed.
 Use existing registry/preview APIs and source observations to present
 actual availability. Do not infer ownership, authorship, revision equivalence,
 engineering dates or print history from a receipt. Display ingestion dates as
@@ -108,3 +112,42 @@ Plain G-code still works and receives toolpath previews, but cannot supply missi
 source geometry. Native design documents are not magically recovered from meshes:
 publish FCStd/STEP/CadQuery sources through the existing model publication workflow
 when available. Source provenance does not establish design authorship.
+
+## Unsliced model library
+
+Archive STL, OBJ, STEP/STP, FCStd or unsliced 3MF using the Observatory
+**Archive model** button or the scoped ingestion API. The Model library lists
+candidate observations. Select a model and download the verified original,
+then open that file in OrcaSlicer and slice it there. An unsliced file cannot
+be sent to Print Bay as executable G-code. STEP/STP and FCStd are source CAD
+documents; import support depends on the slicer and installed CAD software.
+Export a mesh from the original CAD application when needed.
+
+For originals archived before this integration, use **Register archived models**.
+Each confirmed batch examines up to ten unassigned transport originals.
+Repeat while the status says more are available. Failed originals remain in
+custody; a later scan can retry them. Existing representations and explicit
+publication workflows are left alone.
+
+Registration uses the original SHA-256 for idempotency, creates no approved
+authority, and does not infer equivalence between different files. 3MF body
+and plate geometry is derived with the existing bounded processor. Packages
+containing G-code remain on the explicit sliced-project workflow. OBJ previews
+triangulate faces for display and ignore material references. STEP headers and
+FreeCAD document metadata are read without executing CAD code. A missing
+thumbnail or unsupported surface does not prevent original retrieval.
+
+The iOS bridge and native AirDrop spool adapter both forward to this same
+scoped endpoint. Their provenance remains distinct. See
+[the transport boundary](../integrations/ios-share-sheet.md) for hardware limits.
+
+### Qualification
+
+On the Pi, read-only checks found both LilBitDrop user services active and
+the deployed ingestion capabilities advertised all six model extensions with
+archive-only authority. The new registration changes were qualified in an
+isolated Observatory, not deployed to production. Tests cover original
+hashes, candidate deduplication, supported previews, backfill authorization,
+and iOS/native adapter receipts against a real local API. The 1280×400
+Chromium check exercises upload, preview, original download and backfill.
+Native AirDrop discovery and transfer remain unverified.

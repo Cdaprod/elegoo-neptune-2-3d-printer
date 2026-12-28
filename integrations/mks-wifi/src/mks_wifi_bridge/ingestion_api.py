@@ -80,6 +80,7 @@ def receipt(archive, sha, identity):
         raise HTTPException(404, "Archived submission receipt not found")
     archive.verified(sha)
     processing = json.loads(row["archive_metadata"]).get("slicer_intake_processing")
+    model = json.loads(row["archive_metadata"]).get("model_intake")
     return {
         "schema_version": 1,
         "receipt_id": identity,
@@ -89,11 +90,17 @@ def receipt(archive, sha, identity):
         "size": row["size"],
         "archived": True,
         "canonical_archive": "verified",
-        "processing": processing["state"] if processing else "not_confirmed",
+        "processing": processing["state"]
+        if processing
+        else model["state"]
+        if model
+        else "not_confirmed",
         "gallery": "models_registered"
-        if processing and (processing.get("bodies") or processing.get("registered_bodies"))
+        if (model and model.get("state") == "complete")
+        or (processing and (processing.get("bodies") or processing.get("registered_bodies")))
         else "not_confirmed",
         **({"project_processing": processing} if processing else {}),
+        **({"model_processing": model} if model else {}),
         "first_seen": row["first_seen"],
         "last_seen": row["last_seen"],
         "printer_command_sent": False,
@@ -133,10 +140,10 @@ def install(app, archive, legacy_auth):
             "processing": {
                 "stl": "existing_surface_preview",
                 "gcode": "existing_deposition_preview",
-                "3mf": "explicit_publication_and_registration",
-                "obj": "archive_only",
-                "step": "archive_only",
-                "fcstd": "archive_only",
+                "3mf": "unsliced_body_candidates; sliced_packages_require_orca_workflow",
+                "obj": "candidate_registration_and_surface_preview",
+                "step": "candidate_registration_and_header_metadata",
+                "fcstd": "candidate_registration_and_embedded_thumbnail_when_present",
             },
         }
 
@@ -167,6 +174,7 @@ def install(app, archive, legacy_auth):
             raise HTTPException(422, "Unsupported ingestion adapter")
         source_uri = request.headers.get("x-artifact-source", "upload:" + filename)
         expected = request.headers.get("x-content-sha256")
+        declared_kind = artifact_kind
         if scoped and not expected:
             raise HTTPException(422, "X-Content-SHA256 required")
         try:
@@ -175,6 +183,11 @@ def install(app, archive, legacy_auth):
                 if artifact_kind is not None and artifact_kind != inferred:
                     raise ValueError("Declared type does not match filename")
                 artifact_kind = inferred
+            if not scoped and artifact_kind is None:
+                try:
+                    artifact_kind = transport_kind(filename)
+                except ValueError:
+                    pass
             submission = ArtifactSubmission(
                 filename,
                 provider,
@@ -209,13 +222,59 @@ def install(app, archive, legacy_auth):
                         raise HTTPException(400, "Incomplete artifact")
                     stream.seek(0)
                     task = asyncio.create_task(
-                        asyncio.to_thread(submit_stream, archive, submission, stream, scoped)
+                        asyncio.to_thread(
+                            submit_stream,
+                            archive,
+                            submission,
+                            stream,
+                            scoped
+                            or (
+                                declared_kind is None
+                                and submission.artifact_kind
+                                in {"manufacturing_geometry", "design_freecad", "slicer_project"}
+                            ),
+                        )
                     )
                     try:
                         sha = await asyncio.shield(task)
                     except asyncio.CancelledError:
                         await task
                         raise
+            # Explicit publication clients register their own representations.
+            # Transport uploads and the HMI model upload register candidates here.
+            register_models = provider not in {
+                "engineering_publication",
+                "orca_slicer",
+                "ci_publication",
+            } and (scoped or declared_kind is None)
+            if register_models and submission.artifact_kind in {
+                "manufacturing_geometry",
+                "design_freecad",
+                "slicer_project",
+            }:
+                from .model_intake import process, register_original
+
+                # Custody has already succeeded. Report downstream failures separately.
+                try:
+                    await process(
+                        request.app,
+                        register_original,
+                        archive,
+                        sha,
+                        filename,
+                        submission.artifact_kind,
+                    )
+                except (ValueError, OSError, KeyError, SyntaxError) as error:
+                    with archive.db() as db:
+                        row = db.execute(
+                            "SELECT metadata FROM fabrication_artifacts WHERE sha256=?", (sha,)
+                        ).fetchone()
+                        data = json.loads(row[0])
+                        data["model_intake"] = {"state": "failed", "reason": str(error)[:240]}
+                        db.execute(
+                            "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
+                            (json.dumps(data), sha),
+                        )
             identity = receipt_id(sha, provider, source_uri, filename)
             return await asyncio.to_thread(receipt, archive, sha, identity)
         except TimeoutError as error:

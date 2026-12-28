@@ -878,6 +878,23 @@ def install(app, read_auth, write_auth, archive):
     registry = ModelRegistry(archive)
     preview_slots = asyncio.Semaphore(2)
 
+    @app.post("/api/model-registry/intake/backfill", dependencies=[Depends(write_auth)])
+    async def backfill(request: Request, after: str = ""):
+        from .model_intake import backfill as register_page
+        from .model_intake import process
+
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                raise HTTPException(413, "Confirmation exceeds limit")
+        try:
+            if json.loads(raw) != {"confirmation": "REGISTER ARCHIVED MODELS"}:
+                raise ValueError("Explicit model registration confirmation required")
+            return await process(request.app, register_page, archive, after)
+        except (ValueError, TypeError) as error:
+            raise HTTPException(422, str(error)) from error
+
     @app.get("/api/model-registry/artifacts/{sha}/metadata", dependencies=[Depends(read_auth)])
     def metadata(sha: str):
         try:

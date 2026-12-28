@@ -667,7 +667,7 @@ class SlicerLibrary:
         }
 
 
-def ingest_sliced_project(archive, sha):
+def ingest_sliced_project(archive, sha, provider="orca_slicer"):
     """Derive typed bodies and exact embedded G-code after canonical custody.
 
     No slicer, macro, printer transport, authority approval or staging is invoked.
@@ -728,7 +728,7 @@ def ingest_sliced_project(archive, sha):
                             work / body["geometry_file"],
                             ArtifactSubmission(
                                 filename,
-                                "orca_slicer",
+                                provider,
                                 f"derived:{sha}#{body['resource']}:{body['object_id']}",
                                 "manufacturing_geometry",
                             ),
@@ -739,7 +739,7 @@ def ingest_sliced_project(archive, sha):
                                 work / plate["geometry_file"],
                                 ArtifactSubmission(
                                     "Plate-" + str(plate["id"]) + ".stl",
-                                    "orca_slicer",
+                                    provider,
                                     f"derived:{sha}#plate:{plate['id']}",
                                     "manufacturing_geometry",
                                 ),

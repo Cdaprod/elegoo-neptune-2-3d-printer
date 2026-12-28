@@ -20,11 +20,12 @@ receipt does not establish CAD validity or print safety. Python scripts, macros,
 backup documents and other unlisted formats are rejected. The canonical archive
 preserves original bytes, filename, SHA-256 and transport-specific provenance.
 
-STL display and G-code reconstruction use existing Observatory preview services.
-3MF body/plate registration still requires the existing explicit publishing
-workflow on the Mac; receiving a 3MF does not automatically register its bodies.
-OBJ, STEP/STP and FCStd are archive-only here. No automatic model authority,
-slicing, staging or printer execution is implied.
+STL and OBJ surfaces use bounded Observatory previews. STEP/STP headers and
+FCStd document metadata are inspected without running CAD; an embedded FCStd
+thumbnail is displayed when present. Unsliced 3MF bodies are registered by the
+existing package processor. All registrations remain candidates. Original files
+can be downloaded for manual slicing. No automatic authority, slicing, staging
+or printer execution is implied.
 
 ## Raspberry Pi commissioning (not automatic)
 
@@ -142,3 +143,22 @@ then returns an archived receipt only after canonical SHA-256 verification.
 Without that flag, the original completed-directory handoff remains supported
 and returns received_pending_ingestion. Neither status confirms gallery or
 processing availability. See [ingestion API](../architecture/ingestion-api.md).
+
+### Compatibility limits
+
+The dedicated ALFA USB adapter remains separate from the management radio.
+The previously observed rtw88_8821au monitor advertisement and available
+channels are preliminary evidence only. They do not prove active monitor
+operation, stable frame transmission or AWDL interoperability. OWL documents
+active monitor mode and direct hardware access as requirements and describes
+itself as experimental and unmaintained. OpenDrop requires AWDL and describes
+its protocol compatibility as experimental. A reported rtw88 transmit timeout
+is not proof of successful or failed AirDrop on this adapter.
+
+References: [OWL requirements](https://github.com/seemoo-lab/owl#requirements),
+[OpenDrop requirements](https://github.com/seemoo-lab/opendrop#requirements),
+[rtw88 timeout report](https://github.com/lwfinger/rtw88/issues/316).
+No radio was activated for model intake qualification. Native discovery and
+an iPhone transfer remain unverified. The authenticated Share Sheet and
+local spool adapter were exercised against the same isolated canonical API;
+this does not establish native AirDrop compatibility.
