@@ -1,0 +1,129 @@
+"""Validate gateway claims and link archived candidates without granting print authority."""
+
+import base64
+import json
+import re
+
+PREFIX = "printbay-gateway:v1:"
+SHA = re.compile(r"[a-f0-9]{64}")
+
+
+def decode(uri, executable):
+    if not uri.startswith(PREFIX):
+        return None
+    encoded = uri[len(PREFIX) :]
+    try:
+        raw = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
+        data = json.loads(raw)
+    except (ValueError, UnicodeError) as error:
+        raise ValueError("Invalid gateway provenance") from error
+    required = {
+        "original_filename",
+        "source_sha256",
+        "gcode_filename",
+        "gcode_sha256",
+        "profiles",
+        "profile_sha256",
+        "orca_version",
+        "slice_seconds",
+        "estimates",
+    }
+    if not isinstance(data, dict) or set(data) != required:
+        raise ValueError("Invalid gateway manifest fields")
+    if any(
+        not isinstance(data[k], str) or not SHA.fullmatch(data[k])
+        for k in ("source_sha256", "gcode_sha256", "profile_sha256")
+    ):
+        raise ValueError("Invalid gateway digest")
+    if data["gcode_sha256"] != executable or data["source_sha256"] == executable:
+        raise ValueError("Gateway executable identity mismatch")
+    if (
+        not isinstance(data["profiles"], dict)
+        or set(data["profiles"]) != {"machine", "process", "filament"}
+        or any(not isinstance(v, str) or not 0 < len(v) <= 160 for v in data["profiles"].values())
+        or not isinstance(data["estimates"], dict)
+        or not set(data["estimates"]) <= {"print_time", "filament_grams", "filament_mm"}
+        or any(not isinstance(v, str) or len(v) > 100 for v in data["estimates"].values())
+        or type(data["slice_seconds"]) not in (float, int)
+        or not 0 <= data["slice_seconds"] <= 3600
+        or not isinstance(data["orca_version"], str)
+        or len(data["orca_version"]) > 100
+        or any(
+            not isinstance(data[k], str) or len(data[k]) > 240 or "/" in data[k] or "\\" in data[k]
+            for k in ("original_filename", "gcode_filename")
+        )
+    ):
+        raise ValueError("Invalid gateway profile or artifact metadata")
+    return data
+
+
+def link(archive, executable, uri, filename):
+    data = decode(uri, executable)
+    if data is None:
+        return
+    if data["gcode_filename"] != filename:
+        raise ValueError("Gateway executable filename mismatch")
+    source = data["source_sha256"]
+    with archive.db() as db:
+        # Only link a previously archived gateway source and its registered
+        # candidate revisions. This is a producer claim, never approved authority.
+        provenance = db.execute(
+            "SELECT 1 FROM artifact_provenance WHERE sha256=? AND provider='filesystem_watcher' "
+            "AND source_uri=?",
+            (source, "printbay-gateway:source:" + source),
+        ).fetchone()
+        if not provenance:
+            raise ValueError("Gateway source has not been archived")
+        revisions = db.execute(
+            "SELECT revision_id FROM model_representations WHERE sha256=? AND active=1 "
+            "AND role='manufacturing_geometry'",
+            (source,),
+        ).fetchall()
+        if not revisions:
+            has_bodies = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='slicer_bodies'"
+            ).fetchone()
+            if has_bodies:
+                revisions = db.execute(
+                    "SELECT DISTINCT revision_id FROM slicer_bodies "
+                    "WHERE source_sha256=? AND revision_id IS NOT NULL",
+                    (source,),
+                ).fetchall()
+                if len(revisions) > 1:
+                    raise ValueError("Gateway 3MF has multiple revisions; review plate association")
+        if not revisions:
+            raise ValueError("Gateway source has no registered model candidate")
+        db.execute(
+            "INSERT OR IGNORE INTO artifact_relationships VALUES(?,?,'derived_from')",
+            (executable, source),
+        )
+        for row in revisions:
+            db.execute(
+                "INSERT OR IGNORE INTO model_representations VALUES(?,?,?,1)",
+                (row[0], executable, "execution_gcode"),
+            )
+        row = db.execute(
+            "SELECT metadata FROM fabrication_artifacts WHERE sha256=?", (executable,)
+        ).fetchone()
+        metadata = json.loads(row[0])
+        claims = metadata.setdefault("gateway_slice_claims", [])
+        if data not in claims:
+            if len(claims) >= 64:
+                raise ValueError("Gateway provenance claim limit exceeded")
+            claims.append(data)
+        db.execute(
+            "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
+            (json.dumps(metadata), executable),
+        )
+
+
+def receipt(archive_metadata, uri, executable):
+    data = decode(uri, executable)
+    if data is None:
+        return None
+    return {
+        "state": "linked"
+        if data in archive_metadata.get("gateway_slice_claims", [])
+        else "not_confirmed",
+        "source_sha256": data["source_sha256"],
+    }

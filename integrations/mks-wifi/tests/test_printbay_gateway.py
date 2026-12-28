@@ -1,0 +1,125 @@
+import hashlib
+import importlib
+from pathlib import Path
+from zipfile import ZipFile
+
+from fastapi.testclient import TestClient
+from test_observatory import make_service
+
+from mks_wifi_bridge.motion_timeline import MotionTimeline
+from mks_wifi_bridge.observatory import create_app
+
+
+def test_gateway_queue_dedup_and_restart(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    gateway = importlib.import_module("gateway")
+    state = tmp_path / "state"
+    state.mkdir()
+    source = tmp_path / "part.stl"
+    source.write_bytes(b"solid part\nendsolid part\n")
+    db = gateway.database(state)
+    sha = gateway.enqueue(db, state, source, "explicit_operator")
+    assert gateway.enqueue(db, state, source, "explicit_operator") == sha
+    gateway.update(db, sha, state="slicing")
+    db.close()
+    db = gateway.database(state)
+    assert db.execute("SELECT state FROM jobs WHERE sha=?", (sha,)).fetchone()[0] == "slicing"
+    assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
+    assert (state / "jobs" / sha / "part.stl").read_bytes() == source.read_bytes()
+    recovered = []
+    monkeypatch.setattr(gateway, "process", lambda _db, _root, row: recovered.append(row["sha"]))
+    assert gateway.work_one(db, state) and recovered == [sha]
+    db.close()
+
+
+def test_gateway_rejects_ambiguous_or_sliced_3mf(tmp_path, monkeypatch):
+    import pytest
+
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    slicer = importlib.import_module("slicer")
+    project = tmp_path / "part.3mf"
+    for members in (
+        ["Metadata/plate_1.json", "Metadata/plate_2.json"],
+        ["Metadata/plate_1.gcode"],
+        ["../unsafe.model"],
+    ):
+        with ZipFile(project, "w") as archive:
+            for name in members:
+                archive.writestr(name, "test")
+        with pytest.raises(ValueError):
+            slicer.validate_project(project)
+
+
+def test_gateway_archive_and_candidate_link(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    delivery = importlib.import_module("delivery")
+    token = "gateway-test-" + "x" * 32
+    monkeypatch.setenv("NEPTUNE_INGESTION_TOKEN", token)
+    app = create_app(make_service(), timeline=MotionTimeline(tmp_path / "ledger.sqlite"))
+    source = (
+        b"solid part\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\n"
+        b"vertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid part\n"
+    )
+    code = b"G90\nG1 X10 E1\n"
+    source_sha, code_sha = (hashlib.sha256(data).hexdigest() for data in (source, code))
+    manifest = {
+        "original_filename": "part.stl",
+        "source_sha256": source_sha,
+        "gcode_filename": "part.gcode",
+        "gcode_sha256": code_sha,
+        "profiles": {"machine": "Neptune Observatory", "process": "Balanced", "filament": "PLA"},
+        "profile_sha256": "a" * 64,
+        "orca_version": "test",
+        "slice_seconds": 1,
+        "estimates": {"print_time": "1m"},
+    }
+
+    def headers(sha, uri):
+        return {
+            "X-Api-Key": token,
+            "Content-Type": "application/octet-stream",
+            "X-Content-SHA256": sha,
+            "X-Artifact-Provider": "filesystem_watcher",
+            "X-Artifact-Source": uri,
+        }
+
+    with TestClient(app) as client:
+        endpoint = "/api/fabrication/ingest?filename="
+        first = client.post(
+            endpoint + "part.stl",
+            content=source,
+            headers=headers(source_sha, "printbay-gateway:source:" + source_sha),
+        )
+        assert first.status_code == 200 and first.json()["gallery"] == "models_registered"
+        uri = delivery.slice_uri(manifest)
+        result = client.post(endpoint + "part.gcode", content=code, headers=headers(code_sha, uri))
+        assert result.status_code == 200, result.text
+        receipt = result.json()
+        assert receipt["gateway_link"]["state"] == "linked"
+        assert not any(
+            receipt[k] for k in ("printing", "selected", "staged", "printer_command_sent")
+        )
+        repeat = client.post(endpoint + "part.gcode", content=code, headers=headers(code_sha, uri))
+        assert repeat.json()["receipt_id"] == receipt["receipt_id"]
+        looked = client.get(
+            "/api/fabrication/ingestion/receipts/" + receipt["receipt_id"],
+            headers={"X-Api-Key": token},
+        ).json()
+        assert looked["gateway_link"]["source_sha256"] == source_sha
+        models = client.get("/api/model-registry/models").json()["items"]
+        assert any(
+            item["gateway_slices"] and item["gateway_slices"][0]["sha256"] == code_sha
+            for item in models
+        )
+        bad = dict(manifest, gcode_sha256="0" * 64)
+        assert (
+            client.post(
+                endpoint + "part.gcode",
+                content=code,
+                headers=headers(code_sha, delivery.slice_uri(bad)),
+            ).status_code
+            == 422
+        )

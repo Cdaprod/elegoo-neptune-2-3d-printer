@@ -79,8 +79,16 @@ def receipt(archive, sha, identity):
     if row is None or not row["archived"]:
         raise HTTPException(404, "Archived submission receipt not found")
     archive.verified(sha)
-    processing = json.loads(row["archive_metadata"]).get("slicer_intake_processing")
-    model = json.loads(row["archive_metadata"]).get("model_intake")
+    metadata = json.loads(row["archive_metadata"])
+    processing = metadata.get("slicer_intake_processing")
+    model = metadata.get("model_intake")
+    gateway = None
+    if row["provider"] == "filesystem_watcher" and row["source_uri"].startswith(
+        "printbay-gateway:v1:"
+    ):
+        from .gateway_provenance import receipt as gateway_receipt
+
+        gateway = gateway_receipt(metadata, row["source_uri"], sha)
     return {
         "schema_version": 1,
         "receipt_id": identity,
@@ -101,6 +109,7 @@ def receipt(archive, sha, identity):
         else "not_confirmed",
         **({"project_processing": processing} if processing else {}),
         **({"model_processing": model} if model else {}),
+        **({"gateway_link": gateway} if gateway else {}),
         "first_seen": row["first_seen"],
         "last_seen": row["last_seen"],
         "printer_command_sent": False,
@@ -275,6 +284,16 @@ def install(app, archive, legacy_auth):
                             "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
                             (json.dumps(data), sha),
                         )
+            if (
+                scoped
+                and provider == "filesystem_watcher"
+                and source_uri.startswith("printbay-gateway:v1:")
+            ):
+                if submission.artifact_kind != "execution_gcode":
+                    raise ValueError("Gateway slice provenance requires G-code")
+                from .gateway_provenance import link
+
+                await asyncio.to_thread(link, archive, sha, source_uri, filename)
             identity = receipt_id(sha, provider, source_uri, filename)
             return await asyncio.to_thread(receipt, archive, sha, identity)
         except TimeoutError as error:

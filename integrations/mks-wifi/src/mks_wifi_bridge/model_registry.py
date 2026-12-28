@@ -533,6 +533,31 @@ class ModelRegistry:
                     model["preview"]["metadata"] = json.loads(
                         model["preview"].get("metadata") or "{}"
                     )
+                model["gateway_slices"] = []
+                for row in db.execute(
+                    "SELECT DISTINCT a.sha256,a.metadata,p.revision_id FROM model_revisions r "
+                    "JOIN model_representations p ON p.revision_id=r.id "
+                    "JOIN fabrication_artifacts a ON a.sha256=p.sha256 "
+                    "WHERE r.model_id=? AND p.role='execution_gcode' AND p.active=1 LIMIT 20",
+                    (model["id"],),
+                ):
+                    for claim in json.loads(row["metadata"]).get("gateway_slice_claims", []):
+                        if not db.execute(
+                            "SELECT 1 FROM model_representations WHERE revision_id=? "
+                            "AND sha256=? AND active=1 AND role IN "
+                            "('manufacturing_geometry','slicer_configuration')",
+                            (row["revision_id"], claim["source_sha256"]),
+                        ).fetchone():
+                            continue
+                        model["gateway_slices"].append(
+                            {
+                                "sha256": row["sha256"],
+                                "source_sha256": claim["source_sha256"],
+                                "profiles": claim["profiles"],
+                                "estimates": claim["estimates"],
+                                "state": "archived_for_operator_review",
+                            }
+                        )
         return models
 
     def import_inventory(self, report):

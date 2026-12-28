@@ -1,0 +1,82 @@
+"""Archive-only delivery over the existing authenticated SSH tunnel."""
+
+import base64
+import hashlib
+import http.client
+import json
+import sys
+from pathlib import Path
+
+import keychain
+
+HERE = Path(__file__).resolve().parent
+SHARED = HERE if (HERE / "ingestion_client.py").exists() else HERE.parent / "lilbitdrop"
+sys.path.insert(0, str(SHARED))
+from ingestion_client import forward  # noqa: E402
+
+PORT = 18000
+KINDS = {
+    ".stl": "manufacturing_geometry",
+    ".obj": "manufacturing_geometry",
+    ".step": "manufacturing_geometry",
+    ".stp": "manufacturing_geometry",
+    ".3mf": "slicer_project",
+    ".fcstd": "design_freecad",
+    ".gcode": "execution_gcode",
+}
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+def capabilities():
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+    try:
+        conn.request(
+            "GET",
+            "/api/fabrication/ingestion/capabilities",
+            headers={"X-Api-Key": keychain.get()},
+        )
+        response = conn.getresponse()
+        raw = response.read(65537)
+        if response.status != 200 or len(raw) > 65536:
+            raise ValueError(
+                f"Scoped Observatory ingestion is unavailable (HTTP {response.status})"
+            )
+        data = json.loads(raw)
+        if not data.get("archive_only") or "filesystem_watcher" not in data.get("providers", []):
+            raise ValueError("Observatory does not advertise archive-only gateway support")
+        return data
+    finally:
+        conn.close()
+
+
+def send(path, source_uri):
+    sha = digest(path)
+    return forward(
+        path,
+        path.name,
+        KINDS[path.suffix.lower()],
+        sha,
+        path.stat().st_size,
+        "gateway",
+        keychain.get(),
+        PORT,
+        provider="filesystem_watcher",
+        source_uri=source_uri,
+    )
+
+
+def slice_uri(manifest):
+    # Provenance is opaque to the existing ingestion API. Preserve the source
+    # association and reproducibility summary with the generated artifact.
+    raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    uri = "printbay-gateway:v1:" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    if len(uri) > 2048:
+        raise ValueError("Gateway provenance exceeds ingestion limit")
+    return uri

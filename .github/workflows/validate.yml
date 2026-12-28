@@ -88,8 +88,8 @@ jobs:
       - name: Lint and formatting
         if: steps.qualification.outputs.cache-hit != 'true'
         run: |
-          uv run --no-sync ruff check src tests ../../integrations/lilbitdrop/*.py ../../integrations/native-airdrop/*.py ../../integrations/native-airdrop/neptune_native_airdrop/*.py ../../deploy/raspberry-pi/airdrop/install*.py ../../deploy/raspberry-pi/airdrop/start-window.py ../../scripts/publish_fabrication.py
-          uv run --no-sync ruff format --check --diff src tests ../../integrations/lilbitdrop/*.py ../../integrations/native-airdrop/*.py ../../integrations/native-airdrop/neptune_native_airdrop/*.py ../../deploy/raspberry-pi/airdrop/install*.py ../../deploy/raspberry-pi/airdrop/start-window.py ../../scripts/publish_fabrication.py
+          uv run --no-sync ruff check src tests ../../integrations/lilbitdrop/*.py ../../integrations/native-airdrop/*.py ../../integrations/native-airdrop/neptune_native_airdrop/*.py ../../integrations/printbay-gateway/*.py ../../deploy/raspberry-pi/airdrop/install*.py ../../deploy/raspberry-pi/airdrop/start-window.py ../../scripts/publish_fabrication.py
+          uv run --no-sync ruff format --check --diff src tests ../../integrations/lilbitdrop/*.py ../../integrations/native-airdrop/*.py ../../integrations/native-airdrop/neptune_native_airdrop/*.py ../../integrations/printbay-gateway/*.py ../../deploy/raspberry-pi/airdrop/install*.py ../../deploy/raspberry-pi/airdrop/start-window.py ../../scripts/publish_fabrication.py
           python -m py_compile ../../integrations/lilbitdrop/*.py
       - name: Compile dashboard JavaScript
         if: steps.qualification.outputs.cache-hit != 'true'

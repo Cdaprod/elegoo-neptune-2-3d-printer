@@ -5,9 +5,20 @@ import json
 from urllib.parse import quote, urlencode
 
 
-def forward(path, filename, kind, digest, size, transport, token, port=8000, provider="lilbitdrop"):
+def forward(
+    path,
+    filename,
+    kind,
+    digest,
+    size,
+    transport,
+    token,
+    port=8000,
+    provider="lilbitdrop",
+    source_uri=None,
+):
     query = urlencode({"filename": filename, "artifact_kind": kind})
-    source = provider + ":" + transport + ":" + quote(filename, safe="")
+    source = source_uri or provider + ":" + transport + ":" + quote(filename, safe="")
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=310)
     try:
         with open(path, "rb") as stream:
@@ -39,7 +50,12 @@ def forward(path, filename, kind, digest, size, transport, token, port=8000, pro
                 or not result.get("receipt_id")
                 or any(
                     result.get(key) is not False
-                    for key in ("printer_command_sent", "printing", "selected", "staged")
+                    for key in (
+                        "printer_command_sent",
+                        "printing",
+                        "selected",
+                        "staged",
+                    )
                 )
             ):
                 raise ValueError("Unverified canonical receipt")

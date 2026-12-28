@@ -349,6 +349,7 @@
     file.processing_state==='complete'&&file.executable_count?file.executable_count+' archived executable(s)':'G-code not confirmed',
     'Original preserved',
    ].join(' · ');
+   else if(file.gateway_slices?.length)info.textContent='Gateway slice archived · operator review required';
    else if(file.model_id)info.textContent=(file.artifact_kind==='execution_gcode'?'Executable G-code · ':file.source_project_sha?'3MF body · ':'Unsliced model · ')+(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
    else if(file.artifact_kind)info.textContent=file.artifact_kind.replaceAll('_',' ')+' · '+(file.bytes_available?'Archived':'Not archived');
    button.append(image,name,info);
@@ -527,7 +528,7 @@
     registryPrevious.disabled=!pagination.previous.length;registryNext.disabled=!result.next;
     registryPrevious.onclick=()=>{pagination.before=pagination.previous.pop();loadFiles();};registryNext.onclick=()=>{pagination.previous.push(pagination.before);pagination.before=result.next;loadFiles();};
     for(const row of result.items){
-     const file=collection!=='unassigned'?{...row.preview,source_modified_at:row.source_modified_at,registered_at:row.created_at,model_id:row.id,identity_state:row.identity_state,display_name:row.name,filename:row.preview?.filename||row.name,sha256:row.preview?.sha256}:row;
+     const file=collection!=='unassigned'?{...row.preview,gateway_slices:row.gateway_slices,source_modified_at:row.source_modified_at,registered_at:row.created_at,model_id:row.id,identity_state:row.identity_state,display_name:row.name,filename:row.preview?.filename||row.name,sha256:row.preview?.sha256}:row;
      const surface=/\.(stl|obj)$/i.test(file.filename||'')&&file.archived===1;const gcode=/\.(gcode|gco|gc|g)$/i.test(file.filename||'')&&file.archived===1;
      const thumbnail=file.metadata?.model_intake?.description?.preview==='embedded_thumbnail';
      host.append(card({...file,archive:true,engineering:surface||thumbnail,thumbnail_available:thumbnail,source_present:surface||gcode,bytes_available:!!file.archived,geometry_available:surface||gcode},'archive'));
