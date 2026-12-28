@@ -63,6 +63,9 @@ if host and not any(
 autoconnect = os.environ.get("OCTOPRINT_MKS_AUTO_CONNECT", "false").lower()
 if autoconnect not in {"true", "false"}:
     raise SystemExit("OCTOPRINT_MKS_AUTO_CONNECT must be true or false")
+usb_auto = os.environ.get("OCTOPRINT_USB_AUTO_CONNECT", "false").lower()
+if usb_auto not in {"false", "preserve"}:
+    raise SystemExit("OCTOPRINT_USB_AUTO_CONNECT must be false or preserve")
 if transport == "usb" and autoconnect == "true":
     raise SystemExit("MKS auto-connect is not permitted for USB")
 
@@ -90,6 +93,10 @@ else:
 
 if connector not in (None, "serial"):
     raise SystemExit("Refusing to replace a non-serial printer connector")
+preserve_usb_auto = (
+    transport == "usb" and usb_auto == "preserve"
+    and connection.get("autoconnect") is True and parameters.get("port") == selected_port
+)
 if transport == "usb" or parameters.get("port") in (None, "", "AUTO"):
     if parameters.get("port") != selected_port:
         parameters["port"] = selected_port
@@ -99,7 +106,7 @@ if transport == "usb" or parameters.get("port") in (None, "", "AUTO"):
         changed = True
 if autoconnect == "true" and parameters.get("port") != selected_port:
     raise SystemExit("Refusing auto-connect: selected port differs from the MKS endpoint")
-enabled = autoconnect == "true"
+enabled = autoconnect == "true" or preserve_usb_auto
 if connection.get("autoconnect") is not enabled:
     connection["autoconnect"] = enabled
     changed = True

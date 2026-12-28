@@ -12,7 +12,7 @@ import yaml
 ROOT = Path(__file__).parents[1]
 
 
-def configure(tmp_path, config, *, modern=True, transport="usb", auto="false"):
+def configure(tmp_path, config, *, modern=True, transport="usb", auto="false", usb_auto="false"):
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(config))
     script = (ROOT / "integrations/octoprint/91-configure-mks-remote").read_text()
@@ -26,6 +26,7 @@ def configure(tmp_path, config, *, modern=True, transport="usb", auto="false"):
         "OCTOPRINT_CONFIG_DIR": str(tmp_path),
         "OCTOPRINT_TRANSPORT": transport,
         "OCTOPRINT_MKS_AUTO_CONNECT": auto,
+        "OCTOPRINT_USB_AUTO_CONNECT": usb_auto,
         "OCTOPRINT_MKS_WIFI_HOST": "printer.example",
         "OCTOPRINT_MKS_WIFI_PORT": "8080",
     }
@@ -67,6 +68,25 @@ def test_refuses_nonserial_connector_or_usb_auto(tmp_path):
     assert result.returncode != 0
     result, _ = configure(tmp_path, {}, auto="true")
     assert result.returncode != 0
+
+
+def test_usb_preserve_never_enables_autoconnect_for_a_different_port(tmp_path):
+    config = {
+        "printerConnection": {
+            "autoconnect": True,
+            "preferred": {"parameters": {"port": "/dev/ttyUSB-printer"}},
+        }
+    }
+    result, saved = configure(tmp_path, config, usb_auto="preserve")
+    assert result.returncode == 0
+    assert saved["printerConnection"]["autoconnect"] is True
+    config["printerConnection"]["preferred"]["parameters"]["port"] = "/dev/other"
+    result, saved = configure(tmp_path, config, usb_auto="preserve")
+    assert result.returncode == 0
+    assert saved["printerConnection"]["autoconnect"] is False
+    result, saved = configure(tmp_path, config)
+    assert result.returncode == 0
+    assert saved["printerConnection"]["autoconnect"] is False
 
 
 def test_restore_blocks_traversal_and_disables_connection(tmp_path):
