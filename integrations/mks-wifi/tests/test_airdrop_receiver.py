@@ -1,0 +1,215 @@
+"""Exercise native handoff and guards without a radio or printer."""
+
+import gzip
+import hashlib
+import importlib
+import importlib.util
+import io
+import stat
+from pathlib import Path
+from types import SimpleNamespace
+from zipfile import ZipFile
+
+import pytest
+
+
+@pytest.fixture
+def modules(monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/native-airdrop"
+    monkeypatch.syspath_prepend(str(root))
+    spec = importlib.util.spec_from_file_location("neptune_airdrop_receiver", root / "receiver.py")
+    receiver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(receiver)
+    return importlib.import_module("spool"), receiver, importlib.import_module("radio_guard")
+
+
+def cpio(entries, newc=False):
+    result = bytearray()
+    for name, mode, data in [*entries, ("TRAILER!!!", 0, b"")]:
+        encoded = name.encode() + b"\0"
+        if newc:
+            fields = [1, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(encoded), 0]
+            header = b"070701" + "".join(f"{x:08x}" for x in fields).encode()
+            align = 4
+        else:
+            header = (
+                "070707"
+                + f"{0:06o}{1:06o}{mode:06o}{0:06o}{0:06o}"
+                + f"{1:06o}{0:06o}{0:011o}{len(encoded):06o}{len(data):011o}"
+            ).encode()
+            align = 1
+        result.extend(header + encoded)
+        result.extend(b"\0" * (-(len(header) + len(encoded)) % align))
+        result.extend(data)
+        result.extend(b"\0" * (-len(data) % align))
+    return bytes(result)
+
+
+@pytest.mark.parametrize("newc", [False, True])
+@pytest.mark.parametrize("compressed", [False, True])
+def test_cpio_accepts_only_one_regular_model(modules, newc, compressed):
+    spool, _, _ = modules
+    raw = b"ISO-10303-21;\nEND-ISO-10303-21;"
+    out = io.BytesIO()
+    wire = cpio([("./part.step", stat.S_IFREG, raw)], newc)
+    if compressed:
+        wire = gzip.compress(wire)
+    assert spool.unpack_one(io.BytesIO(wire), out) == "part.step"
+    assert out.getvalue() == raw
+    for entries in (
+        [("../part.step", stat.S_IFREG, raw)],
+        [("part.step", stat.S_IFLNK, raw)],
+        [("part.gcode", stat.S_IFREG, raw)],
+        [("a.step", stat.S_IFREG, raw), ("b.step", stat.S_IFREG, raw)],
+    ):
+        with pytest.raises(ValueError):
+            spool.unpack_one(io.BytesIO(cpio(entries, newc)), io.BytesIO())
+    with pytest.raises(ValueError):
+        spool.unpack_one(io.BytesIO(cpio([("a.step", stat.S_IFREG, raw)], newc)[:-8]), io.BytesIO())
+
+
+def test_queue_retry_and_verified_receipt(modules, tmp_path, monkeypatch):
+    spool, _, _ = modules
+    monkeypatch.setattr(spool.shutil, "disk_usage", lambda _: SimpleNamespace(free=10**12))
+    root = tmp_path / "queue"
+    raw = b"ISO-10303-21;\nEND-ISO-10303-21;"
+    identity = spool.enqueue(root, io.BytesIO(cpio([("part.step", stat.S_IFREG, raw)])))
+    assert (root / "pending" / identity / "part.step").read_bytes() == raw
+
+    def unavailable(*_args, **_kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr(spool, "submit", unavailable)
+    for i in range(5):
+        assert spool.drain(root, tmp_path / "token", clock=lambda i=i: 10**10 + i * 10000)
+    assert (root / "failed" / identity).is_dir()
+    spool.retry(root, identity)
+    expected = hashlib.sha256(raw).hexdigest()
+
+    def success(_item, _name, _token, _port, expected_sha):
+        assert expected_sha == expected
+        return {"sha256": expected, "canonical_archive": "verified"}
+
+    monkeypatch.setattr(spool, "submit", success)
+    assert spool.drain(root, tmp_path / "token") == ["archived"]
+    assert (root / "completed" / identity / "receipt.json").is_file()
+    assert not (root / "completed" / identity / "part.step").exists()
+
+
+def test_chunk_limits_and_link_scope(modules):
+    _, receiver, _ = modules
+    output = io.BytesIO()
+    receiver.read_chunks(io.BytesIO(b"3\r\nabc\r\n0\r\n\r\n"), output, float("inf"))
+    assert output.read() == b"abc"
+    for raw in (b"ffffffff\r\n", b"3\r\nabcXX", b"0\r\nTrailer: x\r\n"):
+        with pytest.raises(ValueError):
+            receiver.read_chunks(io.BytesIO(raw), io.BytesIO(), float("inf"))
+    assert receiver.peer_allowed(("fe80::1", 1, 0, 7), 7)
+    assert not receiver.peer_allowed(("192.168.0.1", 1), 7)
+    assert not receiver.peer_allowed(("fe80::1", 1, 0, 8), 7)
+
+
+def test_guard_preserves_management_route(modules, tmp_path):
+    _, _, guard = modules
+    net = tmp_path / "net"
+    (net / "wlan1").mkdir(parents=True)
+    device = tmp_path / "usb"
+    device.mkdir()
+    (device / "idVendor").write_text("0bda")
+    (device / "idProduct").write_text("0811")
+    (net / "wlan1/device").symlink_to(device, target_is_directory=True)
+
+    def query(*args):
+        if args[:2] == ("address", "show"):
+            return (
+                [{"addr_info": []}]
+                if args[-1] == "wlan1"
+                else [{"addr_info": [{"family": "inet", "local": "192.168.0.20"}]}]
+            )
+        return [{"dev": "wlan0"}] if args[0] == "-4" else []
+
+    assert guard.check(net, query)["management_address_preserved"]
+
+    def unsafe(*args):
+        return [{"dev": "wlan1"}] if args[0] == "-4" else query(*args)
+
+    with pytest.raises(ValueError):
+        guard.check(net, unsafe)
+    (device / "idProduct").write_text("0000")
+    with pytest.raises(ValueError):
+        guard.check(net, query)
+
+
+def test_owner_configuration_is_private_and_explicit(modules, tmp_path):
+    _, receiver, _ = modules
+    config = tmp_path / "config.json"
+    config.write_text(
+        '{"enabled":true,"allow_unverified_peers":true,"radio":"wlan1","interface":"awdl0"}'
+    )
+    config.chmod(0o600)
+    assert receiver.configuration(config)["enabled"]
+    config.chmod(0o644)
+    with pytest.raises(ValueError):
+        receiver.configuration(config)
+
+
+def test_supervisor_stops_child_when_management_guard_fails(modules, monkeypatch):
+    _, _, guard = modules
+    events = []
+
+    class Child:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            events.append("terminated")
+
+        def wait(self, timeout):
+            return 0
+
+    checks = iter([True, False])
+
+    def check():
+        if not next(checks):
+            raise ValueError("management route changed")
+
+    monkeypatch.setattr(guard, "check", check)
+    monkeypatch.setattr(guard.subprocess, "Popen", lambda *_a, **_kw: Child())
+    monkeypatch.setattr(guard.signal, "signal", lambda *_a: None)
+    monkeypatch.setattr(guard.time, "sleep", lambda *_a: None)
+    with pytest.raises(ValueError, match="management route"):
+        guard.supervise()
+    assert events == ["terminated"]
+
+
+def test_checksum_mismatch_never_reaches_ingestion(modules, tmp_path, monkeypatch):
+    submit = importlib.import_module("submit")
+    directory = tmp_path / "spool"
+    directory.mkdir(mode=0o700)
+    (directory / "part.step").write_bytes(b"ISO-10303-21;\nEND-ISO-10303-21;")
+    token = tmp_path / "token"
+    token.write_text("x" * 40)
+    token.chmod(0o600)
+    monkeypatch.setattr(submit, "forward", lambda *_a, **_kw: pytest.fail("Unexpected upload"))
+    with pytest.raises(ValueError, match="checksum"):
+        submit.submit(directory, "part.step", token, expected_sha="0" * 64)
+
+
+def test_unsliced_3mf_accepted_but_sliced_rejected(modules, tmp_path, monkeypatch):
+    spool, _, _ = modules
+    monkeypatch.setattr(spool.shutil, "disk_usage", lambda _: SimpleNamespace(free=10**12))
+
+    def package(sliced):
+        out = io.BytesIO()
+        with ZipFile(out, "w") as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("3D/3dmodel.model", "<model/>")
+            if sliced:
+                archive.writestr("Metadata/plate_1.gcode", "G1 X0")
+        return out.getvalue()
+
+    queue = tmp_path / "queue"
+    assert spool.enqueue(queue, io.BytesIO(cpio([("part.3mf", stat.S_IFREG, package(False))])))
+    with pytest.raises(ValueError, match="unsliced"):
+        spool.enqueue(queue, io.BytesIO(cpio([("part.3mf", stat.S_IFREG, package(True))])))
+    assert len(list((queue / "pending").iterdir())) == 1

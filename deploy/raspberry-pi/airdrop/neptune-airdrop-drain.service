@@ -1,0 +1,15 @@
+[Unit]
+Description=Archive queued Neptune AirDrop originals
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/elegoo-neptune-2-3d-printer/integrations/native-airdrop/receiver.py drain --config %h/.config/neptune-airdrop/config.json --state %h/.local/state/neptune-airdrop --token-file %h/.config/lilbitdrop/ingestion-token
+UMask=0077
+StateDirectory=neptune-airdrop
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/neptune-airdrop
+Environment=PYTHONDONTWRITEBYTECODE=1

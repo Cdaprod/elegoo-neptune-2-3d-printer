@@ -2,10 +2,14 @@
 
 import hashlib
 import importlib.util
+import io
+import json
 import socket
+import stat
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -51,6 +55,24 @@ def test_native_archive_only_and_spool_boundaries(tmp_path, monkeypatch):
             assert receipt["sha256"] == hashlib.sha256(data).hexdigest()
             assert receipt["canonical_archive"] == "verified" and receipt["archived"]
             assert receipt["printing"] is False and receipt["staged"] is False
+            native_dir = Path(__file__).parents[3] / "integrations/native-airdrop"
+            monkeypatch.syspath_prepend(str(native_dir))
+            import spool as native_spool
+            from test_airdrop_receiver import cpio
+
+            monkeypatch.setattr(
+                native_spool.shutil, "disk_usage", lambda _: SimpleNamespace(free=10**12)
+            )
+            step = b"ISO-10303-21;\nEND-ISO-10303-21;"
+            queue = tmp_path / "queue"
+            identity = native_spool.enqueue(
+                queue, io.BytesIO(cpio([("part.step", stat.S_IFREG, step)]))
+            )
+            assert native_spool.drain(queue, token_file, listener.getsockname()[1]) == ["archived"]
+            saved = json.loads((queue / "completed" / identity / "receipt.json").read_text())
+            assert saved["sha256"] == hashlib.sha256(step).hexdigest()
+            assert saved["canonical_archive"] == "verified"
+            assert saved["printing"] is False and saved["staged"] is False
             with pytest.raises(OSError):
                 module.submit(spool, "link.obj", token_file)
             with pytest.raises(ValueError):

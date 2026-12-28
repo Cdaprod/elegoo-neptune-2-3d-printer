@@ -1,0 +1,21 @@
+[Unit]
+Description=Neptune restricted OpenDrop receiver
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=%h/src/opendrop/.venv/bin/python %h/elegoo-neptune-2-3d-printer/integrations/native-airdrop/receiver.py serve --config %h/.config/neptune-airdrop/config.json --state %h/.local/state/neptune-airdrop
+Restart=on-failure
+RestartSec=30
+UMask=0077
+StateDirectory=neptune-airdrop
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/neptune-airdrop
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+# User unit. Do not enable until the owner has approved native interoperability.

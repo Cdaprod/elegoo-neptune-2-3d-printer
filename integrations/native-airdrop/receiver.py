@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Restricted OpenDrop 0.13 receiver. Does not configure or start any radio."""
+
+import argparse
+import importlib.metadata
+import ipaddress
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from radio_guard import check, ip_json
+from spool import MAX_WIRE, drain, enqueue, private_dir, retry
+
+INTERFACE = "awdl0"
+PORT = 8771
+
+
+def configuration(path):
+    info = path.lstat()
+    import stat
+
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Configuration must be a private owned regular file")
+    data = json.loads(path.read_text())
+    if data != {
+        "enabled": True,
+        "allow_unverified_peers": True,
+        "radio": "wlan1",
+        "interface": INTERFACE,
+    }:
+        raise ValueError("Explicit owner approval for the dedicated adapter is required")
+    return data
+
+
+def read_exact(stream, count, deadline):
+    parts = []
+    while count:
+        if time.monotonic() > deadline:
+            raise ValueError("Transfer deadline exceeded")
+        read = getattr(stream, "read1", stream.read)
+        block = read(min(count, 65536))
+        if not block:
+            raise ValueError("Incomplete request")
+        parts.append(block)
+        count -= len(block)
+    return b"".join(parts)
+
+
+def chunk_line(stream, deadline):
+    line = bytearray()
+    while len(line) <= 128:
+        line.extend(read_exact(stream, 1, deadline))
+        if line.endswith(b"\r\n"):
+            return bytes(line)
+    raise ValueError("Chunk header exceeds limit")
+
+
+def read_chunks(stream, output, deadline):
+    total = 0
+    for _ in range(8192):
+        if time.monotonic() > deadline:
+            raise ValueError("Transfer deadline exceeded")
+        line = chunk_line(stream, deadline)
+        if len(line) > 128 or not line.endswith(b"\r\n"):
+            raise ValueError("Invalid chunk header")
+        length = line[:-2].split(b";", 1)[0]
+        if not length or any(c not in b"0123456789abcdefABCDEF" for c in length):
+            raise ValueError("Invalid chunk size")
+        size = int(length, 16)
+        if size == 0:
+            if read_exact(stream, 2, deadline) != b"\r\n":
+                raise ValueError("Chunk trailers are not supported")
+            output.seek(0)
+            return
+        total += size
+        if total > MAX_WIRE:
+            raise ValueError("Transfer exceeds limit")
+        remaining = size
+        while remaining:
+            block = min(remaining, 65536)
+            output.write(read_exact(stream, block, deadline))
+            remaining -= block
+        if read_exact(stream, 2, deadline) != b"\r\n":
+            raise ValueError("Invalid chunk terminator")
+    raise ValueError("Too many chunks")
+
+
+def read_body(stream, output, length, deadline):
+    if not 0 < length <= MAX_WIRE:
+        raise ValueError("Transfer exceeds limit")
+    while length:
+        size = min(length, 65536)
+        output.write(read_exact(stream, size, deadline))
+        length -= size
+    output.seek(0)
+
+
+def peer_allowed(address, index):
+    try:
+        return (
+            ipaddress.IPv6Address(address[0].split("%", 1)[0]).is_link_local and address[3] == index
+        )
+    except (ValueError, IndexError):
+        return False
+
+
+def transport_ready():
+    check()
+    result = subprocess.run(
+        ["systemctl", "is-active", "neptune-awdl.service"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    if result.returncode or result.stdout.strip() != "active":
+        raise ValueError("Dedicated AWDL service is not active")
+    addresses = ip_json("-6", "address", "show", "dev", INTERFACE)
+    if not any(
+        a.get("scope") == "link"
+        and "tentative" not in a.get("flags", [])
+        and ipaddress.IPv6Address(a["local"]).is_link_local
+        for item in addresses
+        for a in item.get("addr_info", [])
+    ):
+        raise ValueError("Dedicated AWDL link-local address is unavailable")
+
+
+def serve(state):
+    if importlib.metadata.version("opendrop") != "0.13.0":
+        raise ValueError("Receiver requires the reviewed OpenDrop 0.13.0")
+
+    from opendrop.config import AirDropConfig
+    from opendrop.server import AirDropServer, AirDropServerHandler, HTTPServerV6
+
+    index = socket.if_nametoindex(INTERFACE)
+    private_dir(state)
+    config = AirDropConfig(
+        airdrop_dir=str(state / "opendrop"),
+        interface=INTERFACE,
+        computer_name="Neptune Print Bay",
+        computer_model="Neptune Print Bay",
+    )
+    asks = {}
+
+    class Handler(AirDropServerHandler):
+        def setup(self):
+            self.request.settimeout(15)
+            super().setup()
+
+        def log_message(self, *_args):
+            pass  # Never log peer names, paths or request bodies.
+
+        def reply_error(self, status):
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+        def handle_expect_100(self):
+            # The upload handler sends 100 only after its own admission checks.
+            return True
+
+        def do_POST(self):
+            if not peer_allowed(self.client_address, index):
+                return self.reply_error(403)
+            if self.path in ("/Discover", "/Ask"):
+                lengths = self.headers.get_all("Content-Length", [])
+                if (
+                    len(lengths) != 1
+                    or len(lengths[0]) > 6
+                    or not lengths[0].isdigit()
+                    or not 0 < int(lengths[0]) <= 65536
+                    or self.headers.get("Transfer-Encoding")
+                ):
+                    return self.reply_error(400)
+                if self.headers.get("Expect", "").lower() == "100-continue":
+                    self.send_response_only(100)
+                    self.end_headers()
+                try:
+                    if self.path == "/Ask":
+                        self.handle_ask()
+                        if len(asks) >= 64:
+                            asks.clear()
+                        asks[self.client_address[0]] = time.monotonic() + 30
+                    else:
+                        self.handle_discover()
+                except (OSError, ValueError, KeyError):
+                    self.close_connection = True
+                return
+            if self.path != "/Upload":
+                return self.reply_error(404)
+            key = self.client_address[0]
+            if asks.pop(key, 0) < time.monotonic():
+                return self.reply_error(403)
+            lengths = self.headers.get_all("Content-Length", [])
+            encodings = self.headers.get_all("Transfer-Encoding", [])
+            chunked = len(encodings) == 1 and encodings[0].lower() == "chunked"
+            sized = (
+                len(lengths) == 1
+                and len(lengths[0]) <= 12
+                and lengths[0].isdigit()
+                and not encodings
+            )
+            if self.headers.get("Content-Type", "").lower() != "application/x-cpio" or not (
+                (chunked and not lengths) or sized
+            ):
+                return self.reply_error(400)
+            try:
+                if self.headers.get("Expect", "").lower() == "100-continue":
+                    self.send_response_only(100)
+                    self.end_headers()
+                if shutil.disk_usage(state).free < 1024**3 + MAX_WIRE:
+                    return self.reply_error(503)
+                with tempfile.TemporaryFile(dir=state) as wire:
+                    deadline = time.monotonic() + 300
+                    if chunked:
+                        read_chunks(self.rfile, wire, deadline)
+                    else:
+                        read_body(self.rfile, wire, int(lengths[0]), deadline)
+                    enqueue(state / "queue", wire)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+            except (ValueError, OSError):
+                self.reply_error(422)
+            self.close_connection = True
+
+        def do_GET(self):
+            self.reply_error(405)
+
+        def do_HEAD(self):
+            self.reply_error(405)
+
+    class GuardedHTTPServer(HTTPServerV6):
+        last_check = 0
+
+        def get_request(self):
+            connection, address = super().get_request()
+            try:
+                if not peer_allowed(address, index):
+                    raise OSError("Peer is outside the dedicated link")
+                connection.settimeout(15)
+                return self.tls_context.wrap_socket(connection, server_side=True), address
+            except OSError:
+                connection.close()
+                raise
+
+        def service_actions(self):
+            if time.monotonic() - self.last_check > 10:
+                transport_ready()
+                self.last_check = time.monotonic()
+
+    class Server(AirDropServer):
+        def _init_server(self):
+            if not self.ip_addr.is_link_local:
+                raise ValueError("AWDL must have an IPv6 link-local address")
+            Handler.config = self.config
+            address = (str(self.ip_addr), PORT, 0, index)
+            server = GuardedHTTPServer(address, Handler)
+            try:
+                server.tls_context = self.config.get_ssl_context()
+            except Exception:
+                server.server_close()
+                raise
+            return server
+
+    server = Server(config)
+
+    def stop(_signal, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        server.start_service()
+        server.start_server()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.zeroconf.unregister_all_services()
+        server.zeroconf.close()
+        server.http_server.server_close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "action", choices=("check", "diagnose", "serve", "drain", "status", "retry")
+    )
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--token-file", type=Path)
+    parser.add_argument("--id")
+    args = parser.parse_args()
+    if args.action == "diagnose":
+        checks = {}
+        for name, operation in (
+            ("owner_configuration", lambda: configuration(args.config)),
+            ("transport", transport_ready),
+            ("opendrop_version", lambda: importlib.metadata.version("opendrop") == "0.13.0"),
+        ):
+            try:
+                checks[name] = operation() is not False
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                subprocess.SubprocessError,
+                importlib.metadata.PackageNotFoundError,
+            ):
+                checks[name] = False
+        print(
+            json.dumps(
+                {"checks": checks, "ready": all(checks.values()), "discovery_verified": False}
+            )
+        )
+        raise SystemExit(0 if all(checks.values()) else 1)
+    if args.action == "status":
+        root = args.state / "queue"
+        counts = {
+            name: sum(1 for _ in (root / name).iterdir()) if (root / name).is_dir() else 0
+            for name in ("pending", "completed", "failed")
+        }
+        counts["failed_ids"] = (
+            sorted(p.name for p in (root / "failed").iterdir())[:32]
+            if (root / "failed").is_dir()
+            else []
+        )
+        print(json.dumps(counts))
+        return
+    if args.action == "drain":
+        if not args.token_file:
+            parser.error("--token-file is required")
+        print(json.dumps({"outcomes": drain(args.state / "queue", args.token_file)}))
+        return
+    if args.action == "retry":
+        if not args.id:
+            parser.error("--id is required")
+        retry(args.state / "queue", args.id)
+        print(json.dumps({"status": "queued"}))
+        return
+    configuration(args.config)
+    transport_ready()
+    socket.if_nametoindex(INTERFACE)
+    if importlib.metadata.version("opendrop") != "0.13.0":
+        raise ValueError("Receiver requires the reviewed OpenDrop 0.13.0")
+    if args.action == "check":
+        print(json.dumps({"awdl_interface": INTERFACE, "discovery_verified": False}))
+        return
+    os.umask(0o077)
+    serve(private_dir(args.state))
+
+
+if __name__ == "__main__":
+    main()

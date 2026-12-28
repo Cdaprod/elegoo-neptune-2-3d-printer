@@ -114,26 +114,87 @@ the public CA certificate to check the TLS gateway with certificate validation.
 The same fixture and provenance are reused on repeat runs. An iPhone Share
 Sheet interaction remains a separate operator check.
 
-## Native AirDrop boundary
+## Native AirDrop integration
 
-Native discovery and transport are separate from the Share Sheet. The
-read-only `deploy/raspberry-pi/airdrop/check.py` identifies USB wireless
-candidates without configuring interfaces. It cannot establish AWDL support.
-The `neptune-airdrop-ingest@.service` file is an inactive template, not a
-receiver. A future qualified receiver must atomically publish a complete
-regular file to the owned `~/.local/share/neptune/airdrop-complete` spool
-before invoking an instance. The adapter rejects symlinks, unsafe names,
-changing files and oversized or unsupported artifacts, then uses the same
-canonical ingestion API with distinct `native_airdrop` provenance. It never
-deletes the source or stages, selects or prints it.
+The native receiver is separate from the HTTPS Share Sheet bridge. The
+receiver and OWL units are **staged as source only**; neither is enabled or
+started by installation. Native iPhone discovery and transfer are not yet
+qualified. The existing Share Sheet services remain independent.
 
-Do not activate OWL, OpenDrop, Nexmon or monitor interfaces on the management
-radio. Hardware qualification requires a dedicated compatible adapter, an
-isolated transport and an actual iPhone discovery and transfer. A compiled
-binary or USB device alone does not establish native AirDrop support. Preserve
-stock boot firmware and plan any driver replacement or reboot for an approved
-maintenance window with a recovery path.
+The existing Pi installation was reconciled against OpenDrop 0.13.0,
+setuptools 80.9.0 and OWL source revision
+`0ee3263f944ea721c355f826aa90d636d012a512`. The reviewed OWL binary SHA-256
+was `af69c6e67aa828de0e3a461c10684f5e93c8aa84204c89ea3b76ba80f528f1fc`.
+These identify the inspected artifacts; they do not establish radio compatibility.
+The receiver was qualified with OpenDrop's libarchive CPIO output and an isolated
+Observatory API. No native service was started or production configuration changed.
 
+### Components and boundaries
+
+- The system OWL service uses only the dedicated USB adapter. Its supervisor
+  checks the USB identity, absence of a LAN address/default route on that
+  adapter, and the management address and IPv4 default route on wlan0.
+  It stops the child if those checks fail. It never edits NetworkManager,
+  routes or the management interface. After a failure it requires operator
+  review; it does not restart the radio automatically.
+- The user receiver requires the active guarded OWL unit and a link-local
+  IPv6 address on awdl0. It binds to that address, checks the peer's link
+  scope, and advertises through OpenDrop 0.13.0. It does not configure radios.
+  The service exits if its transport checks fail. Systemd bounds restart attempts.
+- OpenDrop does not authenticate Apple peers. The private configuration
+  defaults to disabled and requires an explicit acknowledgement of unverified
+  peers before starting. Restrict acceptance to one STL, STEP/STP or unsliced
+  3MF, with bounded gzip/CPIO and HTTP input. No archive paths are extracted.
+  Incoming files enter a private durable queue; an HTTP success means queued,
+  not canonically archived. The drain service verifies the original hash and
+  forwards with the separate ingestion credential. It never selects, stages,
+  slices or prints. Receipts are retained after canonical verification.
+- Failed deliveries retain their bytes in the failed queue after five attempts.
+  The timer retries only archive submissions. Inspect queue counts and failed
+  IDs using the receiver's `status` action; the local `retry --id ID` action
+  requeues a reviewed failed item. Retry uses the same content hash.
+
+### Installation and activation boundaries
+
+The root installer at `deploy/raspberry-pi/airdrop/install.py` defaults to a
+dry run. It requires the reviewed OWL binary and its SHA-256; with `--install`
+it stages a root-owned binary, guard and system unit, refusing to overwrite an
+existing installation. Review the binary provenance and dependencies first.
+The user installer stages the receiver and drain units and creates a disabled
+private configuration without overwriting existing files. Neither installer
+starts or enables anything. The existing OpenDrop virtual environment must
+contain version 0.13.0; its setuptools pin is 80.9.0. Keep the ingestion token
+in its existing private file. The user units use the existing checkout and
+virtual environment paths.
+
+A separate owner-approved radio maintenance window is required to start OWL.
+After its guard passes and the dedicated AWDL interface is ready, the owner
+must explicitly enable the private receiver configuration and start the user
+receiver and drain timer. Do not enable OWL at boot until hardware acceptance
+and recovery behavior have been reviewed. Stopping these units leaves the
+Share Sheet bridge and printer services independent. The supervisor cannot
+prove that the driver remains stable or that iOS will discover the device.
+
+### Hardware acceptance still required
+
+1. Confirm the guarded OWL process starts on the dedicated ALFA adapter
+   without changing wlan0, its connection, address or default route. Check
+   stability across repeated transfers and an orderly stop. If the driver
+   cannot sustain the required AWDL operations, stop and preserve management
+   connectivity; a different compatible adapter may be needed.
+2. Confirm the iPhone's native AirDrop picker actually lists **Neptune Print
+   Bay** with its discoverability settings appropriate for the test. OWL
+   requires active monitor support; advertised monitor capability alone is
+   insufficient. OpenDrop is experimental and does not provide Apple peer
+   authentication. Its upstream BLE discovery limitations also mean visibility
+   cannot be guaranteed from a running service or mDNS announcement.
+3. Send one unsliced STL, STEP and 3MF from iOS. Verify each receipt, original
+   SHA-256, model candidate and original download in Observatory. Check that
+   unsupported or sliced files do not enter the queue and nothing is staged
+   or printed. Test a temporarily unavailable ingestion endpoint and recovery.
+4. Stop the native services and verify the management network and independent
+   HTTPS Share Sheet remain available. Record any discovery or transfer
+   failure before changing driver or firmware.
 
 ## API-first handoff (preferred)
 

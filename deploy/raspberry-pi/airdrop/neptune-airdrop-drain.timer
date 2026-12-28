@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry queued Neptune AirDrop archival
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=30s
+Unit=neptune-airdrop-drain.service
+
+[Install]
+WantedBy=timers.target
