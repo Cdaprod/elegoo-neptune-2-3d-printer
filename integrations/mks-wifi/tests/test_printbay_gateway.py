@@ -241,3 +241,22 @@ def test_gateway_rejects_inconsistent_support_evidence(monkeypatch):
     manifest["support"]["path_counts"] = {"walls": 3}
     with pytest.raises(ValueError, match="Inconsistent"):
         decode(delivery.slice_uri(manifest), "b" * 64)
+
+
+def test_support_experiment_is_bounded_and_uses_geometric_proxies(monkeypatch, tmp_path):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    experiment = importlib.import_module("optimize_support")
+    qualify = importlib.import_module("qualify_support")
+    candidates = list(experiment.candidates())
+    assert len(candidates) == 34
+    assert len({name for name, _, _ in candidates}) == 34
+    control = tmp_path / "control.stl"
+    qualify.control_stl(control)
+    triangles = experiment.mesh_triangles(control)
+    section = experiment.section(triangles, 1.1, include_centers=True)
+    assert section["closed_contours"] == 1
+    assert section["open_chains"] == 0
+    square = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
+    assert len(experiment.polygon_samples(square)) == 400
+    assert experiment.deposit_distance(0.5, 0.1, [(0, 0, 1, 0, 0.4, 0.2)]) == 0

@@ -55,9 +55,12 @@ def estimates(path):
     return found
 
 
-def slice_with_profile(source, job_dir, profile, timeout, statistics=True):
+def slice_with_profile(source, job_dir, profile, timeout, statistics=True, overrides=None):
     job_dir.mkdir(parents=True, exist_ok=True)
     presets = resolve(process_profile=profile)
+    if overrides:
+        # Only the isolated qualification command supplies overrides.
+        presets["process"]["settings"].update(overrides)
     settings = write_settings(presets, job_dir)
     banner = subprocess.run(
         [str(ORCA), "--help"], capture_output=True, text=True, timeout=30, check=False

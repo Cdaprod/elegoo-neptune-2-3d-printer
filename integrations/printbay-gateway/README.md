@@ -155,3 +155,51 @@ near those layers but still left some samples without nearby prior-layer paths.
 This does not prove the snap bridges are printable or that normal supports
 cover every region. Compare individual layers in the viewer and inspect the
 source model before approving a print. No physical print was performed.
+
+## Isolated support optimization
+
+This experiment does not modify installed Orca presets, the gateway queue,
+production deployment, source geometry or printer state. It is deliberately
+not part of automatic print selection. Run with the Observatory Python
+environment for PNG previews:
+
+```sh
+integrations/mks-wifi/.venv/bin/python integrations/printbay-gateway/optimize_support.py \
+  /path/to/model.stl --output /private/path/new-sweep --previews
+```
+
+Use a new private output directory. Each candidate retains its G-code,
+resolved settings, logs and optional color-coded preview. `report.json`
+contains the requested and emitted settings, model and support volumes from
+Orca statistics, estimates, feature counts, geometric proxies and an
+inspection ranking. `comparison.png` shows representative candidates.
+`--resume --output /private/path/existing-sweep` recalculates metrics without
+slicing again, after checking the source hash. The report and G-code contain
+private geometry and should remain local.
+
+The bounded sweep compares standard and previous tree baselines with normal
+snug and tree supports at 20°, 25° and 30°, both build plate restrictions and
+critical region settings. A second set varies support spacing (3.5 and 5 mm)
+and XY clearance (0.35 and 0.45 mm). Spacing is an Orca setting; its effect
+depends on support type. Settings are checked against the emitted G-code.
+The 0.1 mm grid estimates unbacked model paths and the projected overlap or
+proximity of support to model paths. These are proxies, not physical contact
+area. The 0.05 mm contour samples compare deposition with adjacent layers
+using an estimated XY translation. They cannot prove mechanical strength,
+removability or complete coverage. Zero-support candidates are excluded from
+the support inspection rank. No candidate is automatically selected.
+
+### December 28 isolated result
+
+The source has three contours across the sampled Z 4.8–5.2 mm interval.
+At two sections, all 34 candidates showed similar modeled extrusion overlap
+with the source contours and adjacent layers. This is evidence the slicer
+retains paths through the narrow connections, not proof that they will print
+reliably. All tree variants produced zero support volume. The snug variants
+at 0.35 mm clearance produced about 2.191 mm³ support versus 158.548 mm³ model,
+with an estimated 3m47s total and 66.83 mm filament. The standard baseline
+estimated 3m45s and 65.79 mm filament. The tested 0.45 mm snug variants
+produced zero support. The earlier default normal support produced
+122.574 mm³, so the snug result used substantially less material, but its
+support near the model still needs inspection. No profile was installed and
+no candidate was approved for printing.
