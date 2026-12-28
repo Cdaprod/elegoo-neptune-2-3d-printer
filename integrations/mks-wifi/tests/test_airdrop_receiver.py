@@ -284,3 +284,89 @@ def test_deployment_entrypoint_resolves_native_receiver_with_lilbitdrop_loaded(t
         Path(evidence["source"]).resolve()
         == (root / "integrations/native-airdrop/neptune_native_airdrop/receiver.py").resolve()
     )
+
+
+def test_failed_service_reports_invocation_scoped_radio_error(modules, monkeypatch):
+    status = importlib.import_module("neptune_native_airdrop.service_status")
+    calls = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        if command[0] == "systemctl":
+            return SimpleNamespace(
+                stdout=(
+                    "LoadState=loaded\nActiveState=failed\nSubState=failed\n"
+                    "Result=exit-code\nExecMainStatus=1\nInvocationID=" + "a" * 32 + "\n"
+                )
+            )
+        return SimpleNamespace(
+            returncode=0,
+            stdout=(
+                "Error while receiving via netlink: Operation not supported\n"
+                "Could not put device in monitor mode: wlan1\n"
+            ),
+        )
+
+    monkeypatch.setattr(status.subprocess, "run", run)
+    report = status.service_report()
+    assert report["code"] == "radio_operation_unsupported"
+    assert calls[1][-1] == "_SYSTEMD_INVOCATION_ID=" + "a" * 32
+    with pytest.raises(status.TransportFailure, match="active monitor mode"):
+        status.require_active()
+
+
+def test_unreadable_journal_does_not_invent_radio_cause(modules, monkeypatch):
+    status = importlib.import_module("neptune_native_airdrop.service_status")
+
+    def run(command, **_kwargs):
+        if command[0] == "systemctl":
+            return SimpleNamespace(
+                stdout=(
+                    "LoadState=loaded\nActiveState=failed\nSubState=failed\n"
+                    "Result=exit-code\nExecMainStatus=1\nInvocationID=" + "b" * 32 + "\n"
+                )
+            )
+        return SimpleNamespace(returncode=1, stdout="")
+
+    monkeypatch.setattr(status.subprocess, "run", run)
+    assert status.service_report()["code"] == "service_failed"
+
+
+def test_readiness_retries_only_pending_and_stops_on_failure(modules, monkeypatch):
+    status = importlib.import_module("neptune_native_airdrop.service_status")
+    ticks = iter([0.0, 0.0, 1.0])
+    sleeps = []
+    monkeypatch.setattr(
+        status, "time", SimpleNamespace(monotonic=lambda: next(ticks), sleep=sleeps.append)
+    )
+    attempts = iter(
+        [status.TransportPending("waiting"), status.TransportFailure("unsupported", "stop")]
+    )
+
+    def check():
+        raise next(attempts)
+
+    with pytest.raises(status.TransportFailure, match="stop"):
+        status.wait_ready(check)
+    assert sleeps == [0.5]
+
+
+def test_transport_readiness_requires_running_service_and_link(modules, monkeypatch):
+    _, receiver, _ = modules
+    status = importlib.import_module("neptune_native_airdrop.service_status")
+    monkeypatch.setattr(receiver, "check", lambda: None)
+    monkeypatch.setattr(receiver, "require_active", lambda: None)
+    monkeypatch.setattr(receiver, "ip_json", lambda *_args: [])
+    with pytest.raises(status.TransportPending, match="link-local"):
+        receiver.transport_ready()
+    monkeypatch.setattr(
+        receiver, "ip_json", lambda *_args: [{"addr_info": [{"scope": "link", "local": "fe80::1"}]}]
+    )
+    assert receiver.transport_ready() is None
+
+    def failed():
+        raise status.TransportFailure("service_failed", "failed")
+
+    monkeypatch.setattr(receiver, "require_active", failed)
+    with pytest.raises(status.TransportFailure, match="failed"):
+        receiver.transport_ready()

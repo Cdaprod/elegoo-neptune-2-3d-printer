@@ -13,6 +13,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "integrations/native-airdrop"))
 from neptune_native_airdrop.receiver import transport_ready  # noqa: E402
+from neptune_native_airdrop.service_status import (  # noqa: E402
+    failure,
+    service_report,
+    wait_ready,
+)
 from neptune_native_airdrop.spool import private_dir  # noqa: E402
 from neptune_native_airdrop.window import SECONDS, create  # noqa: E402
 
@@ -55,6 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision")
     parser.add_argument("--check-imports", action="store_true")
+    parser.add_argument("--check-service", action="store_true")
     args = parser.parse_args()
     if args.check_imports:
         module = sys.modules[transport_ready.__module__]
@@ -62,6 +68,9 @@ def main():
         if Path(module.__file__).resolve() != expected.resolve():
             parser.error("Native receiver resolved outside the reviewed checkout")
         print(json.dumps({"transport_module": transport_ready.__module__, "source": str(expected)}))
+        return
+    if args.check_service:
+        print(json.dumps(service_report(), sort_keys=True))
         return
     if not args.revision:
         parser.error("--revision is required to start a window")
@@ -80,6 +89,9 @@ def main():
     state = Path.home() / ".local/state/neptune-airdrop"
     if config.exists() or active(UNIT, user=True) or active(TRANSPORT):
         parser.error("An existing window or transport requires review")
+    previous = service_report()
+    if previous["code"] == "radio_operation_unsupported":
+        parser.error(str(failure(previous)) + "; resolve the hardware limitation before retrying")
     print(
         "Authenticate locally to install the guarded transport if needed "
         "and start ONE five-minute quarantine window.",
@@ -109,16 +121,11 @@ def main():
     receiver_started = False
     try:
         transport_started = True
-        run("sudo", "-n", "systemctl", "start", TRANSPORT)
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                transport_ready()
-                break
-            except (OSError, ValueError, subprocess.SubprocessError):
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(1)
+        try:
+            run("sudo", "-n", "systemctl", "start", TRANSPORT)
+        except subprocess.CalledProcessError as error:
+            raise failure(service_report()) from error
+        wait_ready(transport_ready)
         run(
             "systemd-run",
             "--user",

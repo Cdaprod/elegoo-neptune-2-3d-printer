@@ -255,3 +255,24 @@ package both normally and with LilBitDrop's `receiver` preloaded. The same
 check passed under the OpenDrop virtual environment in a transient user unit
 with the receiver's sandbox properties. The installed root guard and unit
 matched the checkout. These checks did not start the radio or receiver.
+
+### AWDL startup failure
+
+The next supervised attempt started the system unit, but OWL exited five
+seconds later. Its invocation journal reported a netlink “Operation not
+supported” error followed by failure to enter monitor mode. The installed OWL
+source requests active monitor mode at that point. This establishes that the
+current adapter/driver/kernel combination rejected that operation; it does not
+identify a specific firmware defect. The unit was `Type=simple`, so systemd
+reported it started before OWL initialized. The receiver correctly refused to
+open. This was not a dependency ordering or authentication failure.
+
+`start-window.py --check-service` reports the systemd state and a bounded
+classification of the latest invocation journal without starting anything.
+The launcher stops immediately on a failed service, waits only for a running
+service's interface to become ready, and refuses another attempt after the
+observed unsupported operation. Journal access failures remain unclassified.
+After cleanup, the unit was inactive/failed, `awdl0` absent, the dedicated
+interface managed, the management guard and Share Sheet health passed, and no
+window configuration or quarantined items remained. No new radio test is
+authorized by this diagnostic correction.

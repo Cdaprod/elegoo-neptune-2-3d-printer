@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .quarantine import retain
 from .radio_guard import check, ip_json
+from .service_status import TransportFailure, TransportPending, require_active, service_report
 from .spool import MAX_WIRE, drain, private_dir, retry
 from .window import deadline as window_deadline
 
@@ -114,16 +115,15 @@ def peer_allowed(address, index):
 
 def transport_ready():
     check()
-    result = subprocess.run(
-        ["systemctl", "is-active", "neptune-awdl.service"],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False,
-    )
-    if result.returncode or result.stdout.strip() != "active":
-        raise ValueError("Dedicated AWDL service is not active")
-    addresses = ip_json("-6", "address", "show", "dev", INTERFACE)
+    require_active()
+    try:
+        addresses = ip_json("-6", "address", "show", "dev", INTERFACE)
+    except subprocess.CalledProcessError as error:
+        if "does not exist" in (error.stderr or "") or "Cannot find device" in (error.stderr or ""):
+            raise TransportPending("Dedicated AWDL interface has not appeared") from error
+        raise TransportFailure(
+            "address_probe_failed", "Cannot inspect the dedicated AWDL interface"
+        ) from error
     if not any(
         a.get("scope") == "link"
         and "tentative" not in a.get("flags", [])
@@ -131,7 +131,7 @@ def transport_ready():
         for item in addresses
         for a in item.get("addr_info", [])
     ):
-        raise ValueError("Dedicated AWDL link-local address is unavailable")
+        raise TransportPending("Dedicated AWDL link-local address is unavailable")
 
 
 def serve(state, expires):
@@ -312,6 +312,7 @@ def main():
     args = parser.parse_args()
     if args.action == "diagnose":
         checks = {}
+        blockers = {}
         for name, operation in (
             ("owner_configuration", lambda: configuration(args.config)),
             ("transport", transport_ready),
@@ -319,6 +320,9 @@ def main():
         ):
             try:
                 checks[name] = operation() is not False
+            except TransportFailure as error:
+                checks[name] = False
+                blockers[name] = {"code": error.code, "message": str(error)}
             except (
                 OSError,
                 ValueError,
@@ -327,9 +331,20 @@ def main():
                 importlib.metadata.PackageNotFoundError,
             ):
                 checks[name] = False
+                blockers[name] = {"code": "check_failed"}
+        try:
+            service = service_report()
+        except TransportFailure as error:
+            service = {"code": error.code, "message": str(error)}
         print(
             json.dumps(
-                {"checks": checks, "ready": all(checks.values()), "discovery_verified": False}
+                {
+                    "checks": checks,
+                    "blockers": blockers,
+                    "service": service,
+                    "ready": all(checks.values()),
+                    "discovery_verified": False,
+                }
             )
         )
         raise SystemExit(0 if all(checks.values()) else 1)
