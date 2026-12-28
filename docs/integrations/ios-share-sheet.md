@@ -417,3 +417,72 @@ format, with canonical receipt and library confirmation. Seek explicit
 authorization before any radio activation. Keep the HTTPS Share Sheet path
 independent and operational. No hardware purchase is justified by these
 reports alone.
+
+### Guarded Rust qualification (2026-12-28)
+
+The candidate uses `filin` from [opendrop-rs](https://github.com/ayourtch-llm/opendrop-rs/tree/dccc798e244363eb92d35e3c52e9a913188dda91)
+as an interchangeable AWDL link backend. The existing restricted OpenDrop
+receiver remains the HTTPS application endpoint. The upstream Rust `luftlift`
+binary was built and tested but is **not** deployed as the receiver: its
+default upload handling and listener do not enforce our quarantine and
+link-only boundaries. The restricted endpoint now handles bounded chunked
+Discover/Ask and framed dvzip uploads as well as the existing CPIO path.
+Successful upload means quarantine only. An operator must inspect the file
+digest and explicitly approve it before the existing archive queue can
+submit it to the authenticated ingestion API. No receiver path slices,
+stages or prints.
+
+The [pinned build script](../../deploy/raspberry-pi/airdrop/build-opendrop-rs.sh)
+builds from source in an unprivileged Linux ARM64 container using the locked
+dependencies and a pinned Rust image. Upstream is GPL-3.0-only; review its
+license and corresponding source obligations before distributing binaries.
+The isolated ARM64 release build and all 373 upstream tests passed with
+rustc 1.100.1. This is a Debian bookworm userspace build, not a runtime
+qualification against the Pi kernel. Build artifacts are not committed.
+
+| Adapter | Observed | Still unknown |
+| --- | --- | --- |
+| TP-Link Archer T2U Plus, `2357:0120` | Connected as wlan1 with rtw88_8821au. Read-only `filin --check` and the project probe advertise monitor mode; active monitor is not advertised. The wlan0 management address and route guard passed. | Data transmission, AWDL peer negotiation, iPhone picker visibility and full file transfer. Monitor advertisement alone does not establish these. |
+| ALFA RTL8821AU, `0bda:0811` | Not connected during this qualification; the backend is separately allowlisted. | Independent probe and live interoperability. Do not infer a pass or failure from the TP-Link result. |
+
+The upstream PoC uses AR9170/carl9170; its exact retail hardware revision
+has not been established. Neither existing adapter has been shown to fail
+the Rust data path in this qualification, so no purchase is recommended.
+No driver, firmware, network configuration, production service or printer
+was changed. No privileged installation or radio activation was performed.
+
+Backend selection is allowlisted (`owl`, `rust-alfa`, `rust-tplink`).
+The Rust system unit is separate from the OWL unit and is not enabled at
+boot. The administrator staging tool installs a checksum-pinned binary
+and guard without starting a service. Installation, systemd reload and
+live activation require separate authorization. The existing five-minute
+window and management-route checks still apply. A production activation
+also needs a reviewed recovery plan for the dedicated radio: upstream
+filin changes its mode and releases it from NetworkManager, and stopping
+the process alone does not prove that its previous state was restored.
+Validate restoration on the dedicated adapter before accepting live use;
+never change wlan0.
+
+Read-only `neptune_native_airdrop.probe` reports adapter identity, advertised
+capabilities, the management guard and the count of link-local AWDL neighbor
+cache entries when available. Neighbor entries are a diagnostic signal, not
+proof of a working peer data path. Receiver status reports bounded
+Discover/Ask/upload counters and recent archive and gallery receipt states
+without peer names or filenames. These HTTP events do not prove AWDL
+discovery; actual radio discovery and iPhone visibility remain unverified.
+The local review command (`neptune_native_airdrop.review inspect`, then
+`approve --sha256` with the reviewed digest and quarantine ID) queues only
+the verified payload. The existing queue drain produces the canonical
+receipt; gallery registration is reported independently. Keep the HTTPS
+Share Sheet fallback separate and operational.
+
+The final local integration suite passed 447 tests, including an isolated
+HTTP receiver, quarantine review and recovery, authenticated archive and
+gallery registration test. Ruff checks and formatting passed. The Pi's authenticated
+archive-only health and Share Sheet
+unauthenticated rejection checks passed without submitting a file.
+
+Live acceptance requires authorization for privileged staging and a
+supervised bounded radio window, followed by an actual iPhone transfer
+and comparison of the source SHA-256, canonical receipt and gallery
+registration. Until then, direct native reception is unverified.

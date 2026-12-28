@@ -57,6 +57,7 @@ def test_native_archive_only_and_spool_boundaries(tmp_path, monkeypatch):
             assert receipt["printing"] is False and receipt["staged"] is False
             native_dir = Path(__file__).parents[3] / "integrations/native-airdrop"
             monkeypatch.syspath_prepend(str(native_dir))
+            from neptune_native_airdrop import quarantine, review
             from neptune_native_airdrop import spool as native_spool
             from test_airdrop_receiver import cpio
 
@@ -65,13 +66,20 @@ def test_native_archive_only_and_spool_boundaries(tmp_path, monkeypatch):
             )
             step = b"ISO-10303-21;\nEND-ISO-10303-21;"
             queue = tmp_path / "queue"
-            identity = native_spool.enqueue(
-                queue, io.BytesIO(cpio([("part.step", stat.S_IFREG, step)]))
+            quarantine_root = tmp_path / "quarantine"
+            received = quarantine.retain(
+                quarantine_root, io.BytesIO(cpio([("part.step", stat.S_IFREG, step)]))
             )
+            assert not queue.exists()
+            approved = review.approve(
+                quarantine_root, queue, received, hashlib.sha256(step).hexdigest()
+            )
+            identity = approved["queue_id"]
             assert native_spool.drain(queue, token_file, listener.getsockname()[1]) == ["archived"]
             saved = json.loads((queue / "completed" / identity / "receipt.json").read_text())
             assert saved["sha256"] == hashlib.sha256(step).hexdigest()
             assert saved["canonical_archive"] == "verified"
+            assert saved["gallery"] == "models_registered"
             assert saved["printing"] is False and saved["staged"] is False
             with pytest.raises(OSError):
                 module.submit(spool, "link.obj", token_file)

@@ -20,7 +20,7 @@ class Discard:
         return len(data)
 
 
-def retain(root, wire):
+def retain(root, wire, content_type="application/x-cpio", source_sha256=None):
     """Inspect only bounded CPIO headers; retain the original wire bytes."""
     root = private_dir(root)
     wire.seek(0, 2)
@@ -60,6 +60,8 @@ def retain(root, wire):
                 "claimed_filename": name,
                 "wire_sha256": digest.hexdigest(),
                 "wire_size": size,
+                "source_content_type": content_type,
+                "source_sha256": source_sha256,
                 "received_at": time.time(),
                 "processed": False,
             },

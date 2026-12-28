@@ -2,7 +2,10 @@
 """Restricted OpenDrop 0.13 receiver. Does not configure or start any radio."""
 
 import argparse
+import copy
+import hashlib
 import importlib.metadata
+import io
 import ipaddress
 import json
 import os
@@ -14,11 +17,15 @@ import tempfile
 import time
 from pathlib import Path
 
+from .backends import BACKENDS, backend
+from .diagnostics import progress, record
 from .quarantine import retain
 from .radio_guard import check, ip_json
 from .service_status import TransportFailure, TransportPending, require_active, service_report
 from .spool import MAX_WIRE, drain, private_dir, retry
 from .window import deadline as window_deadline
+from .window import selection
+from .wire import decode_dvzip
 
 INTERFACE = "awdl0"
 PORT = 8771
@@ -55,8 +62,18 @@ def read_exact(stream, count, deadline):
     return b"".join(parts)
 
 
-def chunk_line(stream, deadline):
+def chunk_line(stream, deadline, allow_end=False):
     line = bytearray()
+    if allow_end:
+        if time.monotonic() > deadline:
+            raise ValueError("Transfer deadline exceeded")
+        try:
+            first = stream.read(1)
+        except TimeoutError:
+            return None
+        if not first:
+            return None
+        line.extend(first)
     while len(line) <= 128:
         line.extend(read_exact(stream, 1, deadline))
         if line.endswith(b"\r\n"):
@@ -64,12 +81,16 @@ def chunk_line(stream, deadline):
     raise ValueError("Chunk header exceeds limit")
 
 
-def read_chunks(stream, output, deadline):
+def read_chunks(stream, output, deadline, limit=MAX_WIRE, allow_end=False):
     total = 0
     for _ in range(8192):
         if time.monotonic() > deadline:
             raise ValueError("Transfer deadline exceeded")
-        line = chunk_line(stream, deadline)
+        line = chunk_line(stream, deadline, allow_end and total > 0)
+        if line is None:
+            # Only the caller that subsequently validates a complete CPIO may use this.
+            output.seek(0)
+            return
         if len(line) > 128 or not line.endswith(b"\r\n"):
             raise ValueError("Invalid chunk header")
         length = line[:-2].split(b";", 1)[0]
@@ -82,7 +103,7 @@ def read_chunks(stream, output, deadline):
             output.seek(0)
             return
         total += size
-        if total > MAX_WIRE:
+        if total > limit:
             raise ValueError("Transfer exceeds limit")
         remaining = size
         while remaining:
@@ -113,9 +134,14 @@ def peer_allowed(address, index):
         return False
 
 
-def transport_ready():
-    check()
-    require_active()
+def transport_ready(selected="owl"):
+    spec = backend(selected)
+    if selected == "owl":
+        check()
+        require_active()
+    else:
+        check(expected_usb=spec.usb_id)
+        require_active(spec.unit)
     try:
         addresses = ip_json("-6", "address", "show", "dev", INTERFACE)
     except subprocess.CalledProcessError as error:
@@ -134,7 +160,7 @@ def transport_ready():
         raise TransportPending("Dedicated AWDL link-local address is unavailable")
 
 
-def serve(state, expires):
+def serve(state, expires, selected="owl"):
     if importlib.metadata.version("opendrop") != "0.13.0":
         raise ValueError("Receiver requires the reviewed OpenDrop 0.13.0")
 
@@ -175,25 +201,45 @@ def serve(state, expires):
                 return self.reply_error(403)
             if self.path in ("/Discover", "/Ask"):
                 lengths = self.headers.get_all("Content-Length", [])
-                if (
-                    len(lengths) != 1
-                    or len(lengths[0]) > 6
-                    or not lengths[0].isdigit()
-                    or not 0 < int(lengths[0]) <= 65536
-                    or self.headers.get("Transfer-Encoding")
-                ):
+                encodings = self.headers.get_all("Transfer-Encoding", [])
+                chunked = len(encodings) == 1 and encodings[0].lower() == "chunked" and not lengths
+                sized = (
+                    len(lengths) == 1
+                    and len(lengths[0]) <= 6
+                    and lengths[0].isdigit()
+                    and 0 < int(lengths[0]) <= 65536
+                    and not encodings
+                )
+                if not (chunked or sized):
                     return self.reply_error(400)
                 if self.headers.get("Expect", "").lower() == "100-continue":
                     self.send_response_only(100)
                     self.end_headers()
                 try:
-                    if self.path == "/Ask":
-                        self.handle_ask()
-                        if len(asks) >= 64:
-                            asks.clear()
-                        asks[self.client_address[0]] = time.monotonic() + 30
+                    body = io.BytesIO()
+                    if chunked:
+                        read_chunks(self.rfile, body, expires, 65536)
                     else:
-                        self.handle_discover()
+                        read_body(self.rfile, body, int(lengths[0]), expires)
+                    raw = body.getvalue()
+                    if not raw:
+                        return self.reply_error(400)
+                    original_stream, original_headers = self.rfile, self.headers
+                    self.rfile, self.headers = io.BytesIO(raw), copy.copy(original_headers)
+                    del self.headers["Transfer-Encoding"]
+                    del self.headers["Content-Length"]
+                    self.headers["Content-Length"] = str(len(raw))
+                    try:
+                        if self.path == "/Ask":
+                            self.handle_ask()
+                            if len(asks) >= 64:
+                                asks.clear()
+                            asks[self.client_address[0]] = time.monotonic() + 30
+                        else:
+                            self.handle_discover()
+                    finally:
+                        self.rfile, self.headers = original_stream, original_headers
+                    record(state, "negotiated" if self.path == "/Ask" else "discovered")
                 except (OSError, ValueError, KeyError):
                     self.close_connection = True
                 return
@@ -211,7 +257,8 @@ def serve(state, expires):
                 and lengths[0].isdigit()
                 and not encodings
             )
-            if self.headers.get("Content-Type", "").lower() != "application/x-cpio" or not (
+            content_type = self.headers.get("Content-Type", "").lower()
+            if content_type not in ("application/x-cpio", "application/x-dvzip") or not (
                 (chunked and not lengths) or sized
             ):
                 return self.reply_error(400)
@@ -221,18 +268,28 @@ def serve(state, expires):
                     self.end_headers()
                 if shutil.disk_usage(state).free < 1024**3 + MAX_WIRE:
                     return self.reply_error(503)
+                record(state, "upload_started")
                 with tempfile.TemporaryFile(dir=state) as wire:
                     deadline = expires
                     if chunked:
-                        read_chunks(self.rfile, wire, deadline)
+                        read_chunks(self.rfile, wire, deadline, allow_end=True)
                     else:
                         read_body(self.rfile, wire, int(lengths[0]), deadline)
-                    retain(state / "quarantine", wire)
+                    wire.seek(0)
+                    digest = hashlib.file_digest(wire, "sha256").hexdigest()
+                    if content_type == "application/x-dvzip":
+                        with tempfile.TemporaryFile(dir=state) as cpio:
+                            decode_dvzip(wire, cpio)
+                            retain(state / "quarantine", cpio, content_type, digest)
+                    else:
+                        retain(state / "quarantine", wire, content_type, digest)
+                record(state, "quarantined")
                 self.send_response(200)
                 self.send_header("Content-Length", "0")
                 self.send_header("Connection", "close")
                 self.end_headers()
             except (ValueError, OSError):
+                record(state, "upload_failed")
                 self.reply_error(422)
             self.close_connection = True
 
@@ -258,7 +315,7 @@ def serve(state, expires):
 
         def service_actions(self):
             if time.monotonic() - self.last_check > 10:
-                transport_ready()
+                transport_ready(selected)
                 self.last_check = time.monotonic()
 
     class Server(AirDropServer):
@@ -309,13 +366,14 @@ def main():
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--token-file", type=Path)
     parser.add_argument("--id")
+    parser.add_argument("--backend", choices=tuple(BACKENDS), default="owl")
     args = parser.parse_args()
     if args.action == "diagnose":
         checks = {}
         blockers = {}
         for name, operation in (
             ("owner_configuration", lambda: configuration(args.config)),
-            ("transport", transport_ready),
+            ("transport", lambda: transport_ready(args.backend)),
             ("opendrop_version", lambda: importlib.metadata.version("opendrop") == "0.13.0"),
         ):
             try:
@@ -333,7 +391,7 @@ def main():
                 checks[name] = False
                 blockers[name] = {"code": "check_failed"}
         try:
-            service = service_report()
+            service = service_report(backend(args.backend).unit)
         except TransportFailure as error:
             service = {"code": error.code, "message": str(error)}
         print(
@@ -359,6 +417,30 @@ def main():
             if (root / "failed").is_dir()
             else []
         )
+        counts["progress"] = progress(args.state)
+        # Report only verification states, never filenames or peer identities.
+        receipts = sorted(
+            (root / "completed").glob("*/receipt.json"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )[:32]
+        counts["recent_archive_verification"] = []
+        for path in receipts:
+            try:
+                receipt = json.loads(path.read_text())
+                counts["recent_archive_verification"].append(
+                    {
+                        key: receipt.get(key)
+                        for key in ("canonical_archive", "gallery", "printing", "staged")
+                    }
+                )
+            except (OSError, ValueError):
+                continue
+        counts["quarantined"] = (
+            sum(1 for p in (args.state / "quarantine").iterdir() if p.is_dir())
+            if (args.state / "quarantine").is_dir()
+            else 0
+        )
         print(json.dumps(counts))
         return
     if args.action == "drain":
@@ -374,12 +456,14 @@ def main():
         return
     if args.action == "serve-window":
         expires = window_deadline(args.config)
-        transport_ready()
+        selected = selection(args.config)
+        name = next(key for key, spec in BACKENDS.items() if spec == selected)
+        transport_ready(name)
         os.umask(0o077)
-        serve(private_dir(args.state), expires)
+        serve(private_dir(args.state), expires, name)
         return
     configuration(args.config)
-    transport_ready()
+    transport_ready(args.backend)
     socket.if_nametoindex(INTERFACE)
     if importlib.metadata.version("opendrop") != "0.13.0":
         raise ValueError("Receiver requires the reviewed OpenDrop 0.13.0")

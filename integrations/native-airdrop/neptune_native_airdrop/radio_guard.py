@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Check the dedicated adapter and supervise the explicitly started OWL service."""
 
+import hashlib
 import json
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -12,6 +14,8 @@ RADIO = "wlan1"
 MANAGEMENT = "wlan0"
 USB_ID = "0bda:0811"
 MANAGEMENT_IP = "192.168.0.20"
+ADAPTER_IDS = {"alfa": USB_ID, "tplink": "2357:0120"}
+RUST_ROOT = Path("/usr/local/libexec/neptune-airdrop-rust")
 
 
 def usb_identity(interface, sys_net=Path("/sys/class/net")):
@@ -30,8 +34,8 @@ def ip_json(*args):
     return json.loads(result.stdout)
 
 
-def check(sys_net=Path("/sys/class/net"), query=ip_json):
-    if usb_identity(RADIO, sys_net) != USB_ID:
+def check(sys_net=Path("/sys/class/net"), query=ip_json, expected_usb=USB_ID):
+    if expected_usb not in ADAPTER_IDS.values() or usb_identity(RADIO, sys_net) != expected_usb:
         raise ValueError("Dedicated USB adapter identity does not match")
     radio = query("address", "show", "dev", RADIO)
     management = query("address", "show", "dev", MANAGEMENT)
@@ -50,16 +54,38 @@ def check(sys_net=Path("/sys/class/net"), query=ip_json):
             raise ValueError("Management default route is unavailable")
     return {
         "radio": RADIO,
-        "usb_id": USB_ID,
+        "usb_id": expected_usb,
         "management": MANAGEMENT,
         "management_address_preserved": True,
     }
 
 
-def supervise():
-    check()
+def rust_binary():
+    """Only execute a root-owned, pinned installation, never a user build tree."""
+    for path in (RUST_ROOT, RUST_ROOT / "filin", RUST_ROOT / "filin.sha256"):
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("Rust transport installation requires administrator review")
+    binary = RUST_ROOT / "filin"
+    expected = (RUST_ROOT / "filin.sha256").read_text().strip()
+    with binary.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual != expected:
+        raise ValueError("Rust transport checksum mismatch")
+    return binary
+
+
+def supervise(adapter=None):
+    if adapter is None:
+        check()
+        command = ["/usr/local/libexec/neptune-airdrop/owl", "-i", RADIO]
+    else:
+        if adapter not in ADAPTER_IDS:
+            raise ValueError("Unknown dedicated adapter")
+        check(expected_usb=ADAPTER_IDS[adapter])
+        command = [str(rust_binary()), "-i", RADIO, "-h", "awdl0", "--no-http"]
     child = subprocess.Popen(
-        ["/usr/local/libexec/neptune-airdrop/owl", "-i", RADIO], start_new_session=True
+        command, start_new_session=True, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
     )
     stopping = False
 
@@ -73,7 +99,10 @@ def supervise():
         while not stopping and child.poll() is None:
             time.sleep(5)
             if not stopping:
-                check()
+                if adapter is None:
+                    check()
+                else:
+                    check(expected_usb=ADAPTER_IDS[adapter])
         if not stopping:
             raise ValueError("AWDL process exited; operator review required")
     finally:
@@ -90,6 +119,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--supervise"]:
             supervise()
+        elif len(sys.argv) == 3 and sys.argv[1] == "--supervise-rust":
+            supervise(sys.argv[2])
         elif not sys.argv[1:]:
             print(json.dumps(check()))
         else:

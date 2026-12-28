@@ -154,7 +154,9 @@ def unpack_cpio(source, target):
             raise ValueError("Truncated cpio padding")
 
 
-def enqueue(root, source):
+def enqueue(root, source, identity=None):
+    if identity is not None and not re.fullmatch(r"[a-f0-9]{32}", identity):
+        raise ValueError("Invalid queue identity")
     root = private_dir(root)
     pending = private_dir(root / "pending")
     private_dir(root / "completed")
@@ -188,7 +190,16 @@ def enqueue(root, source):
             {"filename": name, "sha256": digest, "attempts": 0, "next_attempt": 0},
         )
         sync_dir(work)
-        identity = uuid.uuid4().hex
+        identity = identity or uuid.uuid4().hex
+        # A review can be interrupted after publication but before its marker
+        # is written. Reuse the same queue identity only for the same bytes.
+        for directory in (pending, root / "completed", root / "failed"):
+            existing = directory / identity
+            if existing.exists():
+                record = json.loads((existing / "record.json").read_text())
+                if record.get("sha256") != digest:
+                    raise ValueError("Conflicting queue identity")
+                return identity
         work.rename(pending / identity)
         sync_dir(pending)
         sync_dir(root)

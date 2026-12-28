@@ -77,6 +77,8 @@ def submit(spool, name, token_file, port=8000, expected_sha=None):
                     "sha256",
                     "canonical_archive",
                     "archived",
+                    "gallery",
+                    "processing",
                     "printing",
                     "staged",
                 )

@@ -18,10 +18,10 @@ class TransportPending(ValueError):
     """The service is running but its transport is not ready yet."""
 
 
-def service_report():
+def service_report(unit=UNIT):
     try:
         result = subprocess.run(
-            ["systemctl", "show", UNIT, "--property=" + PROPERTIES],
+            ["systemctl", "show", unit, "--property=" + PROPERTIES],
             capture_output=True,
             text=True,
             timeout=5,
@@ -100,8 +100,8 @@ def failure(report):
     )
 
 
-def require_active():
-    report = service_report()
+def require_active(unit=UNIT):
+    report = service_report() if unit == UNIT else service_report(unit)
     if report["code"] == "starting":
         raise TransportPending("Guarded AWDL service is starting")
     if report["code"] != "service_running":
