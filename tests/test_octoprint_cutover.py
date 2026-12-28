@@ -178,3 +178,16 @@ def test_cutover_requires_offline_and_removes_usb_mapping(monkeypatch):
     probe_spec.loader.exec_module(probe)
     compile(probe.PROBE, "probe", "exec")
     compile(probe.PROBE_PLUGIN, "probe-plugin", "exec")
+
+
+def test_reconnection_requests_are_scoped_and_compile(monkeypatch):
+    directory = ROOT / "deploy/raspberry-pi/octoprint"
+    monkeypatch.syspath_prepend(str(directory))
+    spec = importlib.util.spec_from_file_location("reconnect", directory / "reconnect.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for name in ("CONNECT", "ENABLE_AUTO", "TELEMETRY"):
+        compile(getattr(module, name), name, "exec")
+    assert "'command': 'connect'" in module.CONNECT
+    assert "/api/settings" in module.ENABLE_AUTO
+    assert "method='POST'" not in module.TELEMETRY

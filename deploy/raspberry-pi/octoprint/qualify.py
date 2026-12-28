@@ -202,6 +202,8 @@ def qualify(snapshot, revision):
             "-e",
             "S6_KEEP_ENV=1",
             "-e",
+            "OCTOPRINT_USB_AUTO_CONNECT=preserve",
+            "-e",
             "OCTOPRINT_MKS_AUTO_CONNECT=false",
             "-e",
             "OCTOPRINT_SERIAL_LOG_ENABLED=true",
