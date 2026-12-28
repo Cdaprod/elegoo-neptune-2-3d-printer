@@ -103,7 +103,7 @@ def snapshot_image(running, tag):
                               stderr=subprocess.PIPE)
     try:
         result = subprocess.run(["docker", "import", *changes, "-", tag], stdin=export.stdout,
-                                capture_output=True)
+                                capture_output=True, timeout=900)
         export.stdout.close()
         export.stderr.read()
         export.wait()
@@ -115,7 +115,7 @@ def snapshot_image(running, tag):
             export.wait()
 
 
-def prepare(revision):
+def prepare(revision, reuse_rollback_image=None):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Full candidate revision required")
     candidate = "neptune-octoprint:candidate-" + revision[:7]
@@ -130,7 +130,13 @@ def prepare(revision):
     rollback = "neptune-octoprint:rollback-" + revision[:12]
     present = subprocess.run(["docker", "image", "inspect", running["Image"]],
                              capture_output=True).returncode == 0
-    if present:
+    if reuse_rollback_image:
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", reuse_rollback_image):
+            raise ValueError("Full rollback image ID required")
+        if json.loads(docker("image", "inspect", rollback))[0]["Id"] != reuse_rollback_image:
+            raise ValueError("Rollback image does not match the approved snapshot")
+        rollback_source = "verified existing rollback snapshot"
+    elif present:
         docker("image", "tag", running["Image"], rollback)
         rollback_source = "original image"
     else:
@@ -147,7 +153,7 @@ def prepare(revision):
         subprocess.run(
             ["docker", "run", "--rm", "-i", "--network", "none", "--read-only",
              "--tmpfs", "/tmp:rw,size=512m", "-v", volume + ":/source:ro",
-             "--entrypoint", "python", running["Image"], "-", "--stream", "/source"],
+             "--entrypoint", "python", image["Id"], "-", "--stream", "/source"],
             input=Path(__file__).read_bytes(), stdout=out, stderr=subprocess.PIPE, check=True
         )
     verify(backup)
@@ -165,10 +171,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stream", type=Path)
     parser.add_argument("--prepare")
+    parser.add_argument("--reuse-rollback-image")
     args = parser.parse_args()
     if args.stream:
         stream_snapshot(args.stream.resolve(), sys.stdout.buffer)
     elif args.prepare:
-        prepare(args.prepare)
+        prepare(args.prepare, args.reuse_rollback_image)
     else:
         parser.error("Specify --prepare with the candidate revision")
