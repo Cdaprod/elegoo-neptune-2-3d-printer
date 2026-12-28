@@ -126,10 +126,36 @@ The remaining radio qualification requires separate authorization for an
 isolated OWL session and iPhone discovery/transfer. Preserve wlan0, the LAN
 address and default route. No driver replacement is indicated by this log alone.
 
+## OctoPrint cutover preparation
+
+Candidate source `81b3db4ea5d9a0ff0c04393615af9380a710b4de` was built on the
+Pi as image `sha256:af788c8caa925ef8e0bf49d3d4b4ce3c9a6d9e82c467922d2e4e732f6af730a9`.
+The live OctoPrint image and volume were unchanged. A fresh private volume
+snapshot passed its checksum and SQLite checks, and the previously retained
+rollback image was checked against the original snapshot provenance.
+
+An isolated boot using a copy of that fresh snapshot passed HTTP startup,
+disabled auto-connect, serial logging and enabled-plugin checks for the
+three Neptune plugins and FilamentManager. It had no network access or
+printer devices. The temporary container and volume were removed. Compose
+rendered the existing USB service with the candidate overlay without
+recreating any live service. The Observatory remained healthy; read-only
+OctoPrint connection and job endpoints reported Operational.
+
+Two software blockers were corrected: the connection initializer now uses
+OctoPrint 2's connection settings, and the image corrects FilamentManager's
+unused removed import and incompatible SQLAlchemy dependency. The candidate
+is prepared, **not deployed**. The live OctoPrint configuration still
+has automatic connection enabled. An authorized maintenance window with the
+printer disconnected is required before replacing that service. Reconnection,
+native SD hardware qualification and physical print acceptance remain separate
+authorized operations.
+
 ## Software checks
 
-The local integration suite passed 414 tests. The root suite passed 6 tests
-and 2 subtests. The update supervisor passed 6 tests, tmux recovery passed
+The local integration suite passed 414 tests. The focused OctoPrint
+backup, cutover and startup checks passed 13 tests and 2 subtests.
+The update supervisor passed 6 tests, tmux recovery passed
 1 test, and the JavaScript suite passed 45 tests. Python lint and formatting
 checks passed. Printer execution in these checks used isolated or mock backends.
 
