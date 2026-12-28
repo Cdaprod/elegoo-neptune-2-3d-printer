@@ -30,7 +30,7 @@ class CutoverProbe(StartupPlugin):
     def on_after_startup(self):
         enabled = self._plugin_manager.enabled_plugins
         names = ('neptune_terminal', 'neptune_sd_read', 'neptune_layer_inspection',
-                 'filamentmanager')
+                 'filamentmanager', 'serial_connector', 'remote_connection')
         Path('/tmp/neptune-cutover-probe.json').write_text(
             json.dumps(all(name in enabled for name in names)))
 
@@ -38,7 +38,7 @@ __plugin_implementation__ = CutoverProbe()
 """
 
 
-def restore(root, source):
+def restore(root, source, *, probe=True):
     """Restore only regular files into a disposable volume; inhibit connection."""
     import yaml  # Provided by the candidate image.
 
@@ -68,11 +68,12 @@ def restore(root, source):
             raise ValueError("Invalid connection configuration")
         value["autoconnect"] = False
     config.write_text(yaml.safe_dump(data, sort_keys=False))
-    plugins = config.parent / "plugins"
-    plugins.mkdir(exist_ok=True)
-    # This diagnostic plugin exists only in the disposable clone.
-    with (plugins / "neptune_cutover_probe.py").open("x") as probe:
-        probe.write(PROBE_PLUGIN)
+    if probe:
+        plugins = config.parent / "plugins"
+        plugins.mkdir(exist_ok=True)
+        # This diagnostic plugin exists only in the disposable clone.
+        with (plugins / "neptune_cutover_probe.py").open("x") as stream:
+            stream.write(PROBE_PLUGIN)
 
 
 PROBE = """
@@ -237,11 +238,14 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--restore", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--restore-rollback", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--revision")
     args = parser.parse_args()
     if args.restore:
         restore("/stage", sys.stdin.buffer)
+    elif args.restore_rollback:
+        restore("/stage", sys.stdin.buffer, probe=False)
     elif args.snapshot and args.revision:
         qualify(args.snapshot, args.revision)
     else:

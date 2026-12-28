@@ -135,3 +135,21 @@ def test_filamentmanager_wheel_updates_dependency_and_record(tmp_path):
     digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
     assert b"SQLAlchemy>=1.4.54,<2" in data
     assert rows[0] == [meta, "sha256=" + digest, str(len(data))]
+
+
+def test_cutover_requires_offline_and_removes_usb_mapping(monkeypatch):
+    directory = ROOT / "deploy/raspberry-pi/octoprint"
+    monkeypatch.syspath_prepend(str(directory))
+    spec = importlib.util.spec_from_file_location("cutover", directory / "cutover.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.disconnected({"connection": "Offline", "job": "Offline after error"})
+    assert not module.disconnected({"connection": "Operational", "job": "Offline"})
+    assert not module.disconnected({"connection": "Offline", "job": "Paused"})
+    assert not module.disconnected({})
+    candidate = module.overlay("candidate")
+    rollback = module.overlay("rollback", "private-volume")
+    assert "devices: !reset []" in candidate
+    assert 'OCTOPRINT_MKS_AUTO_CONNECT: "false"' in candidate
+    assert "octoprint-rollback:/octoprint" in rollback
+    assert "name: private-volume" in rollback
