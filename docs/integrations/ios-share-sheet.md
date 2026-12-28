@@ -116,10 +116,10 @@ Sheet interaction remains a separate operator check.
 
 ## Native AirDrop integration
 
-The native receiver is separate from the HTTPS Share Sheet bridge. The
-receiver and OWL units are **staged as source only**; neither is enabled or
-started by installation. Native iPhone discovery and transfer are not yet
-qualified. The existing Share Sheet services remain independent.
+The native receiver is separate from the HTTPS Share Sheet bridge. Native
+reception is available only in a supervised, five minute quarantine window.
+Neither service is enabled at boot. Native iPhone discovery and transfer still
+require hardware acceptance. The existing Share Sheet services remain independent.
 
 The existing Pi installation was reconciled against OpenDrop 0.13.0,
 setuptools 80.9.0 and OWL source revision
@@ -141,18 +141,14 @@ Observatory API. No native service was started or production configuration chang
   IPv6 address on awdl0. It binds to that address, checks the peer's link
   scope, and advertises through OpenDrop 0.13.0. It does not configure radios.
   The service exits if its transport checks fail. Systemd bounds restart attempts.
-- OpenDrop does not authenticate Apple peers. The private configuration
-  defaults to disabled and requires an explicit acknowledgement of unverified
-  peers before starting. Restrict acceptance to one STL, STEP/STP or unsliced
-  3MF, with bounded gzip/CPIO and HTTP input. No archive paths are extracted.
-  Incoming files enter a private durable queue; an HTTP success means queued,
-  not canonically archived. The drain service verifies the original hash and
-  forwards with the separate ingestion credential. It never selects, stages,
-  slices or prints. Receipts are retained after canonical verification.
-- Failed deliveries retain their bytes in the failed queue after five attempts.
-  The timer retries only archive submissions. Inspect queue counts and failed
-  IDs using the receiver's `status` action; the local `retry --id ID` action
-  requeues a reviewed failed item. Retry uses the same content hash.
+- OpenDrop does not authenticate Apple peers. An explicitly authorized window
+  accepts one claimed STL, STEP/STP or 3MF filename with bounded gzip/CPIO and
+  HTTP input. Only the envelope headers are inspected. Original wire bytes and
+  their SHA-256 are retained in a private quarantine directory. No model is
+  extracted, validated as geometry, submitted, sliced, staged or printed.
+  An HTTP success means quarantined, not archived. The quarantine is limited to
+  32 items and 512 MiB with a 1 GiB free space reserve. Review and promotion
+  require separate authorization; the archive worker never scans quarantine.
 
 ### Installation and activation boundaries
 
@@ -160,20 +156,20 @@ The root installer at `deploy/raspberry-pi/airdrop/install.py` defaults to a
 dry run. It requires the reviewed OWL binary and its SHA-256; with `--install`
 it stages a root-owned binary, guard and system unit, refusing to overwrite an
 existing installation. Review the binary provenance and dependencies first.
-The user installer stages the receiver and drain units and creates a disabled
-private configuration without overwriting existing files. Neither installer
-starts or enables anything. The existing OpenDrop virtual environment must
-contain version 0.13.0; its setuptools pin is 80.9.0. Keep the ingestion token
-in its existing private file. The user units use the existing checkout and
-virtual environment paths.
+The user installer stages disabled units and creates a disabled private
+configuration. Neither installer starts or enables anything. The existing
+OpenDrop virtual environment must contain version 0.13.0; its setuptools pin
+is 80.9.0. The legacy archive worker does not read quarantine.
 
-A separate owner-approved radio maintenance window is required to start OWL.
-After its guard passes and the dedicated AWDL interface is ready, the owner
-must explicitly enable the private receiver configuration and start the user
-receiver and drain timer. Do not enable OWL at boot until hardware acceptance
-and recovery behavior have been reviewed. Stopping these units leaves the
-Share Sheet bridge and printer services independent. The supervisor cannot
-prove that the driver remains stable or that iOS will discover the device.
+`start-window.py --revision FULL_COMMIT_SHA` requires an exact clean tracked
+checkout and interactive sudo authentication. It installs the reviewed
+transport if absent, checks installed files, starts the guarded transport and
+a transient user receiver, and stops both when the window closes. The root
+transport and receiver have independent runtime limits; the receiver also
+enforces the earliest boot-scoped monotonic deadline during transfers. A lost
+terminal cannot extend the window. No units are enabled. Stopping these units
+leaves Share Sheet and printer services independent. The supervisor cannot
+prove driver stability or iOS discovery.
 
 ### Hardware acceptance still required
 
@@ -188,10 +184,10 @@ prove that the driver remains stable or that iOS will discover the device.
    insufficient. OpenDrop is experimental and does not provide Apple peer
    authentication. Its upstream BLE discovery limitations also mean visibility
    cannot be guaranteed from a running service or mDNS announcement.
-3. Send one unsliced STL, STEP and 3MF from iOS. Verify each receipt, original
-   SHA-256, model candidate and original download in Observatory. Check that
-   unsupported or sliced files do not enter the queue and nothing is staged
-   or printed. Test a temporarily unavailable ingestion endpoint and recovery.
+3. Send one STL, STEP and 3MF from iOS. Verify the quarantined envelope receipts
+   and hashes. No model should appear in Observatory until separately reviewed
+   and explicitly promoted through canonical ingestion. Check that unsupported
+   filenames are rejected and nothing is staged or printed.
 4. Stop the native services and verify the management network and independent
    HTTPS Share Sheet remain available. Record any discovery or transfer
    failure before changing driver or firmware.

@@ -14,8 +14,10 @@ import tempfile
 import time
 from pathlib import Path
 
+from quarantine import retain
 from radio_guard import check, ip_json
-from spool import MAX_WIRE, drain, enqueue, private_dir, retry
+from spool import MAX_WIRE, drain, private_dir, retry
+from window import deadline as window_deadline
 
 INTERFACE = "awdl0"
 PORT = 8771
@@ -132,7 +134,7 @@ def transport_ready():
         raise ValueError("Dedicated AWDL link-local address is unavailable")
 
 
-def serve(state):
+def serve(state, expires):
     if importlib.metadata.version("opendrop") != "0.13.0":
         raise ValueError("Receiver requires the reviewed OpenDrop 0.13.0")
 
@@ -220,12 +222,12 @@ def serve(state):
                 if shutil.disk_usage(state).free < 1024**3 + MAX_WIRE:
                     return self.reply_error(503)
                 with tempfile.TemporaryFile(dir=state) as wire:
-                    deadline = time.monotonic() + 300
+                    deadline = expires
                     if chunked:
                         read_chunks(self.rfile, wire, deadline)
                     else:
                         read_body(self.rfile, wire, int(lengths[0]), deadline)
-                    enqueue(state / "queue", wire)
+                    retain(state / "quarantine", wire)
                 self.send_response(200)
                 self.send_header("Content-Length", "0")
                 self.send_header("Connection", "close")
@@ -279,12 +281,20 @@ def serve(state):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGALRM, stop)
+    remaining = expires - time.monotonic()
+    if remaining <= 0:
+        server.http_server.server_close()
+        server.zeroconf.close()
+        raise ValueError("Acceptance window expired")
+    signal.setitimer(signal.ITIMER_REAL, remaining)
     try:
         server.start_service()
         server.start_server()
     except KeyboardInterrupt:
         pass
     finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         server.zeroconf.unregister_all_services()
         server.zeroconf.close()
         server.http_server.server_close()
@@ -293,7 +303,7 @@ def serve(state):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "action", choices=("check", "diagnose", "serve", "drain", "status", "retry")
+        "action", choices=("check", "diagnose", "serve-window", "drain", "status", "retry")
     )
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
@@ -347,6 +357,12 @@ def main():
         retry(args.state / "queue", args.id)
         print(json.dumps({"status": "queued"}))
         return
+    if args.action == "serve-window":
+        expires = window_deadline(args.config)
+        transport_ready()
+        os.umask(0o077)
+        serve(private_dir(args.state), expires)
+        return
     configuration(args.config)
     transport_ready()
     socket.if_nametoindex(INTERFACE)
@@ -355,8 +371,6 @@ def main():
     if args.action == "check":
         print(json.dumps({"awdl_interface": INTERFACE, "discovery_verified": False}))
         return
-    os.umask(0o077)
-    serve(private_dir(args.state))
 
 
 if __name__ == "__main__":

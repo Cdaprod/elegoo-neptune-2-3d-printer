@@ -5,9 +5,9 @@ StartLimitBurst=3
 
 [Service]
 Type=simple
-ExecStart=%h/src/opendrop/.venv/bin/python %h/elegoo-neptune-2-3d-printer/integrations/native-airdrop/receiver.py serve --config %h/.config/neptune-airdrop/config.json --state %h/.local/state/neptune-airdrop
-Restart=on-failure
-RestartSec=30
+ExecStart=%h/src/opendrop/.venv/bin/python %h/elegoo-neptune-2-3d-printer/integrations/native-airdrop/receiver.py serve-window --config %h/.config/neptune-airdrop/window.json --state %h/.local/state/neptune-airdrop
+Restart=no
+RuntimeMaxSec=300
 UMask=0077
 StateDirectory=neptune-airdrop
 StateDirectoryMode=0700

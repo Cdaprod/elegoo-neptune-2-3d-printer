@@ -213,3 +213,44 @@ def test_unsliced_3mf_accepted_but_sliced_rejected(modules, tmp_path, monkeypatc
     with pytest.raises(ValueError, match="unsliced"):
         spool.enqueue(queue, io.BytesIO(cpio([("part.3mf", stat.S_IFREG, package(True))])))
     assert len(list((queue / "pending").iterdir())) == 1
+
+
+def test_quarantine_retains_only_original_envelope(modules, tmp_path, monkeypatch):
+    quarantine = importlib.import_module("quarantine")
+    monkeypatch.setattr(quarantine.shutil, "disk_usage", lambda _: SimpleNamespace(free=10**12))
+    wire = gzip.compress(cpio([("part.step", stat.S_IFREG, b"unreviewed content")]))
+    root = tmp_path / "quarantine"
+    identity = quarantine.retain(root, io.BytesIO(wire))
+    assert sorted(p.name for p in (root / identity).iterdir()) == ["receipt.json", "transfer.cpio"]
+    assert (root / identity / "transfer.cpio").read_bytes() == wire
+    import json
+
+    receipt = json.loads((root / identity / "receipt.json").read_text())
+    assert receipt["wire_sha256"] == hashlib.sha256(wire).hexdigest()
+    assert receipt["status"] == "quarantined" and receipt["processed"] is False
+    with pytest.raises(ValueError):
+        quarantine.retain(root, io.BytesIO(cpio([("part.gcode", stat.S_IFREG, b"G1 X0")])))
+    monkeypatch.setattr(quarantine, "MAX_ITEMS", 1)
+    with pytest.raises(ValueError, match="capacity"):
+        quarantine.retain(root, io.BytesIO(wire))
+
+
+def test_window_expires_at_earliest_deadline(modules, tmp_path, monkeypatch):
+    window = importlib.import_module("window")
+    boot = tmp_path / "boot"
+    boot.write_text("boot-one")
+    monkeypatch.setattr(window, "BOOT_ID", boot)
+    monkeypatch.setattr(window, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    monkeypatch.setattr(
+        window.subprocess, "run", lambda *_a, **_kw: SimpleNamespace(stdout="990000000")
+    )
+    config = tmp_path / "window.json"
+    window.create(config)
+    assert window.deadline(config) == 1290.0
+    monkeypatch.setattr(window, "time", SimpleNamespace(monotonic=lambda: 1291.0))
+    with pytest.raises(ValueError):
+        window.deadline(config)
+    monkeypatch.setattr(window, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    boot.write_text("boot-two")
+    with pytest.raises(ValueError):
+        window.deadline(config)
