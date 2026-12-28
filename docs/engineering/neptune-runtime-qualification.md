@@ -2,13 +2,14 @@
 
 ## Scope and revisions
 
-The prepared Observatory candidate is
-`5f5e327abd2410c3e51bc06f183e1ad965a03097`. The running Observatory
-remains at `6a59b7f588260a93c645bb3ebdad6f07f4a166d5` until the owner
-approves the candidate on the touchscreen. Later commits add backup tooling
-and Python formatting; the prepared image retains the exact revision shown
-in the approval view. The [live display capture](../screenshots/observatory-update-live-ready-1280x400.png)
-shows the ready state on the 1280×400 display.
+The owner approved Observatory candidate
+`5f5e327abd2410c3e51bc06f183e1ad965a03097` on the touchscreen. The
+supervisor reports deployed, and the running container has that revision
+label and is healthy. Read-only OctoPrint connection and job status both
+reported Operational; Observatory controls and Orca print configuration
+are enabled. Later commits add tooling, formatting and evidence. The
+[display capture](../screenshots/observatory-update-live-ready-1280x400.png)
+records the earlier ready state on the 1280×400 display.
 
 The supervisor verified the Observatory database and archive backup, retained
 the rollback image, verified the candidate image revision and imports,
@@ -42,31 +43,59 @@ targets Observatory only. No physical print or printer command was sent.
   was imported with sanitized image defaults and verified in isolation.
   The separately captured private volume snapshot passed checksum and SQLite
   integrity checks.
-- The management Wi-Fi link is up. The loaded Broadcom module is marked out
-  of tree; the boot firmware selection was not changed. No experimental radio
-  was activated and no network driver was unloaded. A stock-driver boot
-  requires a maintenance window with a recovery path and suitable privileges.
-  The USB wireless adapter is not present; native AirDrop discovery and
-  transfer are unqualified.
+- The management Wi-Fi link remains up with the default route on the
+  onboard interface. The loaded Broadcom module is marked out of tree; the
+  boot firmware selection was not changed. No experimental radio was
+  activated and no network driver was unloaded. A stock-driver boot requires
+  a maintenance window with a recovery path and suitable privileges.
+
+## Dedicated USB adapter
+
+Read-only observations on kernel `6.18.50+rpt-rpi-v8` identified USB
+`0bda:0811` on `wlan1` with `rtw88_8821au`. Three samples five seconds
+apart showed the same driver, PHY and capabilities. The interface remained
+down, with no assigned addresses or default route. The management interface
+and route were unchanged.
+
+The driver advertised monitor mode, two bands, channels 6, 44 and 149,
+and the `frame`, `set_channel` and `remain_on_channel` commands. It
+reported no supported interface combinations. These are advertised
+capabilities, not proof of successful transmission or AWDL operation.
+The visible boot journal contained three register errors `-71` and one
+timeout `-110` during initial attachment, followed by another firmware
+initialization. No later adapter errors appeared in the visible boot log;
+the short observation does not establish long-term stability.
+
+Qualification did not bring up an interface, transmit test frames or change
+a driver or route. Actual OWL interoperability and iPhone discovery and
+transfer remain unverified. [OWL](https://github.com/seemoo-lab/owl) describes
+additional link-layer requirements, and [OpenDrop](https://github.com/seemoo-lab/opendrop)
+documents peer authentication limitations. Keep the archive-only boundary
+and isolate any future receiver from the management network.
+
+Repeat the read-only inventory with
+`python3 deploy/raspberry-pi/airdrop/check.py --interface wlan1 --samples 3 --interval 5`.
+It never configures a radio or treats advertised commands as a passed
+transmission test.
 
 ## Software checks
 
-The local integration suite passed 412 tests; the root suite passed 6 tests
+The local integration suite passed 414 tests. The root suite passed 6 tests
 and 2 subtests. The update supervisor passed 6 tests, tmux recovery passed
 1 test, and the JavaScript suite passed 45 tests. Python lint and formatting
 checks passed. Printer execution in these checks used isolated or mock backends.
 
 ## Remaining acceptance
 
-1. Approve the displayed Observatory candidate using the authenticated
-   touchscreen. The supervisor rechecks the backup, image, configuration and
-   idle USB status before recreating Observatory.
+1. Observatory deployment is verified. The supervisor rechecked the backup,
+   image, configuration and idle USB status before recreating Observatory.
 2. Schedule an authorized OctoPrint maintenance window with the printer
    disconnected and automatic connection disabled. The candidate image and
    private rollback snapshot are prepared separately; verify plugin discovery
    and serial logging after cutover. Reconnection and a physical print each
    require separate authorization.
 3. Verify the trusted iPhone Share Sheet path and native AirDrop discovery and
-   transfer with a dedicated compatible adapter. OpenDrop's documented
+   transfer with the dedicated adapter in an authorized isolated qualification.
+   OpenDrop's documented
    automatic acceptance and limited peer authentication require an isolated
    receiver and an explicit security review before connecting it to production.
