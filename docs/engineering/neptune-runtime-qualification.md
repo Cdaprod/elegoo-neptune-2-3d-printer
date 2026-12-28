@@ -162,6 +162,31 @@ Read-only requests through both Mac Orca presets verified upload-only and
 separately authorized print capabilities. No G-code was uploaded. Native
 AirDrop remains independent of the printing deployment.
 
+## Controlled USB connection
+
+Following owner authorization, the configured USB adapter was verified as
+VID/PID `1a86:7523`, driver `ch341`, with character-device mode `0660`.
+The production OctoPrint container was recreated with only the configured
+USB mapping. Automatic connection remained off during startup. One explicit
+connection request reached Operational; no print was started.
+
+The deployed source was `ff6c4954ff0bb0004425b549b56b9dc1e10e8a4a`,
+image `sha256:808189cde6d7655d4dc215ace5ff610ff4b4a96e4240e051ba15578de47f01b2`.
+OctoPrint reported Operational and no active job. One read-only sample
+reported nozzle 22.37 °C and bed 22.84 °C; Observatory reported fresh
+22.49 °C and 22.80 °C readings. Its printer state was idle, with no
+active print and no control capability blockers. Both Orca presets returned
+their expected upload-only or separately authorized print capabilities.
+These temperatures are point-in-time observations, not setpoints.
+
+Only after connection and telemetry qualification was the persisted
+auto-connect preference enabled. The USB initializer preserves that
+preference only when the previously selected port matches the configured
+USB port; its default remains off. Serial logging and required plugins
+were verified. The prior image, snapshot and rollback volume remain
+available. Native SD byte access was not advertised as available and was
+not enabled or exercised. Physical printing remains pending acceptance.
+
 ## Software checks
 
 The local integration suite passed 414 tests. The focused OctoPrint

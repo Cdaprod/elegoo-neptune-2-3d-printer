@@ -199,6 +199,15 @@ overlay without applying it. Once the cable is present, restoring that
 mapping requires another guarded service recreation with auto-connect off.
 Connecting the printer remains a separate authorized action.
 
+For the authorized USB reconnection, `reconnect.py` validates the device,
+snapshot, candidate, mapping and rollback before recreating only OctoPrint.
+It sends one connection request, polls read-only telemetry and enables the
+persisted auto-connect preference only after Observatory synchronization
+passes. An ambiguous connection is never retried automatically. The USB
+Compose override preserves an existing preference for the matching port;
+it does not turn auto-connect on by itself. A failed mapping rolls back to
+the disconnected image and a separately restored volume.
+
 If Docker has lost the running image record, preparation exports the running
 filesystem without pausing the controller and imports only allowlisted image
 defaults. Runtime configuration is retained separately. The resulting image
