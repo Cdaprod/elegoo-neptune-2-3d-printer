@@ -184,6 +184,21 @@ compatibility patch when upgrading the plugin. The offline probe
 checks that the three Neptune plugins and FilamentManager are enabled by
 the running candidate, rather than relying on files being present.
 
+For the authorized `81b3db4` maintenance cutover, `cutover.py` verifies
+the disconnected host device, candidate and rollback identities, private
+snapshot, and rendered Compose service. It recreates only OctoPrint with
+USB passthrough removed and auto-connect disabled. Failed runtime checks
+restore the retained image using a separately restored volume. The
+`S6_KEEP_ENV=1` setting supplies the Compose environment to the legacy
+init scripts in this image; without it the connection initializer can fail
+without stopping the container. The offline probe checks the initializer
+and preferred USB port explicitly.
+
+After successful cutover, `--stage-usb` renders a private USB mapping
+overlay without applying it. Once the cable is present, restoring that
+mapping requires another guarded service recreation with auto-connect off.
+Connecting the printer remains a separate authorized action.
+
 If Docker has lost the running image record, preparation exports the running
 filesystem without pausing the controller and imports only allowlisted image
 defaults. Runtime configuration is retained separately. The resulting image

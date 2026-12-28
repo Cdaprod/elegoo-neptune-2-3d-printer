@@ -220,6 +220,62 @@ def wait_runtime(expected_image, candidate):
     raise RuntimeError("Runtime qualification timed out")
 
 
+def stage_usb(snapshot, revision):
+    """Render a future USB mapping without recreating or connecting OctoPrint."""
+    if revision != REVISION:
+        raise ValueError("Unexpected candidate revision")
+    live = inspect(CONTAINER)
+    labels = live["Config"]["Labels"]
+    files = labels["com.docker.compose.project.config_files"].split(",")
+    overlay_file = Path(files[-1]).resolve()
+    snapshot = snapshot.resolve()
+    if (
+        overlay_file.name != "candidate.yaml"
+        or overlay_file.parent.parent != snapshot
+        or not overlay_file.parent.name.startswith("deployment-")
+    ):
+        raise ValueError("Running service is not the expected deployment")
+    receipt = json.loads((overlay_file.parent / "deployment.json").read_text())
+    if (
+        receipt.get("status") != "deployed"
+        or receipt.get("revision") != revision
+        or receipt.get("candidate_image") != live["Image"]
+        or live["HostConfig"].get("Devices")
+        or not disconnected(read_observatory())
+    ):
+        raise ValueError("Running deployment is not safely disconnected")
+    project = labels["com.docker.compose.project"]
+    root = Path(labels["com.docker.compose.project.working_dir"]).resolve()
+    base = json.loads(run(*compose_args(project, root, files[:-1]), "config", "--format", "json"))
+    devices = base["services"]["octoprint"].get("devices") or []
+    if len(devices) != 1 or devices[0]["target"] != "/dev/ttyUSB-printer":
+        raise ValueError("Unexpected configured USB mapping")
+    source = devices[0]["source"]
+    if not source.startswith("/dev/") or any(c in source for c in (":", "$", "\n")):
+        raise ValueError("Unexpected USB device path")
+    staged = overlay_file.parent / "usb-ready.yaml"
+    private_write(
+        staged,
+        "services:\n  octoprint:\n    devices:\n      - "
+        + json.dumps(source + ":/dev/ttyUSB-printer")
+        + "\n",
+    )
+    rendered = json.loads(
+        run(*compose_args(project, root, files, staged), "config", "--format", "json")
+    )["services"]["octoprint"]
+    mapped = rendered.get("devices") or []
+    if (
+        len(mapped) != 1
+        or mapped[0]["source"] != source
+        or mapped[0]["target"] != "/dev/ttyUSB-printer"
+        or image(rendered["image"])["Id"] != live["Image"]
+        or rendered["environment"].get("OCTOPRINT_MKS_AUTO_CONNECT") != "false"
+        or rendered["environment"].get("S6_KEEP_ENV") != "1"
+    ):
+        raise ValueError("Staged USB mapping failed validation")
+    print("USB mapping staged and rendered; no service recreated or connected")
+
+
 def cutover(snapshot, revision):
     if revision != REVISION:
         raise ValueError("This maintenance authorization is bound to the qualified revision")
@@ -395,9 +451,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument("--revision", required=True)
-    parser.add_argument("--apply", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--stage-usb", action="store_true")
     args = parser.parse_args()
     lock = Path.home() / ".local/state/neptune-octoprint/cutover.lock"
     with lock.open("a") as f:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        cutover(args.snapshot, args.revision)
+        if args.stage_usb:
+            stage_usb(args.snapshot, args.revision)
+        else:
+            cutover(args.snapshot, args.revision)

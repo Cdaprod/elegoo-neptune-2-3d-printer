@@ -126,13 +126,13 @@ The remaining radio qualification requires separate authorization for an
 isolated OWL session and iPhone discovery/transfer. Preserve wlan0, the LAN
 address and default route. No driver replacement is indicated by this log alone.
 
-## OctoPrint cutover preparation
+## OctoPrint production cutover
 
 Candidate source `81b3db4ea5d9a0ff0c04393615af9380a710b4de` was built on the
 Pi as image `sha256:af788c8caa925ef8e0bf49d3d4b4ce3c9a6d9e82c467922d2e4e732f6af730a9`.
-The live OctoPrint image and volume were unchanged. A fresh private volume
-snapshot passed its checksum and SQLite checks, and the previously retained
-rollback image was checked against the original snapshot provenance.
+The owner authorized maintenance after physically disconnecting USB. Fresh
+private snapshots passed checksum and SQLite checks; the rollback image and
+separate rollback volume were retained. The original volume was preserved.
 
 An isolated boot using a copy of that fresh snapshot passed HTTP startup,
 disabled auto-connect, serial logging and enabled-plugin checks for the
@@ -142,19 +142,30 @@ rendered the existing USB service with the candidate overlay without
 recreating any live service. The Observatory remained healthy; read-only
 OctoPrint connection and job endpoints reported Operational.
 
-Two software blockers were corrected: the connection initializer now uses
-OctoPrint 2's connection settings, and the image corrects FilamentManager's
-unused removed import and incompatible SQLAlchemy dependency. The candidate
-is prepared, **not deployed**. The live OctoPrint configuration still
-has automatic connection enabled. An authorized maintenance window with the
-printer disconnected is required before replacing that service. Reconnection,
-native SD hardware qualification and physical print acceptance remain separate
-authorized operations.
+The first deployment failed qualification: the legacy init script did not
+receive the container environment, leaving automatic connection enabled.
+The guarded rollback restored the previous image to a separate volume with
+auto-connect disabled. The same candidate was then requalified with
+`S6_KEEP_ENV=1` and deployed successfully. The running image matches the
+candidate digest above. The production container is running, Observatory is
+healthy, and read-only OctoPrint endpoints report Offline. The required
+Neptune plugins, serial connector, remote connection and FilamentManager are
+enabled. Serial logging is enabled and the USB port is preferred.
+
+The candidate runs without a USB device mapping while the cable is absent.
+The cable can be plugged back in safely; OctoPrint cannot connect yet.
+The USB mapping is staged separately for a controlled service recreation
+with auto-connect still disabled. A subsequent connection and physical
+print require separate authorization. No print was started.
+
+Read-only requests through both Mac Orca presets verified upload-only and
+separately authorized print capabilities. No G-code was uploaded. Native
+AirDrop remains independent of the printing deployment.
 
 ## Software checks
 
 The local integration suite passed 414 tests. The focused OctoPrint
-backup, cutover and startup checks passed 13 tests and 2 subtests.
+backup, cutover and startup checks passed 14 tests and 2 subtests.
 The update supervisor passed 6 tests, tmux recovery passed
 1 test, and the JavaScript suite passed 45 tests. Python lint and formatting
 checks passed. Printer execution in these checks used isolated or mock backends.
@@ -163,11 +174,9 @@ checks passed. Printer execution in these checks used isolated or mock backends.
 
 1. Observatory deployment is verified. The supervisor rechecked the backup,
    image, configuration and idle USB status before recreating Observatory.
-2. Schedule an authorized OctoPrint maintenance window with the printer
-   disconnected and automatic connection disabled. The candidate image and
-   private rollback snapshot are prepared separately; verify plugin discovery
-   and serial logging after cutover. Reconnection and a physical print each
-   require separate authorization.
+2. OctoPrint cutover is verified. Restore the staged USB mapping after
+   the cable is attached and before separately authorized connection.
+   Native SD qualification and physical print acceptance remain pending.
 3. Verify the trusted iPhone Share Sheet path and native AirDrop discovery and
    transfer with the dedicated adapter in an authorized isolated qualification.
    OpenDrop's documented
