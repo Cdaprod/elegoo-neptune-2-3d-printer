@@ -1,0 +1,109 @@
+# Manufacturing system qualification
+
+## Scope and current state
+
+This is a source qualification, not a production deployment or physical print. The
+Pi was inspected read only at deployed revision `871976f`; the checkout and the
+installed Mac worker differ. No printer commands, staging, heating, or motion were
+requested. The current kiosk has not been verified with these changes.
+
+The archive snapshot contained 160 STL, one OBJ, 50 3MF and 36 G-code objects
+before the calibration intake. Of the STL objects, 153 lacked a resident surface
+cache and 151 lacked a resident thumbnail; the OBJ lacked both. All 50 project
+records reported `3mf-bodies-v1`, while the checkout uses `3mf-bodies-v2`.
+The project manifests listed 69 plates with G-code hashes; this is registration
+evidence, not independent verification of every plate's bytes. A later snapshot
+found 24 G-code objects without a recorded source relationship. Absence of a
+relationship does not establish that the objects are unrelated or never printed.
+Cache absence can also mean eviction, not a failed generation.
+
+The new bounded reconciler inventories archived originals, cache residency,
+registration, project processor versions and source links. It verifies source
+hashes before generating supported surface and toolpath previews and registers
+eligible transport originals as unapproved candidates. It uses the existing archive
+database, one job at a time, with bounded retries; cache eviction does not trigger
+an endless rebuild. Authenticated `GET /api/fabrication/reconciliation` returns a
+cursor page of findings. Older 3MF projects require explicit processing review;
+STEP native surface rendering and absent historical source associations remain
+unverified. The worker does not slice, approve, stage or print historical files.
+Run the existing explicit project processor when a reviewed 3MF needs reprocessing.
+
+## Qualification artifact
+
+`examples/precision-calibration-v1/` contains the parametric coupon and manifest.
+The base is 80 × 50 × 2.4 mm, with recessed F01, AC-L1 and SIG8 text, thin walls,
+slots and 10/20/30° ramps. STEP round-trip validity and volume, STL watertightness
+and winding, and 3MF reimport were checked. The cantilever features are exploratory:
+the generated wall is 3 mm farther from the hook than the nominal `0.2/0.3/0.4`
+values in the manifest. Do not use those values as measured snap clearances.
+The geometry was left unchanged for the renderer investigation.
+
+Generate a new revision into a new directory with
+`python scripts/generate_precision_calibration.py --output NEW_DIRECTORY` using
+CadQuery and Trimesh. The comparison script additionally requires NumPy, SciPy,
+Matplotlib and Pillow. It accepts `--stl`, `--gcode`, and a new `--output` directory.
+It independently parses linear Orca moves; it deliberately rejects arcs. The
+production renderer has separate arc regression fixtures.
+
+## Actual slicing and renderer evidence
+
+The first archive-only intake ran on the installed older Mac worker. Its generated
+G-code used 0.20 mm and Classic walls despite the requested precision family.
+Those historical receipts remain unqualified. The checkout now uses distinct
+resumable states for new pipeline v3 jobs, preventing older workers from claiming
+them. An installed old worker still needs an authorized update before unattended
+precision intake can be qualified. The distinct states protect new jobs; they do
+not retroactively repair old receipts.
+
+An isolated checkout run of OrcaSlicer 2.5.0-rc produced the three candidates in
+`precision-calibration-v1/qualification.json`. Each output embeds 0.08 mm and
+Arachne; the settings and output hashes are recorded there. These isolated outputs
+were not published as corrected production jobs. Orca's estimate is not a print
+measurement. No support was required or generated for this flat coupon; this is
+not a positive control for support generation.
+
+The renderer had skipped moves with feed rates above the coordinate bound, such
+as `F12000`. This can connect unrelated positions and draw false diagonals. The
+fix updates position for fast travel without depositing it, handles retraction
+debt across `G92`, splits coordinated unretractions, reads width and layer-height
+annotations and supports bounded XY I/J and R arcs. `G90/G91` reset the extrusion
+mode as documented for [Marlin](https://marlinfw.org/docs/gcode/M083.html);
+other firmware dialects may differ. Non-XY and invalid arcs fall back to disclosed
+chords. Display paths remain simplified and are not recorded nozzle motion.
+
+The aligned comparison in `precision-calibration-v1/` uses the same standard
+G-code, SHA-256 `22748e0387b101c33da72999cb96e539e18b3f07e51d8d38e7fa7fbe5d4665cb`.
+The selected layer is Z=2.36 mm, the last layer at or below the 2.4 mm base top;
+it is not an exact Z=2.4 layer. It contains 7,812 reference moves and 6,261
+display spans. Sampled bidirectional maximum centerline distances were 0.037 and
+0.036 mm. These include sampling error and are not bead boundary measurements.
+The layer's commanded filament volume was 308.5 mm³; the display's approximate
+bead model gave 324.8 mm³. The raster estimates in `comparison.json` use assumed
+bead widths and rectangular feature regions; they do not establish character
+legibility or physical cavity depth. Inspect the equal-scale overlays before
+accepting a small feature. The independent parser compares emitted G-code, not
+an Orca GUI screenshot.
+
+## Commissioning and measurement
+
+1. Obtain deployment authorization, then deploy the gateway and Observatory with
+   the existing integrity and rollback procedure. Confirm running revisions and
+   verify the read-only reconciliation endpoint and worker health. Keep OctoPrint
+   and printer controls untouched.
+2. Confirm a fresh, explicitly permitted intake reaches the installed worker with
+   the intended family, effective layer height and wall generator. Check the
+   source hash, linked candidate hashes and gallery state. Verify the actual
+   Waveshare at 1280 × 400: inspect lettering, scrub layers and compare the same
+   G-code with Orca's preview. A cache or API success alone is insufficient.
+3. Request separate authorization for a supervised coupon print. Record the
+   source SHA-256, selected G-code SHA-256, profile fingerprint, execution ID,
+   material, nozzle, printer and date. Never promote the profile based on digital
+   results alone. Record completion and any observed defects separately.
+4. Measure base X/Y/Z and wall thickness with calibrated instruments; use a
+   microscope or optical comparator for engraving width/depth and character
+   counters. Record nominal, measured value, instrument resolution and repeated
+   readings. Check ramp angle and slot fit; exclude the unqualified snap references
+   until their gap geometry is corrected. Record first-layer distortion separately.
+5. Compare measurements to the intended part tolerances, including uncertainty.
+   Retain failed results with the exact execution record. Approve a manufacturing
+   baseline only after operator review of physical results.

@@ -95,7 +95,11 @@ def signature(info):
     )
 
 
-def enqueue(db, root, path, origin):
+def enqueue(db, root, path, origin, family=None, height=None):
+    if family not in (None, "standard", "precision-labels") or height not in (None, "0.12", "0.08"):
+        raise ValueError("Invalid explicit slicing family or height")
+    if height and family != "precision-labels":
+        raise ValueError("Layer height requires the precision family")
     path = Path(path)
     if path.suffix.lower() not in EXTENSIONS:
         raise ValueError("Unsupported fabrication file")
@@ -139,20 +143,20 @@ def enqueue(db, root, path, origin):
             os.replace(scratch, target)
             scratch = None
             now = time.time()
-            family = route_family(root, identity, path.name)
+            family = family or route_family(root, identity, path.name)
             db.execute(
                 "INSERT INTO jobs(sha,name,original_name,origin,state,created,updated,pipeline_version,family,precision_height) "
-                "VALUES(?,?,?,?,?,?,?,2,?,?)",
+                "VALUES(?,?,?,?,?,?,?,3,?,?)",
                 (
                     identity,
                     name,
                     path.name[:240],
                     origin,
-                    "queued",
+                    "queued_v3",
                     now,
                     now,
                     family,
-                    precision_height(root) if family == "precision-labels" else "0.12",
+                    (height or precision_height(root)) if family == "precision-labels" else "0.12",
                 ),
             )
         return identity
@@ -186,6 +190,12 @@ def precision_height(root):
 
 
 def update(db, sha, **values):
+    # Older installed workers claim queued/slicing/delivering/retry without
+    # checking the pipeline version. Keep every resumable v3 state distinct.
+    if values.get("state") in {"queued", "slicing", "delivering", "retry"}:
+        version = db.execute("SELECT pipeline_version FROM jobs WHERE sha=?", (sha,)).fetchone()[0]
+        if version >= 3:
+            values["state"] += "_v3"
     values["updated"] = time.time()
     with db:
         db.execute(
@@ -195,7 +205,7 @@ def update(db, sha, **values):
 
 
 def process(db, root, row):
-    if row["pipeline_version"] == 2 and Path(row["name"]).suffix.lower() in MESH:
+    if row["pipeline_version"] >= 2 and Path(row["name"]).suffix.lower() in MESH:
         return process_candidates(db, root, row)
     sha = row["sha"]
     folder = root / "jobs" / sha
@@ -300,11 +310,11 @@ def recover_pipeline(db):
                 (
                     row["sha"],
                     time.time(),
-                    "Recovered legacy empty-layer failure for pipeline v2",
+                    "Recovered legacy empty-layer failure for pipeline v3",
                 ),
             )
             db.execute(
-                "UPDATE jobs SET pipeline_version=2,state='queued',attempts=0,"
+                "UPDATE jobs SET pipeline_version=3,state='queued_v3',attempts=0,"
                 "next_attempt=0,error=NULL,updated=? WHERE sha=?",
                 (time.time(), row["sha"]),
             )
@@ -435,7 +445,7 @@ def process_candidates(db, root, row):
         state="archived_review_required"
         if source_receipt.get("gallery") == "models_registered"
         else "archived_pending_gallery",
-        manifest=json.dumps({"pipeline_version": 2, "alternatives": summary}),
+        manifest=json.dumps({"pipeline_version": row["pipeline_version"], "alternatives": summary}),
         error=None,
         next_attempt=0,
     )
@@ -443,7 +453,8 @@ def process_candidates(db, root, row):
 
 def work_one(db, root):
     row = db.execute(
-        "SELECT * FROM jobs WHERE state IN ('queued','slicing','delivering','retry') "
+        "SELECT * FROM jobs WHERE state IN ('queued','slicing','delivering','retry',"
+        "'queued_v3','slicing_v3','delivering_v3','retry_v3') "
         "AND next_attempt<=? ORDER BY created LIMIT 1",
         (time.time(),),
     ).fetchone()
@@ -530,6 +541,8 @@ def main():
     sub.add_parser("provision")
     submit = sub.add_parser("submit")
     submit.add_argument("path", type=Path)
+    submit.add_argument("--family", choices=("standard", "precision-labels"))
+    submit.add_argument("--height", choices=("0.12", "0.08"))
     retry = sub.add_parser("retry")
     retry.add_argument("sha")
     reslice = sub.add_parser("reslice")
@@ -550,7 +563,7 @@ def main():
         elif args.action == "submit":
             print(
                 json.dumps(
-                    {"sha256": enqueue(db, args.state, args.path, "explicit_operator")}
+                    {"sha256": enqueue(db, args.state, args.path, "explicit_operator", args.family, args.height)}
                 )
             )
         elif args.action == "reslice":
@@ -592,8 +605,8 @@ def main():
                     ),
                 )
                 db.execute(
-                    "UPDATE jobs SET state='queued',attempts=0,next_attempt=0,error=NULL,"
-                    "pipeline_version=2,manifest=NULL,output=NULL,source_receipt=NULL,"
+                    "UPDATE jobs SET state='queued_v3',attempts=0,next_attempt=0,error=NULL,"
+                    "pipeline_version=3,manifest=NULL,output=NULL,source_receipt=NULL,"
                     "slice_receipt=NULL WHERE sha=?",
                     (args.sha,),
                 )
@@ -610,7 +623,8 @@ def main():
         elif args.action == "retry":
             with db:
                 changed = db.execute(
-                    "UPDATE jobs SET state='queued',attempts=0,next_attempt=0,error=NULL,"
+                    "UPDATE jobs SET state=CASE WHEN pipeline_version>=3 THEN 'queued_v3' "
+                    "ELSE 'queued' END,attempts=0,next_attempt=0,error=NULL,"
                     "source_receipt=CASE WHEN state='archived_pending_gallery' THEN NULL "
                     "ELSE source_receipt END, "
                     "slice_receipt=CASE WHEN state='archived_pending_gallery' THEN NULL "

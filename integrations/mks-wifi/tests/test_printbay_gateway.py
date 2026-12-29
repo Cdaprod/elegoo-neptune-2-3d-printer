@@ -12,6 +12,29 @@ from mks_wifi_bridge.motion_timeline import MotionTimeline
 from mks_wifi_bridge.observatory import create_app
 
 
+def test_new_gateway_jobs_cannot_be_claimed_by_legacy_worker(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    gateway = importlib.import_module("gateway")
+    source = tmp_path / "coupon.stl"
+    source.write_bytes(b"solid coupon\nendsolid coupon\n")
+    db = gateway.database(tmp_path)
+    sha = gateway.enqueue(db, tmp_path, source, "explicit_operator", "precision-labels", "0.08")
+    row = db.execute("SELECT * FROM jobs WHERE sha=?", (sha,)).fetchone()
+    assert (row["pipeline_version"], row["state"], row["precision_height"]) == (
+        3, "queued_v3", "0.08"
+    )
+    assert not db.execute(
+        "SELECT 1 FROM jobs WHERE state IN ('queued','slicing','delivering','retry')"
+    ).fetchone()
+    gateway.update(db, sha, state="slicing")
+    gateway.update(db, sha, state="retry")
+    assert db.execute("SELECT state FROM jobs WHERE sha=?", (sha,)).fetchone()[0] == "retry_v3"
+    monkeypatch.setattr(gateway, "process", lambda *args: None)
+    assert gateway.work_one(db, tmp_path)
+    db.close()
+
+
 def test_precision_routing_is_opt_in_and_pinned(tmp_path, monkeypatch):
     root = Path(__file__).parents[3] / "integrations/printbay-gateway"
     monkeypatch.syspath_prepend(str(root))
@@ -196,7 +219,7 @@ def test_gateway_queue_dedup_and_restart(tmp_path, monkeypatch):
     gateway.update(db, sha, state="slicing")
     db.close()
     db = gateway.database(state)
-    assert db.execute("SELECT state FROM jobs WHERE sha=?", (sha,)).fetchone()[0] == "slicing"
+    assert db.execute("SELECT state FROM jobs WHERE sha=?", (sha,)).fetchone()[0] == "slicing_v3"
     assert db.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
     assert (state / "jobs" / sha / "part.stl").read_bytes() == source.read_bytes()
     recovered = []
@@ -534,7 +557,7 @@ def test_independent_candidates_recover_empty_layer_failure(tmp_path, monkeypatc
         )
     gateway.recover_pipeline(db)
     gateway.recover_pipeline(db)
-    assert db.execute("SELECT state,pipeline_version FROM jobs").fetchone()[:] == ("queued", 2)
+    assert db.execute("SELECT state,pipeline_version FROM jobs").fetchone()[:] == ("queued_v3", 3)
     assert db.execute("SELECT count(*) FROM job_events").fetchone()[0] == 1
 
     calls, sent = [], []

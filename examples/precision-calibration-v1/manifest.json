@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "units": "mm",
+  "nominal_base": [
+    80,
+    50,
+    2.4
+  ],
+  "bounds": [
+    80.00000020000002,
+    50.00000020000003,
+    6.400000200000015
+  ],
+  "engraving_depth": 0.4,
+  "text_sizes": [
+    1.6,
+    2.2,
+    3.0
+  ],
+  "wall_widths": [
+    0.4,
+    0.6,
+    0.8,
+    1.2
+  ],
+  "slot_gaps": [
+    0.2,
+    0.3,
+    0.4,
+    0.5
+  ],
+  "ramp_degrees": [
+    10,
+    20,
+    30
+  ],
+  "snap_reference_clearances": [
+    0.2,
+    0.3,
+    0.4
+  ],
+  "files": {
+    "Precision-Calibration.step": "9ddc403ced85f3e84df1da953019d5c47f23320e9551480c4eb5d0b692555f9c",
+    "Precision-Calibration.stl": "61288af05fa4cfd0325a9cc2a96f3acc718a29d37cef5e554358fb037ede1f8c",
+    "Precision-Calibration.3mf": "02ee1bd4301c9834716da6186c3e26511f26ffc6825ef2b3c7f18497d75b747a"
+  },
+  "physical_fit_verified": false
+}

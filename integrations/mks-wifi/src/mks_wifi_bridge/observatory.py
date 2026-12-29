@@ -1105,12 +1105,20 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         printer.stop_event.clear()
+        from .artifact_reconciliation import Reconciler
+
+        reconciler = Reconciler(fabrication_archive)
+        app.state.artifact_reconciler = reconciler
+        reconciliation_task = asyncio.create_task(reconciler.run())
         archive_task = asyncio.create_task(archive_worker())
         handoff_task = asyncio.create_task(completed_adapter.run()) if completed_adapter else None
         printer.worker_task = asyncio.create_task(printer.run_poller(publish_dashboard_snapshot))
         try:
             yield
         finally:
+            reconciliation_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await reconciliation_task
             if handoff_task:
                 handoff_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -1395,6 +1403,19 @@ def create_app(
             return {"sha256": sha, **result, "printer_command_sent": False}
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/fabrication/reconciliation", dependencies=[Depends(require_auth)])
+    async def reconciliation_inventory(after: str = "", limit: int = 50):
+        import re
+
+        if (after and not re.fullmatch(r"[a-f0-9]{64}", after)) or not 1 <= limit <= 200:
+            raise HTTPException(422, "Invalid reconciliation cursor or limit")
+        items = await asyncio.to_thread(app.state.artifact_reconciler.audit)
+        page = [item for item in items if item["sha256"] > after]
+        return {
+            "items": page[:limit],
+            "next": page[limit - 1]["sha256"] if len(page) > limit else None,
+        }
 
     @app.get("/api/fabrication/artifacts/{sha}/{derivative}", dependencies=[Depends(require_auth)])
     async def archive_derivative(sha: str, derivative: str, format: str = "svg"):

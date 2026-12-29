@@ -1,0 +1,2 @@
+# Generated CAD exports retain their exact bytes and checksums.
+examples/precision-calibration-v1/*.step -diff
