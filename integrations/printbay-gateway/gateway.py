@@ -63,6 +63,14 @@ def database(root=STATE):
         db.execute(
             "ALTER TABLE jobs ADD COLUMN pipeline_version INTEGER NOT NULL DEFAULT 1"
         )
+    if "family" not in {r[1] for r in db.execute("PRAGMA table_info(jobs)")}:
+        db.execute(
+            "ALTER TABLE jobs ADD COLUMN family TEXT NOT NULL DEFAULT 'standard'"
+        )
+    if "precision_height" not in {r[1] for r in db.execute("PRAGMA table_info(jobs)")}:
+        db.execute(
+            "ALTER TABLE jobs ADD COLUMN precision_height TEXT NOT NULL DEFAULT '0.12'"
+        )
     # Reconcile older workers that treated a canonical receipt as gallery registration.
     with db:
         for row in db.execute(
@@ -131,15 +139,50 @@ def enqueue(db, root, path, origin):
             os.replace(scratch, target)
             scratch = None
             now = time.time()
+            family = route_family(root, identity, path.name)
             db.execute(
-                "INSERT INTO jobs(sha,name,original_name,origin,state,created,updated,pipeline_version) "
-                "VALUES(?,?,?,?,?,?,?,2)",
-                (identity, name, path.name[:240], origin, "queued", now, now),
+                "INSERT INTO jobs(sha,name,original_name,origin,state,created,updated,pipeline_version,family,precision_height) "
+                "VALUES(?,?,?,?,?,?,?,2,?,?)",
+                (
+                    identity,
+                    name,
+                    path.name[:240],
+                    origin,
+                    "queued",
+                    now,
+                    now,
+                    family,
+                    precision_height(root) if family == "precision-labels" else "0.12",
+                ),
             )
         return identity
     finally:
         if scratch:
             scratch.unlink(missing_ok=True)
+
+
+def route_family(root, sha, name=""):
+    """Owner-pinned bytes or an explicitly configured filename convention opt in."""
+    config = root / "config.json"
+    if not config.exists():
+        return "standard"
+    data = json.loads(config.read_text())
+    prefix = data.get("precision_labels_prefix", "")
+    matched = (
+        sha in data.get("precision_labels_sha256", [])
+        or name in data.get("precision_labels_names", [])
+        or (isinstance(prefix, str) and len(prefix) >= 8 and name.startswith(prefix))
+    )
+    return "precision-labels" if matched else "standard"
+
+
+def precision_height(root):
+    config = root / "config.json"
+    data = json.loads(config.read_text()) if config.exists() else {}
+    height = str(data.get("precision_layer_height", "0.12"))
+    if height not in ("0.12", "0.08"):
+        raise SliceFailure("Invalid configured precision layer height")
+    return height
 
 
 def update(db, sha, **values):
@@ -282,7 +325,15 @@ def process_candidates(db, root, row):
             continue
         run = Path(tempfile.mkdtemp(prefix="slice-v2-", dir=folder))
         try:
-            result = slice_alternatives(source, run, names={label})[0]
+            options = {}
+            if row["family"] == "precision-labels":
+                options = {
+                    "family": "precision-labels",
+                    "layer_height": row["precision_height"],
+                }
+            elif row["family"] != "standard":
+                raise SliceFailure("Unknown stored slicing family")
+            result = slice_alternatives(source, run, names={label}, **options)[0]
             if result["state"] == "failed":
                 with db:
                     db.execute(
@@ -483,6 +534,7 @@ def main():
     retry.add_argument("sha")
     reslice = sub.add_parser("reslice")
     reslice.add_argument("sha")
+    reslice.add_argument("--family", choices=("standard", "precision-labels"))
     args = parser.parse_args()
     if args.action == "provision":
         keychain.provision()
@@ -545,6 +597,15 @@ def main():
                     "slice_receipt=NULL WHERE sha=?",
                     (args.sha,),
                 )
+                if args.family:
+                    db.execute(
+                        "UPDATE jobs SET family=? WHERE sha=?", (args.family, args.sha)
+                    )
+                    if args.family == "precision-labels":
+                        db.execute(
+                            "UPDATE jobs SET precision_height=? WHERE sha=?",
+                            (precision_height(args.state), args.sha),
+                        )
                 db.execute("DELETE FROM job_candidates WHERE sha=?", (args.sha,))
         elif args.action == "retry":
             with db:

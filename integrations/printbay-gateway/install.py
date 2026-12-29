@@ -22,6 +22,7 @@ FILES = (
     "profiles.py",
     "slicer.py",
     "toolpath.py",
+    "precision_geometry.py",
     "delivery.py",
     "keychain.py",
     "support_analysis.py",

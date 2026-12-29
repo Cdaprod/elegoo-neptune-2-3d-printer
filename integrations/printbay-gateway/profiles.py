@@ -13,7 +13,7 @@ NAMES = {
 
 # Versioned overrides use Orca 2.5's installed process schema. Everything else
 # is inherited from the operator's existing Neptune process.
-PROCESS_VERSION = "2"
+PROCESS_VERSION = "3"
 PROCESS_PROFILES = {
     "Print Bay Standard": {},
     "Print Bay AutoSupport": {
@@ -44,6 +44,33 @@ PROCESS_PROFILES["Print Bay Normal Snug"] = {
     "support_remove_small_overhang": "1",
     "support_interface_bottom_layers": "2",
 }
+PRECISION = {
+    "layer_height": "0.12",
+    "wall_generator": "arachne",
+    "outer_wall_line_width": "0.38",
+    "outer_wall_speed": "20",
+    "small_perimeter_speed": "100%",
+    "small_perimeter_threshold": "6",
+    "min_feature_size": "10%",
+    "min_bead_width": "55%",
+    "resolution": "0.012",
+    "xy_contour_compensation": "0",
+    "xy_hole_compensation": "0",
+}
+PROCESS_PROFILES["Print Bay Precision Bridges"] = {
+    **PRECISION,
+    "enable_support": "0",
+}
+PROCESS_PROFILES["Print Bay Precision Fine"] = {
+    **PRECISION,
+    "layer_height": "0.08",
+    "enable_support": "0",
+}
+for name, base in (("Snug", "Print Bay Normal Snug"), ("Tree", "Print Bay Tree")):
+    PROCESS_PROFILES["Print Bay Precision " + name] = {
+        **PROCESS_PROFILES[base],
+        **PRECISION,
+    }
 DIAGNOSTIC_PROFILES = {
     "Print Bay NormalSupport": {
         **PROCESS_PROFILES["Print Bay AutoSupport"],
@@ -121,6 +148,16 @@ def resolve(root=ROOT, names=NAMES, process_profile="Print Bay Standard"):
             + [n for n, _ in chain],
             "settings": merged,
         }
+    if process_profile.startswith("Print Bay Precision "):
+        nozzle = result["machine"]["settings"].get("nozzle_diameter")
+        if (
+            not isinstance(nozzle, list)
+            or not nozzle
+            or any(abs(float(value) - 0.4) > 0.001 for value in nozzle)
+        ):
+            raise ValueError(
+                "Precision Labels requires a verified 0.4 mm nozzle preset"
+            )
     return result
 
 

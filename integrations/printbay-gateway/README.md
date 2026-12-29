@@ -302,3 +302,83 @@ Add `--archive` only to publish through the authenticated archive-only gateway.
 The source hash must match the sweep. This does not slice, stage or print.
 Older sweeps without recorded CLI elapsed time use a labeled filesystem estimate.
 Keep the sweep and its geometry private. Routine intake does not run the sweep.
+
+## Precision Labels
+
+The worker has an opt-in `precision-labels` family. It resolves the existing
+Neptune and PLA presets, verifies a 0.4 mm nozzle, and slices independent
+Bridges, Tree and Normal Snug candidates. The default is 0.12 mm; set
+`precision_layer_height` to `"0.08"` in the gateway configuration for the fine
+alternative. The height and family are pinned when a job is admitted. Profiles
+are resolved into the job directory; installed Orca presets are not changed.
+The effective settings and profile fingerprint are recorded with each slice.
+
+Select the family explicitly with `reslice SHA256 --family precision-labels`.
+This retains previous candidate history. For unattended routing, configure
+`precision_labels_sha256` with source hashes. An optional
+`precision_labels_names` exact-name list or `precision_labels_prefix` (at least
+eight characters, e.g. `PrecisionLabels-`) is an operator-selected naming
+convention, not proof of CAD provenance. No naming convention is enabled by
+default. Other files continue through the standard family. All deliveries are
+archive only; print selection and warning acknowledgment remain operator actions.
+
+The source-face proximity check samples downward faces against planned model
+and support extrusion. Its grid and distance tolerances are approximate:
+0.32 mm XY, 0.10–0.50 mm below a target for support, and 0.08–0.30 mm below
+for an existing model bead. It does not prove contact, adhesion, continuous
+support, removal, or physical printability. The touchscreen displays these
+counts, effective settings, support layer range and warnings alongside the
+existing layer and feature controls. A possible forward relief finding is a
+reason to inspect the original CAD; it does not identify characters.
+
+For an offline comparison, run `qualify_precision.py SOURCE.stl OUTPUT.gcode
+--component N --preview DIRECTORY` with NumPy, trimesh, SciPy and Pillow
+installed. This writes optional projected images only to the requested directory.
+The comparison assumes a translated, unrotated plate and a negative-X face;
+`--skip-contact` limits it to the selected component. It is not a substitute
+for native preview or inspection of individual cavities and counters.
+
+### Qualification record: 2026-12-29
+
+Source SHA-256:
+`b1e6f0e2ad5b8226f35857b998c2e0eb129ae0452984f397e998dd3850b66389`.
+The inspected binary STL has 18 connected components and bounds
+43.78 × 66.4 × 10.8 mm. Its placement is consistent with the 32-label
+component manifest in
+[PR 8](https://github.com/Cdaprod/din-rail-component-library/pull/8);
+the manifest alone does not prove this STL's export provenance.
+
+OrcaSlicer 2.5.0-rc, Neptune 2 / PLA, actual worker output at 0.08 mm,
+Arachne, 0.38 mm outer width, 20 mm/s outer speed, 10% minimum feature,
+55% minimum bead. Source orientation and geometry were preserved.
+
+| Candidate | Support mm³ | Support layers / interface | Estimate |
+| --- | ---: | ---: | --- |
+| Bridges | 0 | 0 / 0 | 1h 10m 9s, 1.69 g |
+| Tree | 830.282 | 92 / 7 | 1h 38m 51s, 2.53 g |
+| Normal Snug | 45.298 | 1 / 0 | 1h 11m 4s, 1.68 g |
+
+Tree paths span Z 0.20–7.48 mm; Snug paths occur only at Z 0.20 mm.
+Neither support candidate was near any of 1,033 sampled target faces in the
+5,000-point source projection. The separate synthetic cavity control, sliced
+with model-origin support enabled, found 4,668 of 4,952 targets near an
+interface. The 0.20 mm top and bottom gaps consume the nominal 0.40 mm
+inter-label separation before a support layer is considered. No clearance was
+reduced to force support into the gap.
+
+A 0.025 mm negative-X relief projection compared the earlier 0.20 mm Tree
+artifact with the new 0.08 mm Bridges output. For the components in the
+manifest's TBAC-L1/L2, F01/F02 and SIG7/SIG8 positions, projected recall
+changed from 0.478 to 0.545, 0.369 to 0.969 and 0.408 to 0.972 respectively;
+precision changed from 0.733 to 0.769, 0.838 to 0.828 and 0.829 to 0.819.
+These are estimated bead-footprint overlaps, not character recognition or
+proof of printable strokes. The new Bridges G-code SHA-256 is
+`b4ec37d959ff3271b7cc04737d46b3c56c6fa4aad0618e6748677b8541da7cf5`.
+
+The inspected F01/F02 face has letter-shaped front-plane triangles at X=0
+and a broad face at X=0.18 mm in the source component. This suggests forward
+relief on that face, while PR 8's manifest specifies a 0.40 mm engraved
+cavity. Verify the actual exported STEP and STL against the intended face
+before accepting paint-fill depth or backing. The diagnostic does not
+establish cavity depth, closed counters, or physical legibility. Native Orca
+preview and the physical touchscreen still require live qualification.

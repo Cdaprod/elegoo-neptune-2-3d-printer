@@ -266,12 +266,25 @@
     if(job.qualification){
      const q=job.qualification;
      line('Candidate',q.candidate+' · '+q.layers+' support layers · '+q.interface_layers+' interface layers');
+     if(q.precision){
+      line('Precision Labels','Lettering requires inspection of the extrusion paths.');
+      const contact=q.precision.contact;
+      line('Support contact',contact.status==='projection_only'
+       ?contact.near_support+' / '+contact.target_samples+' sampled target points near support · '+contact.near_interface+' near interface'
+       :'Source contact analysis '+contact.status.replaceAll('_',' '));
+      line('Contact limits','Proximity is not proof of contact or removability.');
+      const surface=q.precision.surface;
+      if(surface?.status==='forward_relief_candidate')
+       line('Source surface','Possible forward relief · '+surface.offset_mm+' mm; verify recess direction against CAD.');
+      else if(surface)line('Source surface',surface.status.replaceAll('_',' '));
+      line('Process',job.profiles.process+' · '+(q.settings.layer_height||'unknown')+' mm');
+     }
      line('Support Z',q.min_z===null?'No support extrusion':q.min_z+'–'+q.max_z+' mm');
      if(q.volume_mm3!==null)line('Support volume',q.volume_mm3+' mm³');
      line('Contact review',q.model_origin_candidates+' possible model origins · '+q.underside_candidates+' possible underside layers');
      for(const a of q.alternatives)if(a.state==='failed')line(a.name+' failed',a.error||'See gateway log');
      const settings=document.createElement('details'),heading=document.createElement('summary');
-     heading.textContent='Effective Orca support settings';settings.append(heading);
+     heading.textContent=q.precision?'Effective Orca precision and support settings':'Effective Orca support settings';settings.append(heading);
      for(const [key,value] of Object.entries(q.settings)){
       const entry=document.createElement('div');entry.textContent=key.replaceAll('_',' ')+': '+value;
       settings.append(entry);

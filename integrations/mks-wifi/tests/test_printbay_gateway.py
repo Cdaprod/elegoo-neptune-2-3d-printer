@@ -12,6 +12,87 @@ from mks_wifi_bridge.motion_timeline import MotionTimeline
 from mks_wifi_bridge.observatory import create_app
 
 
+def test_precision_routing_is_opt_in_and_pinned(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    gateway = importlib.import_module("gateway")
+    source = tmp_path / "Components-Plate.stl"
+    source.write_bytes(b"solid label\nendsolid label\n")
+    sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    (tmp_path / "config.json").write_text(
+        json.dumps(
+            {
+                "precision_labels_sha256": [sha],
+                "precision_layer_height": "0.08",
+            }
+        )
+    )
+    db = gateway.database(tmp_path)
+    gateway.enqueue(db, tmp_path, source, "macos_quarantine_sharingd")
+    row = db.execute("SELECT family,precision_height FROM jobs WHERE sha=?", (sha,)).fetchone()
+    assert tuple(row) == ("precision-labels", "0.08")
+    assert gateway.route_family(tmp_path, "0" * 64, source.name) == "standard"
+    (tmp_path / "config.json").write_text(
+        json.dumps(
+            {
+                "precision_labels_prefix": "PrecisionLabels-",
+            }
+        )
+    )
+    assert gateway.route_family(tmp_path, "0" * 64, "PrecisionLabels-new.stl") == "precision-labels"
+    assert gateway.route_family(tmp_path, "0" * 64, "other.stl") == "standard"
+    db.close()
+
+
+def test_precision_candidates_require_applied_settings(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    slicer = importlib.import_module("slicer")
+    output = tmp_path / "part.gcode"
+    output.write_text("; layer_height = 0.12\nG1 X1 E1\n")
+    monkeypatch.setattr(slicer, "slice_with_profile", lambda *a, **kw: (output, {}))
+    results = slicer.slice_alternatives(output, tmp_path, family="precision-labels")
+    assert len(results) == 3
+    assert all(r["state"] == "failed" and "precision setting" in r["error"] for r in results)
+
+
+def test_precision_contact_rejects_uninspectable_sources(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    geometry = importlib.import_module("precision_geometry")
+    source = tmp_path / "part.stl"
+    source.write_text("solid part\nendsolid part\n")
+    assert geometry.inspect_contacts(source, tmp_path / "part.gcode") == {"status": "unavailable"}
+
+
+def test_precision_contact_uses_target_faces_and_interface(tmp_path, monkeypatch):
+    import struct
+
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    geometry = importlib.import_module("precision_geometry")
+    triangles = [
+        ((0, 0, 0), (0, 2, 0), (2, 0, 0)),
+        ((0, 0, 2), (0, 2, 2), (2, 0, 2)),
+    ]
+    source = tmp_path / "roof.stl"
+    with source.open("wb") as out:
+        out.write(bytes(80) + struct.pack("<I", len(triangles)))
+        for triangle in triangles:
+            out.write(struct.pack("<12fH", 0, 0, -1, *sum(triangle, ()), 0))
+    code = tmp_path / "roof.gcode"
+    code.write_text(
+        ";TYPE:Outer wall\n;WIDTH:0.4\nG90\nM83\n"
+        "G1 X0.2 Y0.2 Z0.2\nG1 X1.8 Y0.2 E1\nG1 X0.2 Y1.8 E1\n"
+        ";TYPE:Support material interface\nG1 X0.2 Y0.2 Z1.8\n"
+        "G1 X1.8 Y0.2 E1\nG1 X0.2 Y1.8 E1\n"
+    )
+    report = geometry.inspect_contacts(source, code)
+    assert report["status"] == "projection_only"
+    assert report["target_samples"] == 5000
+    assert 0 < report["near_interface"] <= report["near_support"]
+
+
 def test_archive_existing_sweep_requires_matching_source(tmp_path, monkeypatch):
     import pytest
 
@@ -373,6 +454,24 @@ def test_gateway_qualification_roundtrip(monkeypatch):
     uri = delivery.slice_uri(manifest)
     assert len(uri) < 2048
     assert decode(uri, "b" * 64) == manifest
+    qualification["precision"] = {
+        "family": "precision-labels",
+        "version": "3",
+        "lettering": "review_required",
+        "contact": {
+            "status": "projection_only",
+            "samples": 5000,
+            "target_samples": 20,
+            "near_support": 3,
+            "near_interface": 2,
+        },
+        "surface": {"status": "forward_relief_candidate", "offset_mm": 0.18},
+    }
+    assert decode(delivery.slice_uri(manifest), "b" * 64) == manifest
+    qualification["precision"]["contact"]["near_interface"] = 4
+    with pytest.raises(ValueError, match="qualification"):
+        decode(delivery.slice_uri(manifest), "b" * 64)
+    del qualification["precision"]
     qualification["layers"] = -1
     with pytest.raises(ValueError, match="qualification"):
         decode(delivery.slice_uri(manifest), "b" * 64)

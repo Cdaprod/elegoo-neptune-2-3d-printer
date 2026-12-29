@@ -93,14 +93,73 @@ def decode(uri, executable):
             "support_interface_bottom_layers",
             "independent_support_layer_height",
             "layer_height",
+            "wall_generator",
+            "outer_wall_line_width",
+            "outer_wall_speed",
+            "small_perimeter_speed",
+            "small_perimeter_threshold",
+            "min_feature_size",
+            "min_bead_width",
+            "resolution",
+            "xy_contour_compensation",
+            "xy_hole_compensation",
+            "gap_fill_target",
+            "filter_out_gap_fill",
+            "nozzle_diameter",
         }
 
         def number(value, limit):
             return type(value) in (int, float) and 0 <= value <= limit
 
+        def valid_precision(value):
+            if not isinstance(value, dict) or set(value) != {
+                "family",
+                "version",
+                "lettering",
+                "contact",
+                "surface",
+            }:
+                return False
+            surface = value["surface"]
+            valid_surface = isinstance(surface, dict) and (
+                surface in ({"status": "unavailable"}, {"status": "unclassified"})
+                or (
+                    set(surface) == {"status", "offset_mm"}
+                    and surface["status"] == "forward_relief_candidate"
+                    and number(surface["offset_mm"], 0.6)
+                )
+            )
+            contact = value["contact"]
+            if not isinstance(contact, dict):
+                return False
+            status = contact.get("status")
+            valid_contact = (
+                contact == {"status": status}
+                if status in ("unavailable", "no_downward_samples")
+                else status == "projection_only"
+                and set(contact)
+                == {"status", "samples", "target_samples", "near_support", "near_interface"}
+                and contact["samples"] == 5000
+                and all(
+                    type(contact[k]) is int and 0 <= contact[k] <= 5000
+                    for k in ("target_samples", "near_support", "near_interface")
+                )
+                and contact["near_interface"]
+                <= contact["near_support"]
+                <= contact["target_samples"]
+            )
+            return (
+                value["family"] == "precision-labels"
+                and value["version"] == "3"
+                and value["lettering"] == "review_required"
+                and valid_contact
+                and valid_surface
+            )
+
         if (
             not isinstance(qualification, dict)
-            or set(qualification) != fields
+            or set(qualification) - fields - {"precision"}
+            or fields - set(qualification)
             or qualification["version"] != "2"
             or qualification["candidate"] not in ("standard", "tree", "snug")
             or not isinstance(qualification["settings"], dict)
@@ -127,6 +186,7 @@ def decode(uri, executable):
             )
             or qualification["coverage"]
             not in ("projected_review_required", "sample_limit_unverified")
+            or ("precision" in qualification and not valid_precision(qualification["precision"]))
             or not isinstance(qualification["alternatives"], list)
             or len(qualification["alternatives"]) != 3
             or any(

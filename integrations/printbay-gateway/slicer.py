@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from zipfile import ZipFile
 
+from precision_geometry import front_relief, inspect_contacts
 from profiles import PROCESS_VERSION, fingerprint, resolve, write_settings
 from toolpath import inspect
 
@@ -26,6 +27,11 @@ VARIANTS = (
     ("tree", "Print Bay Tree"),
     ("snug", "Print Bay Normal Snug"),
 )
+PRECISION_VARIANTS = (
+    ("standard", "Print Bay Precision Bridges"),
+    ("tree", "Print Bay Precision Tree"),
+    ("snug", "Print Bay Precision Snug"),
+)
 SUPPORT_KEYS = (
     "enable_support",
     "support_type",
@@ -41,6 +47,21 @@ SUPPORT_KEYS = (
     "support_interface_bottom_layers",
     "independent_support_layer_height",
     "layer_height",
+)
+PRECISION_KEYS = (
+    "wall_generator",
+    "outer_wall_line_width",
+    "outer_wall_speed",
+    "small_perimeter_speed",
+    "small_perimeter_threshold",
+    "min_feature_size",
+    "min_bead_width",
+    "resolution",
+    "xy_contour_compensation",
+    "xy_hole_compensation",
+    "gap_fill_target",
+    "filter_out_gap_fill",
+    "nozzle_diameter",
 )
 MESH = {".stl", ".obj", ".3mf"}
 ARCHIVE_ONLY = {".step", ".stp", ".fcstd", ".gcode"}
@@ -94,7 +115,7 @@ def slice_with_profile(
     job_dir.mkdir(parents=True, exist_ok=True)
     presets = resolve(process_profile=profile)
     if overrides:
-        # Only the isolated qualification command supplies overrides.
+        # Overrides are limited by the caller to versioned precision layer height.
         presets["process"]["settings"].update(overrides)
     settings = write_settings(presets, job_dir)
     banner = subprocess.run(
@@ -239,7 +260,7 @@ def slice_file(source, job_dir, timeout=900):
     if len(details["warnings"]) > 4:
         details["warnings"] = details["warnings"][:3] + details["warnings"][-1:]
     details["support"] = {
-        "version": PROCESS_VERSION,
+        "version": "1",
         "selected": "Print Bay AutoSupport" if retry else "Print Bay Standard",
         "generated": generated,
         "path_counts": counts,
@@ -257,27 +278,62 @@ def slice_file(source, job_dir, timeout=900):
     return selected, details
 
 
-def applied_support_settings(path):
+def applied_support_settings(path, precision=False):
     """Read the settings Orca embedded in the executable, not the preset label."""
     settings = {}
     with path.open(errors="replace") as stream:
         for line in stream:
             match = re.match(r";\s*([a-z_]+)\s*=\s*(.*)", line)
-            if match and match[1] in SUPPORT_KEYS:
+            if match and match[1] in SUPPORT_KEYS + (
+                PRECISION_KEYS if precision else ()
+            ):
                 settings[match[1]] = match[2].strip()[:80]
     return settings
 
 
-def slice_alternatives(source, directory, timeout=900, names=None):
+def slice_alternatives(
+    source, directory, timeout=900, names=None, family="standard", layer_height="0.12"
+):
     """Bounded independent attempts. A failed baseline cannot hide a viable support slice."""
     results = []
-    for label, profile in VARIANTS:
+    if family not in ("standard", "precision-labels"):
+        raise ValueError("Unknown slicing family")
+    if layer_height not in ("0.12", "0.08"):
+        raise ValueError("Unsupported precision layer height")
+    precision = family == "precision-labels"
+    for label, profile in PRECISION_VARIANTS if precision else VARIANTS:
         if names is not None and label not in names:
             continue
         folder = directory / label
         try:
-            output, details = slice_with_profile(source, folder, profile, timeout)
-            settings = applied_support_settings(output)
+            overrides = {"layer_height": layer_height} if precision else None
+            output, details = (
+                slice_with_profile(
+                    source, folder, profile, timeout, overrides=overrides
+                )
+                if precision
+                else (slice_with_profile(source, folder, profile, timeout))
+            )
+            settings = applied_support_settings(output, precision=precision)
+            if precision:
+                required_precision = {
+                    "layer_height": layer_height,
+                    "wall_generator": "arachne",
+                    "outer_wall_line_width": "0.38",
+                    "outer_wall_speed": "20",
+                    "min_feature_size": "10%",
+                    "min_bead_width": "55%",
+                }
+                for key, expected_value in required_precision.items():
+                    actual = settings.get(key)
+                    try:
+                        matches = float(actual) == float(expected_value)
+                    except (TypeError, ValueError):
+                        matches = actual == expected_value
+                    if not matches:
+                        raise ValueError("Orca did not apply precision setting: " + key)
+                if settings.get("nozzle_diameter") != "0.4":
+                    raise ValueError("Orca did not confirm the 0.4 mm nozzle")
             expected = "0" if label == "standard" else "1"
             if settings.get("enable_support") != expected or (
                 label != "standard"
@@ -317,6 +373,29 @@ def slice_alternatives(source, directory, timeout=900, names=None):
             )
             (folder / "support-report.json").write_text(json.dumps(report, indent=2))
             warnings = list(details["warnings"])
+            contact = inspect_contacts(source, output) if precision else None
+            surface = front_relief(source) if precision else None
+            if precision:
+                warnings.insert(
+                    0,
+                    "Precision label strokes and support contact require visual review; "
+                    "inspect layer paths before printing.",
+                )
+                if surface["status"] == "forward_relief_candidate":
+                    warnings.insert(
+                        0,
+                        "Source has possible forward relief on its negative-X face; "
+                        "verify the intended recessed lettering against CAD.",
+                    )
+                if label != "standard" and (
+                    contact.get("status") != "projection_only"
+                    or not contact.get("near_support")
+                ):
+                    warnings.insert(
+                        0,
+                        "No support proximity to sampled target faces was verified; "
+                        "inspect the inter-label gap before printing.",
+                    )
             if label != "standard":
                 warnings.append(
                     "Inspect support contact and removal in the layer preview."
@@ -341,6 +420,14 @@ def slice_alternatives(source, directory, timeout=900, names=None):
                     bool(r["model_above_projection_mm2"]) for r in report["layers"]
                 ),
             }
+            if precision:
+                details["qualification"]["precision"] = {
+                    "family": "precision-labels",
+                    "version": PROCESS_VERSION,
+                    "lettering": "review_required",
+                    "contact": contact,
+                    "surface": surface,
+                }
             results.append(
                 {"name": label, "state": "sliced", "path": output, "details": details}
             )
