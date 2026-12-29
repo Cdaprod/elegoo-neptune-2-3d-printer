@@ -33,6 +33,8 @@ def test_inventory_and_idempotent_schedule(tmp_path):
     reconcile = Reconciler(archive)
     items = reconcile.audit()
     assert len(items) == 4
+    assert reconcile.audit("1" * 64) == [items[0]]
+    assert reconcile.audit("f" * 64) == []
     assert items[1]["project_processing"] == "explicit_processing_required"
     assert items[2]["preview"] == "native_cad_renderer_unavailable"
     assert applicable("a.step") == ()
@@ -83,11 +85,15 @@ def test_canonical_intake_generates_previews_and_registers_once(tmp_path):
     archive = FabricationArchive(SimpleNamespace(path=str(tmp_path / "ledger.sqlite")))
     ModelRegistry(archive)
     ingest = FabricationIngestion(archive)
-    stl = (b"solid tri\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\n"
-           b"vertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid tri\n")
+    stl = (
+        b"solid tri\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\n"
+        b"vertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid tri\n"
+    )
     gcode = b"G90\nM83\nG0 X0 Y0 Z0.2\nG1 X10 E1 F12000\n"
-    for name, data, kind in (("tri.stl", stl, "manufacturing_geometry"),
-                             ("tri.gcode", gcode, "execution_gcode")):
+    for name, data, kind in (
+        ("tri.stl", stl, "manufacturing_geometry"),
+        ("tri.gcode", gcode, "execution_gcode"),
+    ):
         ingest.submit(ArtifactSubmission(name, "http", "test:" + name, kind), BytesIO(data))
     reconcile = Reconciler(archive)
     reconcile.schedule()
@@ -119,3 +125,12 @@ def test_reconciliation_route_precedes_collection_route(tmp_path, monkeypatch):
         )
         assert response.status_code == 200
         assert response.json() == {"items": [], "next": None}
+        headers = {"Authorization": "Bearer " + token}
+        assert (
+            client.get("/api/fabrication/reconciliation/" + "f" * 64, headers=headers).status_code
+            == 404
+        )
+        assert (
+            client.get("/api/fabrication/reconciliation/invalid", headers=headers).status_code
+            == 422
+        )

@@ -287,6 +287,31 @@
    download.hidden=!(file.archive&&file.bytes_available&&/^[a-f0-9]{64}$/.test(original||''));
    if(!download.hidden)download.href='/api/fabrication/artifacts/'+original+'/original';
    text('lifecycle-details',file.identity_state==='candidate'?'Candidate body observation · logical identity and authority unapproved':file.lifecycle?Object.entries(file.lifecycle).filter(([key,value])=>typeof value==='string').map(([key,value])=>key.replaceAll('_',' ')+': '+value.replaceAll('_',' ')).join(' · '):'Discovery and byte availability do not establish print outcome.');
+   $('artifact-completeness')?.remove();
+   if(file.archive&&file.sha256){
+    const detail=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');
+    detail.id='artifact-completeness';summary.textContent='Artifact completeness · checking';
+    detail.append(summary,body);$('lifecycle-details').after(detail);
+    const parts=file.gateway_job?[file.gateway_job.source,file.gateway_job.gcode]:[file];
+    Promise.all(parts.map(part=>api('/api/fabrication/reconciliation/'+part.sha256,{signal:inspectorRequest.signal})))
+     .then(items=>{
+      if(epoch!==inspectorEpoch)return;
+      let missing=0,applicable=0,review=0;
+      for(const item of items){
+       const row=document.createElement('p'),states=['original archived'];
+       if(item.registered)states.push('model registered');
+       if(item.project_processing){states.push('3MF: '+item.project_processing.replaceAll('_',' '));if(item.project_processing!=='registered')review++;}
+       if(item.preview){states.push(item.preview.replaceAll('_',' '));review++;}
+       if(item.source_link)states.push('source link: '+item.source_link);
+       for(const [kind,info] of Object.entries(item.derivatives||{})){
+        applicable++;if(!info.resident)missing++;
+        states.push(kind.replaceAll('_',' ')+': '+(info.resident?'available':info.state.replaceAll('_',' ')));
+       }
+       row.textContent=item.filename+' · '+states.join(' · ');body.append(row);
+      }
+      summary.textContent='Artifact completeness · '+(missing?missing+' display derivatives pending or unavailable':applicable?'display derivatives available':'no applicable display derivatives')+(review?' · '+review+' require review':'');
+     }).catch(error=>{if(epoch===inspectorEpoch&&error.name!=='AbortError')summary.textContent='Artifact completeness unavailable · '+error.message;});
+   }
    const gatewayDetail=$('gateway-job-detail');gatewayDetail.replaceChildren();gatewayDetail.hidden=!file.gateway_job;
    if(file.gateway_job){
     const job=file.gateway_job;

@@ -75,12 +75,15 @@ class Reconciler:
                 next_at REAL NOT NULL DEFAULT 0, error TEXT, updated REAL NOT NULL,
                 PRIMARY KEY(sha,kind,version))""")
 
-    def audit(self):
+    def audit(self, sha=None):
         """Read-only inventory; paths and names are not identity evidence."""
         with self.archive.db() as db:
-            rows = db.execute("""SELECT a.sha256,a.filename,c.artifact_kind
+            rows = db.execute(
+                """SELECT a.sha256,a.filename,c.artifact_kind
                 FROM fabrication_artifacts a JOIN artifact_custody c ON c.sha256=a.sha256
-                WHERE c.archived=1 ORDER BY a.sha256""").fetchall()
+                WHERE c.archived=1 AND (? IS NULL OR a.sha256=?) ORDER BY a.sha256""",
+                (sha, sha),
+            ).fetchall()
             jobs = {
                 (r["sha"], r["kind"]): dict(r)
                 for r in db.execute(

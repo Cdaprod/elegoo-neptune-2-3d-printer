@@ -182,8 +182,15 @@ source revision defers still images until interactive preview fails, pauses
 gallery thumbnails while inspecting, and retries busy previews with a bounded
 deadline. Single-plate 3MF sources resolve to their fingerprinted plate mesh;
 multiple plates require an explicit selection. The isolated browser regression
-covers busy recovery and plate identity. Deploying this revision requires its
-own guarded approval.
+covers busy recovery, plate identity and the artifact completeness display.
+The inspector reports actual derivative residency, processing and source-link
+status for each linked artifact. It reports unsupported CAD previews and
+unprocessed projects for review. The Pi reconciliation queue remains bounded;
+at the live check it had 36 complete, 37 evicted, 343 pending and two failed
+derivatives. Both failures were G-code without deposited filament paths.
+Evicted caches are regenerated on demand, not continuously. Historical G-code
+without verified source links and old project processing remain review items.
+Deploying this revision requires its own guarded approval.
 
 ## Commissioning and measurement
 

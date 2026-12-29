@@ -1381,6 +1381,17 @@ def create_app(
             "next": page[limit - 1]["sha256"] if len(page) > limit else None,
         }
 
+    @app.get("/api/fabrication/reconciliation/{sha}", dependencies=[Depends(require_auth)])
+    async def reconciliation_artifact(sha: str):
+        import re
+
+        if not re.fullmatch(r"[a-f0-9]{64}", sha):
+            raise HTTPException(422, "Invalid artifact fingerprint")
+        items = await asyncio.to_thread(app.state.artifact_reconciler.audit, sha)
+        if not items:
+            raise HTTPException(404, "Archived artifact not found")
+        return items[0]
+
     @app.get("/api/fabrication/{collection}", dependencies=[Depends(require_auth)])
     async def archive_collection(collection: str, before: str | None = None, limit: int = 40):
         try:

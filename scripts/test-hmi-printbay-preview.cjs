@@ -42,6 +42,13 @@ async function main() {
       const pathname = new URL(route.request().url()).pathname;
       let data = {};
       if (pathname === "/api/printbay/jobs") data = { items: [job] };
+      else if (pathname === "/api/fabrication/reconciliation/" + source) {
+        data = { filename: "Calibration.3mf", registered: true, project_processing: "registered", derivatives: {} };
+      } else if (pathname === "/api/fabrication/reconciliation/" + gcode) {
+        data = { filename: "Calibration.gcode", source_link: "recorded",
+          derivatives: { toolpath: { resident: true, state: "complete" },
+            toolpath_thumbnail: { resident: false, state: "pending" } } };
+      }
       else if (pathname === "/api/fabrication/slicer-projects/" + source) {
         data = { plates: multiPlate ? [{ id: 1, sha256: plate }, { id: 2, sha256: secondPlate }] :
           [{ sha256: plate }], bodies: [], settings: {} };
@@ -69,6 +76,7 @@ async function main() {
     await page.getByRole("button", { name: /Inspect source/ }).click();
     await page.locator("#model-viewer-host canvas").waitFor({ timeout: 20000 });
     const status = await page.locator("#inspector-status").textContent();
+    await page.getByText("Artifact completeness · 1 display derivatives pending or unavailable").waitFor();
     if (attempts !== 3 || plateThumbnails.length || writes.length || !status.includes("3MF body surface")) {
       throw Error(JSON.stringify({ attempts, plateThumbnails, writes, status }));
     }
