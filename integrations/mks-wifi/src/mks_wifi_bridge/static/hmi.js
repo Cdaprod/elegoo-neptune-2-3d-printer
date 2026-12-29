@@ -302,7 +302,12 @@
        if(item.registered)states.push('model registered');
        if(item.project_processing){states.push('3MF: '+item.project_processing.replaceAll('_',' '));if(item.project_processing!=='registered')review++;}
        if(item.preview){states.push(item.preview.replaceAll('_',' '));review++;}
-       if(item.source_link)states.push('source link: '+item.source_link);
+       if(item.source_link){states.push('source link: '+item.source_link);if(item.source_link!=='recorded')review++;}
+       if(item.plates){
+        const archived=item.plates.filter(plate=>plate.archived).length;
+        states.push('plate geometry: '+archived+'/'+item.plates.length+' archived');
+        if(archived<item.plates.length)review++;
+       }
        for(const [kind,info] of Object.entries(item.derivatives||{})){
         applicable++;if(!info.resident)missing++;
         states.push(kind.replaceAll('_',' ')+': '+(info.resident?'available':info.state.replaceAll('_',' ')));

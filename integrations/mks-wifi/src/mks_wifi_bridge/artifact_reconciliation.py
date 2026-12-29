@@ -169,7 +169,7 @@ class Reconciler:
                         entry["plates"] = [
                             {
                                 "id": p.get("id"),
-                                "gcode_sha256": p.get("sha256"),
+                                "geometry_sha256": p.get("sha256"),
                                 "archived": p.get("sha256") in archived,
                             }
                             for p in plates

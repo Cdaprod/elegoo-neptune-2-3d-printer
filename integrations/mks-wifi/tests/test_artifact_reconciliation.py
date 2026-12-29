@@ -57,6 +57,21 @@ def test_failure_is_terminal_for_invalid_geometry(tmp_path):
         assert row["error"] == "bad hash"
 
 
+def test_project_plate_inventory_identifies_geometry(tmp_path):
+    import json
+
+    from mks_wifi_bridge.slicer_library import VERSION
+
+    archive = Archive(tmp_path)
+    with archive.db() as db:
+        db.execute(
+            "INSERT INTO slicer_projects VALUES(?,?,?)",
+            ("2" * 64, VERSION, json.dumps({"plates": [{"id": "1", "sha256": "1" * 64}]})),
+        )
+    plate = Reconciler(archive).audit("2" * 64)[0]["plates"][0]
+    assert plate == {"id": "1", "geometry_sha256": "1" * 64, "archived": True}
+
+
 def test_eviction_does_not_schedule_an_endless_rebuild(tmp_path):
     archive = Archive(tmp_path)
     reconcile = Reconciler(archive)
