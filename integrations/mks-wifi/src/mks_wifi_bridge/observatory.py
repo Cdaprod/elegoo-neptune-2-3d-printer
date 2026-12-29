@@ -1367,6 +1367,20 @@ def create_app(
 
     install_ingestion_api(app, fabrication_archive, require_control_token)
 
+    # Register this fixed path before the collection parameter route.
+    @app.get("/api/fabrication/reconciliation", dependencies=[Depends(require_auth)])
+    async def reconciliation_inventory(after: str = "", limit: int = 50):
+        import re
+
+        if (after and not re.fullmatch(r"[a-f0-9]{64}", after)) or not 1 <= limit <= 200:
+            raise HTTPException(422, "Invalid reconciliation cursor or limit")
+        items = await asyncio.to_thread(app.state.artifact_reconciler.audit)
+        page = [item for item in items if item["sha256"] > after]
+        return {
+            "items": page[:limit],
+            "next": page[limit - 1]["sha256"] if len(page) > limit else None,
+        }
+
     @app.get("/api/fabrication/{collection}", dependencies=[Depends(require_auth)])
     async def archive_collection(collection: str, before: str | None = None, limit: int = 40):
         try:
@@ -1403,19 +1417,6 @@ def create_app(
             return {"sha256": sha, **result, "printer_command_sent": False}
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
-
-    @app.get("/api/fabrication/reconciliation", dependencies=[Depends(require_auth)])
-    async def reconciliation_inventory(after: str = "", limit: int = 50):
-        import re
-
-        if (after and not re.fullmatch(r"[a-f0-9]{64}", after)) or not 1 <= limit <= 200:
-            raise HTTPException(422, "Invalid reconciliation cursor or limit")
-        items = await asyncio.to_thread(app.state.artifact_reconciler.audit)
-        page = [item for item in items if item["sha256"] > after]
-        return {
-            "items": page[:limit],
-            "next": page[limit - 1]["sha256"] if len(page) > limit else None,
-        }
 
     @app.get("/api/fabrication/artifacts/{sha}/{derivative}", dependencies=[Depends(require_auth)])
     async def archive_derivative(sha: str, derivative: str, format: str = "svg"):

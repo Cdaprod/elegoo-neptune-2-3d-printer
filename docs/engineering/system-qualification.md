@@ -23,6 +23,23 @@ HTTP rejections as terminal. Its deployment and successful live delivery require
 separate verification. The 3MF submission is a new ingestion exercise, not a
 fresh iPhone AirDrop.
 
+The reconciliation API was also shadowed by the collection route. The follow-up
+registers the fixed route first and tests it through the HTTP application.
+The read-only archive audit found 255 originals: 163 geometry, 51 projects and
+41 G-code artifacts. Fifty projects retained the older processor version;
+26 G-code source relationships were unverified. These are observations, not
+proof that missing relationships can be reconstructed. The preview queue was
+still processing, with 151 surface caches and 152 thumbnails absent at the
+sample time.
+
+For the newly generated standard STL derivative, SHA-256
+`e341a48fa8a88947d04e321dd2a0557b8f5ff8212949a8e6cf4cee7f10df2e8e`,
+the independent comparison at Z=2.36 mm counted 7,812 reference extrusion
+moves and 6,261 display spans. The sampled maximum centerline distances
+were 0.037 and 0.036 mm. This compares the same file and layer, not physical
+deposition or a live kiosk screenshot. Actual kiosk verification of the linked
+replacement remains necessary after deployment.
+
 The gateway can reconcile explicitly requested precision jobs from their
 embedded settings. It retains previous receipts and candidates, verifies source
 identity, limits requeueing to one job per pass and records a durable attempt

@@ -100,3 +100,22 @@ def test_canonical_intake_generates_previews_and_registers_once(tmp_path):
         states = [r[0] for r in db.execute("SELECT state FROM derivative_reconciliation")]
         assert states == ["complete"] * 5
         assert db.execute("SELECT count(*) FROM model_representations").fetchone()[0] == 1
+
+
+def test_reconciliation_route_precedes_collection_route(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_observatory import make_service
+
+    from mks_wifi_bridge.motion_timeline import MotionTimeline
+    from mks_wifi_bridge.observatory import create_app
+
+    token = "reconciliation-test-" + "x" * 32
+    monkeypatch.setenv("NEPTUNE_OBSERVATORY_TOKEN", token)
+    app = create_app(make_service(), timeline=MotionTimeline(tmp_path / "ledger.sqlite"))
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/fabrication/reconciliation?limit=200",
+            headers={"Authorization": "Bearer " + token},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"items": [], "next": None}
