@@ -448,3 +448,25 @@ verify the actual corrected export hash and opt it into precision routing at
 0.08 mm; then AirDrop a fresh corrected STL and observe automatic admission,
 all three linked candidates and warnings. Review the native preview and
 touchscreen layers before any separately authorized prototype.
+
+### Corrected AC lettering, 986dccf
+
+The superseding [CAD PR 8](https://github.com/Cdaprod/din-rail-component-library/pull/8)
+bundle `CNC-ZBF6-Engraved-986dccf.zip` has SHA-256
+`858167b9c42de3bf99c81397787f3cd1ba61bece0e66ad0cee6454bc4e6e0e5a`.
+Plate STL: `b0064e822a77b3044aa6b3551444e33e8ee218a05f90532e51c96c84f541070a`;
+coupon STL: `37d3fad3677df1598535624fcc48446506eac8de4b9516d22d7af2e77915034b`.
+The eight TBAC IDs retain their canonical identity; only the engraved text
+uses AC. The cutter now produces a sampled 0.40 mm recess.
+
+Orca 2.5.0-rc, Precision V4 Bridges, 0.08 mm Arachne: the complete plate
+and F01/AC-L1 coupon sliced locally with review warnings. Estimated times
+were 1h21m01s and 6m44s respectively. A controlled F01/TBAC-L1 coupon
+versus F01/AC-L1 gave projected open fractions 0.585 vs 0.703 and backing
+fractions 0.998 vs 0.995. On the old and new full plates the corresponding
+upper-label fractions were 0.571 vs 0.706 open and 0.908 vs 0.993 backing.
+These 0.025 mm footprint projections cannot prove individual stroke
+legibility, adhesion, paint filling or physical fit. The coupon isolates
+the text change at equal engraving depth; the plate comparison also includes
+the cutter correction. Use `--label-index 1` to inspect the upper label.
+No deployment or printer operation was performed.

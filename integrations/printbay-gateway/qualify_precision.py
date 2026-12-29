@@ -242,7 +242,7 @@ def compare(source, gcode, component=0, relief_depth=0.18, preview=None, skip_co
     }
 
 
-def compare_engraving(source, gcode, component, preview=None):
+def compare_engraving(source, gcode, component, preview=None, label_index=0):
     """Project recessed floor and estimated beads onto a side-standing face.
 
     The dominant negative-X plane is a hypothesis for a flat label face.
@@ -257,6 +257,9 @@ def compare_engraving(source, gcode, component, preview=None):
         raise ValueError("Invalid component")
     part = parts[component]
     b = part.bounds
+    if label_index not in (0, 1) or b[1, 2] - b[0, 2] < 5.0 + label_index * 5.6:
+        raise ValueError("Invalid label index for a two-high 5.2 mm stack")
+    label_z = b[0, 2] + label_index * 5.6
     from collections import Counter
 
     planes = Counter()
@@ -266,7 +269,7 @@ def compare_engraving(source, gcode, component, preview=None):
         if (
             normal[0] < -0.999
             and b[0, 1] + 0.75 < c[1] < b[0, 1] + 5.65
-            and b[0, 2] + 0.25 < c[2] < b[0, 2] + 4.95
+            and label_z + 0.25 < c[2] < label_z + 4.95
             and c[0] < b[0, 0] + 1
         ):
             x = round(float(c[0] - b[0, 0]), 3)
@@ -336,6 +339,7 @@ def compare_engraving(source, gcode, component, preview=None):
         "source_sha256": digest(source),
         "gcode_sha256": digest(gcode),
         "component": component,
+        "label_index": label_index,
         "pixel_mm": res,
         "floor_depth_mm": round(depth, 3),
         "floor_pixels": count,
@@ -358,9 +362,12 @@ def main():
     parser.add_argument("--preview", type=Path)
     parser.add_argument("--skip-contact", action="store_true")
     parser.add_argument("--engraved", action="store_true", help="Compare recessed floor footprints")
+    parser.add_argument("--label-index", type=int, default=0, help="Lower 0 or upper 1 label")
     args = parser.parse_args()
     if args.engraved:
-        result = compare_engraving(args.source, args.gcode, args.component, args.preview)
+        result = compare_engraving(
+            args.source, args.gcode, args.component, args.preview, args.label_index
+        )
         print(json.dumps(result, indent=2))
         return
     print(
