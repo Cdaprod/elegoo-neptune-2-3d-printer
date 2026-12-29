@@ -16,9 +16,7 @@ try:
     from support_analysis import inspect_support
 except ModuleNotFoundError:
     # The installed worker receives this shared module from install.py.
-    sys.path.insert(
-        0, str(Path(__file__).resolve().parents[1] / "mks-wifi/src/mks_wifi_bridge")
-    )
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mks-wifi/src/mks_wifi_bridge"))
     from support_analysis import inspect_support
 
 ORCA = Path("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer")
@@ -28,9 +26,9 @@ VARIANTS = (
     ("snug", "Print Bay Normal Snug"),
 )
 PRECISION_VARIANTS = (
-    ("standard", "Print Bay Precision Bridges"),
-    ("tree", "Print Bay Precision Tree"),
-    ("snug", "Print Bay Precision Snug"),
+    ("standard", "Print Bay Precision Bridges V4"),
+    ("tree", "Print Bay Precision Tree V4"),
+    ("snug", "Print Bay Precision Snug V4"),
 )
 SUPPORT_KEYS = (
     "enable_support",
@@ -84,9 +82,7 @@ def validate_project(path):
         plates = {
             match.group(1)
             for entry in entries
-            for match in [
-                re.match(r"Metadata/plate_(\d+)\.", entry.filename, re.IGNORECASE)
-            ]
+            for match in [re.match(r"Metadata/plate_(\d+)\.", entry.filename, re.IGNORECASE)]
             if match
         }
         if len(plates) > 1:
@@ -109,9 +105,7 @@ def estimates(path):
     return found
 
 
-def slice_with_profile(
-    source, job_dir, profile, timeout, statistics=True, overrides=None
-):
+def slice_with_profile(source, job_dir, profile, timeout, statistics=True, overrides=None):
     job_dir.mkdir(parents=True, exist_ok=True)
     presets = resolve(process_profile=profile)
     if overrides:
@@ -168,9 +162,7 @@ def slice_with_profile(
         for line in debug.read_text(errors="replace").splitlines():
             if "found NON_CRITICAL slicing warnings:" in line:
                 warnings.append(
-                    line.split("found NON_CRITICAL slicing warnings:", 1)[1].strip()[
-                        :240
-                    ]
+                    line.split("found NON_CRITICAL slicing warnings:", 1)[1].strip()[:240]
                 )
             elif "found slicing warnings:" in line:
                 message = line.split("found slicing warnings:", 1)[1].strip()[:240]
@@ -194,21 +186,14 @@ def slice_with_profile(
         if not any(re.match(r"^G[01]\s+.*\bE[-+\d.]", line) for line in stream):
             raise ValueError("Orca output contains no extrusion moves")
     stats_files = list(out.glob("*.statistics.json"))
-    stats = (
-        json.loads(stats_files[0].read_text()).get("summary", {}) if stats_files else {}
-    )
+    stats = json.loads(stats_files[0].read_text()).get("summary", {}) if stats_files else {}
     volume = (
-        sum(
-            float(f.get("support", {}).get("volume", 0))
-            for f in stats.get("filaments", [])
-        )
+        sum(float(f.get("support", {}).get("volume", 0)) for f in stats.get("filaments", []))
         if stats.get("filaments")
         else None
     )
     return files[0], {
-        "profiles": {
-            k: {"name": v["name"], "chain": v["chain"]} for k, v in presets.items()
-        },
+        "profiles": {k: {"name": v["name"], "chain": v["chain"]} for k, v in presets.items()},
         "profile_sha256": fingerprint(presets),
         "orca_version": version,
         "slice_seconds": round(time.monotonic() - started, 3),
@@ -225,8 +210,7 @@ def slice_file(source, job_dir, timeout=900):
     )
     selected, details = standard, first
     retry = any(
-        re.search(r"floating|support|overhang", w, re.IGNORECASE)
-        for w in first["warnings"]
+        re.search(r"floating|support|overhang", w, re.IGNORECASE) for w in first["warnings"]
     )
     if retry:
         selected, details = slice_with_profile(
@@ -240,9 +224,7 @@ def slice_file(source, job_dir, timeout=900):
     volume = details.pop("orca_support_mm3", None)
     generated = path_support and volume is not None and volume > 0
     if volume is None:
-        details["warnings"].append(
-            "Orca support statistics are unavailable; review the toolpaths."
-        )
+        details["warnings"].append("Orca support statistics are unavailable; review the toolpaths.")
     if volume is not None and path_support != (volume > 0):
         details["warnings"].append(
             "Orca support statistics disagree with G-code extrusion annotations."
@@ -284,9 +266,7 @@ def applied_support_settings(path, precision=False):
     with path.open(errors="replace") as stream:
         for line in stream:
             match = re.match(r";\s*([a-z_]+)\s*=\s*(.*)", line)
-            if match and match[1] in SUPPORT_KEYS + (
-                PRECISION_KEYS if precision else ()
-            ):
+            if match and match[1] in SUPPORT_KEYS + (PRECISION_KEYS if precision else ()):
                 settings[match[1]] = match[2].strip()[:80]
     return settings
 
@@ -301,6 +281,18 @@ def slice_alternatives(
     if layer_height not in ("0.12", "0.08"):
         raise ValueError("Unsupported precision layer height")
     precision = family == "precision-labels"
+    surface = front_relief(source) if precision else None
+    if precision and surface["status"] == "forward_relief_candidate":
+        return [
+            {
+                "name": label,
+                "state": "failed",
+                "error": "Possible raised source lettering; verify the corrected engraved STL and "
+                "its SHA-256 before precision slicing.",
+            }
+            for label, _ in PRECISION_VARIANTS
+            if names is None or label in names
+        ]
     for label, profile in PRECISION_VARIANTS if precision else VARIANTS:
         if names is not None and label not in names:
             continue
@@ -308,9 +300,7 @@ def slice_alternatives(
         try:
             overrides = {"layer_height": layer_height} if precision else None
             output, details = (
-                slice_with_profile(
-                    source, folder, profile, timeout, overrides=overrides
-                )
+                slice_with_profile(source, folder, profile, timeout, overrides=overrides)
                 if precision
                 else (slice_with_profile(source, folder, profile, timeout))
             )
@@ -321,6 +311,7 @@ def slice_alternatives(
                     "wall_generator": "arachne",
                     "outer_wall_line_width": "0.38",
                     "outer_wall_speed": "20",
+                    "small_perimeter_speed": "18",
                     "min_feature_size": "10%",
                     "min_bead_width": "55%",
                 }
@@ -336,14 +327,11 @@ def slice_alternatives(
                     raise ValueError("Orca did not confirm the 0.4 mm nozzle")
             expected = "0" if label == "standard" else "1"
             if settings.get("enable_support") != expected or (
-                label != "standard"
-                and settings.get("support_on_build_plate_only") != "0"
+                label != "standard" and settings.get("support_on_build_plate_only") != "0"
             ):
                 raise ValueError("Orca did not apply the requested support settings")
             if label != "standard":
-                expected_settings = resolve(process_profile=profile)["process"][
-                    "settings"
-                ]
+                expected_settings = resolve(process_profile=profile)["process"]["settings"]
                 required = (
                     "support_type",
                     "support_style",
@@ -374,22 +362,14 @@ def slice_alternatives(
             (folder / "support-report.json").write_text(json.dumps(report, indent=2))
             warnings = list(details["warnings"])
             contact = inspect_contacts(source, output) if precision else None
-            surface = front_relief(source) if precision else None
             if precision:
                 warnings.insert(
                     0,
                     "Precision label strokes and support contact require visual review; "
                     "inspect layer paths before printing.",
                 )
-                if surface["status"] == "forward_relief_candidate":
-                    warnings.insert(
-                        0,
-                        "Source has possible forward relief on its negative-X face; "
-                        "verify the intended recessed lettering against CAD.",
-                    )
                 if label != "standard" and (
-                    contact.get("status") != "projection_only"
-                    or not contact.get("near_support")
+                    contact.get("status") != "projection_only" or not contact.get("near_support")
                 ):
                     warnings.insert(
                         0,
@@ -428,11 +408,7 @@ def slice_alternatives(
                     "contact": contact,
                     "surface": surface,
                 }
-            results.append(
-                {"name": label, "state": "sliced", "path": output, "details": details}
-            )
+            results.append({"name": label, "state": "sliced", "path": output, "details": details})
         except ValueError as error:
-            results.append(
-                {"name": label, "state": "failed", "error": str(error)[:240]}
-            )
+            results.append({"name": label, "state": "failed", "error": str(error)[:240]})
     return results

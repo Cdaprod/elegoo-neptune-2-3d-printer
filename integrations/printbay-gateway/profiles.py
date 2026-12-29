@@ -13,7 +13,7 @@ NAMES = {
 
 # Versioned overrides use Orca 2.5's installed process schema. Everything else
 # is inherited from the operator's existing Neptune process.
-PROCESS_VERSION = "3"
+PROCESS_VERSION = "4"
 PROCESS_PROFILES = {
     "Print Bay Standard": {},
     "Print Bay AutoSupport": {
@@ -49,7 +49,7 @@ PRECISION = {
     "wall_generator": "arachne",
     "outer_wall_line_width": "0.38",
     "outer_wall_speed": "20",
-    "small_perimeter_speed": "100%",
+    "small_perimeter_speed": "18",
     "small_perimeter_threshold": "6",
     "min_feature_size": "10%",
     "min_bead_width": "55%",
@@ -57,17 +57,17 @@ PRECISION = {
     "xy_contour_compensation": "0",
     "xy_hole_compensation": "0",
 }
-PROCESS_PROFILES["Print Bay Precision Bridges"] = {
+PROCESS_PROFILES["Print Bay Precision Bridges V4"] = {
     **PRECISION,
     "enable_support": "0",
 }
-PROCESS_PROFILES["Print Bay Precision Fine"] = {
+PROCESS_PROFILES["Print Bay Precision Fine V4"] = {
     **PRECISION,
     "layer_height": "0.08",
     "enable_support": "0",
 }
 for name, base in (("Snug", "Print Bay Normal Snug"), ("Tree", "Print Bay Tree")):
-    PROCESS_PROFILES["Print Bay Precision " + name] = {
+    PROCESS_PROFILES["Print Bay Precision " + name + " V4"] = {
         **PROCESS_PROFILES[base],
         **PRECISION,
     }
@@ -144,8 +144,7 @@ def resolve(root=ROOT, names=NAMES, process_profile="Print Bay Standard"):
             merged["name"] = process_profile
         result[kind] = {
             "name": process_profile if kind == "process" else name,
-            "chain": ([process_profile] if kind == "process" else [])
-            + [n for n, _ in chain],
+            "chain": ([process_profile] if kind == "process" else []) + [n for n, _ in chain],
             "settings": merged,
         }
     if process_profile.startswith("Print Bay Precision "):
@@ -155,9 +154,7 @@ def resolve(root=ROOT, names=NAMES, process_profile="Print Bay Standard"):
             or not nozzle
             or any(abs(float(value) - 0.4) > 0.001 for value in nozzle)
         ):
-            raise ValueError(
-                "Precision Labels requires a verified 0.4 mm nozzle preset"
-            )
+            raise ValueError("Precision Labels requires a verified 0.4 mm nozzle preset")
     return result
 
 
@@ -188,9 +185,7 @@ def install_process_profiles(root=ROOT):
         encoded = json.dumps(data, indent=2) + "\n"
         if path.exists():
             if json.loads(path.read_text()) != data:
-                raise ValueError(
-                    "Existing Orca profile differs; preserve and review: " + name
-                )
+                raise ValueError("Existing Orca profile differs; preserve and review: " + name)
         else:
             with path.open("x") as out:
                 out.write(encoded)

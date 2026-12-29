@@ -382,3 +382,69 @@ cavity. Verify the actual exported STEP and STL against the intended face
 before accepting paint-fill depth or backing. The diagnostic does not
 establish cavity depth, closed counters, or physical legibility. Native Orca
 preview and the physical touchscreen still require live qualification.
+
+### Engraved source reconciliation: 2026-12-29
+
+The `6068aba` qualification used the queued `Components-Plate.stl`, SHA-256
+`b1e6f0e2ad5b8226f35857b998c2e0eb129ae0452984f397e998dd3850b66389`.
+The Mac queue recorded it at 00:48:23 UTC, before PR 8's engraving fix
+`c46ed84` at 03:45 UTC. Its bytes match the Downloads file. The broad face
+is 0.18 mm behind the foremost character planes. This is raised lettering;
+the queue did not substitute a different hash for that file. The exact
+exporting revision of the old STL is not recorded.
+
+The named corrected ZIP was not present locally. We separately rebuilt the
+32-label, 18-column component plate from
+[PR 8 at 32e1608](https://github.com/Cdaprod/din-rail-component-library/pull/8)
+with CadQuery 2.8.0 and its pinned manifest and source STEP. The resulting STL
+SHA-256 is `8d402cc6b6afbbdbdf7488901b23e467f2c12efcedcb0f6f336e45b8c0e5946d`;
+the STEP is `8c1b994b7d534ea695e1d46d9d074df06b6ae2439b87d4d7f14d3f226055ee70`.
+These are **rebuild** hashes, not checksums of the owner's ZIP. Verify the
+ZIP's manifest and checksum before routing the actual export. A legacy-mode
+rebuild had the same signed 0.18 mm raised planes but different bytes from
+the queued STL; it does not establish exact legacy export provenance.
+
+Independent STEP face and STL triangle inspections found the rebuilt face at
+X=0 and recessed floors at X=+0.415 mm. PR 8's cutter starts at
+`text_depth_mm + 0.015` inside the face, so the actual recess is 0.015 mm
+deeper than the nominal 0.40 mm. In 100 sampled rays each for TBAC-L1/L2,
+F01/F02 and SIG7/SIG8, median remaining backing was 0.185 mm; some rays
+encountered thicker leg geometry. This is not a minimum-thickness guarantee.
+The source geometry was not changed.
+
+Precision profile version 4 retains Arachne and 0.08/0.12 mm options, sets
+small perimeter speed to 18 mm/s and verifies the applied speed. Possible
+forward relief now stops precision slicing before Orca runs. This is a
+conservative negative-X heuristic, not proof of engraving when unclassified.
+Ordinary slicing remains available separately.
+
+The isolated worker used Orca 2.5.0-rc, the existing Neptune Observatory and
+Panchroma PLA profiles, 0.4 mm nozzle, 0.38 mm outer walls and 20 mm/s outer
+speed. All three 0.08 mm outputs retained review warnings. Bridges and Tree
+produced no support; Snug produced 51.227 mm³ only at Z=0.20 mm. None of
+798 sampled target points was near support. The separate cavity control
+produced 21 support layers, including four interface layers; 4,605 of 4,967
+target samples were near an interface. The nominal 0.20 mm clearances on each
+side consume the 0.40 mm gap. Do not reduce them to force material into it.
+
+For the Bridges candidate, 152 of 154 nominal CAD contact centers lay within
+0.22 mm of model extrusion at every sampled layer from Z=5.24 through 5.64.
+This is a proximity check, not proof of continuous bonding or breakaway force.
+Prefer the integrated-contact candidate for supervised prototype review.
+Projected recessed-floor open fractions at 0.20 → 0.08 mm were
+TBAC-L1/L2 0.675 → 0.600, F01/F02 0.753 → 0.861, and SIG7/SIG8
+0.793 → 0.811. Backing footprint fractions at 0.08 mm were 0.924, 1.000
+and 0.979 respectively. The projection does not certify individual glyphs,
+counter openings, or physical legibility; the long identifier needs review.
+Inspect the actual native Orca preview before prototype approval.
+
+The private local qualification bundle
+`zbf6-rebuilt-32e1608-8d402cc6b6af.zip` contains the rebuilt CAD, three
+worker outputs, profile fingerprints, projection metrics and control evidence.
+It is not an archived production job. No Pi connection or printer action was
+performed. Commissioning after power-on: verify Pi health and idle status
+read-only; prepare and approve the guarded deployment; update the Mac worker;
+verify the actual corrected export hash and opt it into precision routing at
+0.08 mm; then AirDrop a fresh corrected STL and observe automatic admission,
+all three linked candidates and warnings. Review the native preview and
+touchscreen layers before any separately authorized prototype.

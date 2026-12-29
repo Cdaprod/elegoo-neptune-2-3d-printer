@@ -56,6 +56,48 @@ def test_precision_candidates_require_applied_settings(tmp_path, monkeypatch):
     assert all(r["state"] == "failed" and "precision setting" in r["error"] for r in results)
 
 
+def test_precision_rejects_possible_raised_source_before_slicing(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    slicer = importlib.import_module("slicer")
+    monkeypatch.setattr(
+        slicer, "front_relief", lambda _: {"status": "forward_relief_candidate", "offset_mm": 0.18}
+    )
+    monkeypatch.setattr(slicer, "slice_with_profile", lambda *a, **kw: pytest.fail("sliced"))
+    results = slicer.slice_alternatives(
+        tmp_path / "source.stl", tmp_path, family="precision-labels"
+    )
+    assert len(results) == 3
+    assert all(r["state"] == "failed" and "engraved STL" in r["error"] for r in results)
+
+
+def test_front_relief_distinguishes_forward_and_recessed_planes(tmp_path, monkeypatch):
+    import struct
+
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    geometry = importlib.import_module("precision_geometry")
+    source = tmp_path / "face.stl"
+
+    def write_face(main, detail):
+        triangles = [
+            ((main, 0, 0), (main, 0, 3), (main, 3, 0)),
+            ((detail, 1, 1), (detail, 1, 1.5), (detail, 1.5, 1)),
+        ]
+        with source.open("wb") as out:
+            out.write(bytes(80) + struct.pack("<I", len(triangles)))
+            for triangle in triangles:
+                out.write(struct.pack("<12fH", 0, 0, 0, *sum(triangle, ()), 0))
+
+    write_face(0.18, 0)
+    assert geometry.front_relief(source) == {
+        "status": "forward_relief_candidate",
+        "offset_mm": 0.18,
+    }
+    write_face(0, 0.415)
+    assert geometry.front_relief(source)["status"] == "unclassified"
+
+
 def test_precision_contact_rejects_uninspectable_sources(tmp_path, monkeypatch):
     root = Path(__file__).parents[3] / "integrations/printbay-gateway"
     monkeypatch.syspath_prepend(str(root))

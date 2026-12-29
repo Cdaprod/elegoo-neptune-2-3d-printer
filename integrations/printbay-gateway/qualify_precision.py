@@ -86,9 +86,7 @@ def extrusions(path, support=False):
             ):
                 if not 0 < width <= 2 or not 0 < height <= 2:
                     raise ValueError("Invalid bead dimensions")
-                rows.append(
-                    (old["X"], old["Y"], pos["X"], pos["Y"], pos["Z"], width, height)
-                )
+                rows.append((old["X"], old["Y"], pos["X"], pos["Y"], pos["Z"], width, height))
     if not rows and not support:
         raise ValueError("No model extrusion")
     return np.asarray(rows).reshape((-1, 7))
@@ -101,7 +99,7 @@ def contact_projection(mesh, model, support, tx, ty):
     def index(rows):
         layers = defaultdict(list)
         count = 0
-        for x0, y0, x1, y1, z, width, _ in rows:
+        for x0, y0, x1, y1, z, _width, _ in rows:
             n = max(1, math.ceil(math.hypot(x1 - x0, y1 - y0) / 0.075))
             count += n + 1
             if count > 2_000_000:
@@ -121,9 +119,7 @@ def contact_projection(mesh, model, support, tx, ty):
         return found
 
     triangles, normals, areas = mesh.triangles, mesh.face_normals, mesh.area_faces
-    eligible = np.flatnonzero(
-        (normals[:, 2] < -0.5) & (triangles[:, :, 2].mean(axis=1) > 0.3)
-    )
+    eligible = np.flatnonzero((normals[:, 2] < -0.5) & (triangles[:, :, 2].mean(axis=1) > 0.3))
     if not len(eligible):
         return {"status": "no_downward_samples"}
     rng = np.random.default_rng(123)
@@ -150,9 +146,7 @@ def contact_projection(mesh, model, support, tx, ty):
     }
 
 
-def compare(
-    source, gcode, component=0, relief_depth=0.18, preview=None, skip_contact=False
-):
+def compare(source, gcode, component=0, relief_depth=0.18, preview=None, skip_contact=False):
     if source.stat().st_size > 50 * 1024**2:
         raise ValueError("STL exceeds inspection limit")
     mesh = trimesh.load_mesh(source, file_type="stl")
@@ -166,7 +160,7 @@ def compare(
     from collections import Counter
 
     planes = Counter()
-    for tri, normal, area in zip(part.triangles, part.face_normals, part.area_faces):
+    for tri, normal, area in zip(part.triangles, part.face_normals, part.area_faces, strict=True):
         x = float(tri[:, 0].mean() - part.bounds[0, 0])
         if normal[0] < -0.98 and x < 0.6:
             planes[round(x, 3)] += float(area)
@@ -185,9 +179,7 @@ def compare(
         ]
     )
     if np.max(np.abs((hi - lo) - (mesh.bounds[1, :2] - mesh.bounds[0, :2]))) > 1:
-        raise ValueError(
-            "Plate extent changed; translation-only alignment is unverified"
-        )
+        raise ValueError("Plate extent changed; translation-only alignment is unverified")
     tx, ty = (lo + hi - mesh.bounds[0, :2] - mesh.bounds[1, :2]) / 2
     res = 0.025
     xmin, ymin, zmin = part.bounds[0]
@@ -198,11 +190,9 @@ def compare(
         raise ValueError("Projection exceeds pixel limit")
     image = Image.new("1", (width, height))
     draw = ImageDraw.Draw(image)
-    for tri, normal in zip(part.triangles, part.face_normals):
+    for tri, normal in zip(part.triangles, part.face_normals, strict=True):
         if normal[0] < -0.8 and tri[:, 0].mean() < xmin + relief_depth / 2:
-            draw.polygon(
-                [((y - ymin) / res, (z - zmin) / res) for x, y, z in tri], fill=1
-            )
+            draw.polygon([((y - ymin) / res, (z - zmin) / res) for x, y, z in tri], fill=1)
     mask = np.asarray(image, dtype=bool)
     dep = np.zeros((height, width), dtype=bool)
     near = a[
@@ -232,9 +222,7 @@ def compare(
     if preview:
         preview.mkdir(parents=True, exist_ok=True)
         for name, pixels in (("source", mask), ("deposition", dep)):
-            Image.fromarray(np.flipud(pixels).astype("uint8") * 255).save(
-                preview / (name + ".png")
-            )
+            Image.fromarray(np.flipud(pixels).astype("uint8") * 255).save(preview / (name + ".png"))
     return {
         "source_sha256": digest(source),
         "gcode_sha256": digest(gcode),
@@ -245,18 +233,119 @@ def compare(
         "source_relief_pixels": int(mask.sum()),
         "deposition_pixels": int(dep.sum()),
         "projected_recall": round(overlap / int(mask.sum()), 3) if mask.any() else None,
-        "projected_precision": round(overlap / int(dep.sum()), 3)
-        if dep.any()
-        else None,
+        "projected_precision": round(overlap / int(dep.sum()), 3) if dep.any() else None,
         "status": "review_required",
-        "front_plane_area_mm2": [
-            [x, round(area, 3)] for x, area in planes.most_common(5)
-        ],
-        "support_contact": None
-        if skip_contact
-        else contact_projection(mesh, a, support, tx, ty),
+        "front_plane_area_mm2": [[x, round(area, 3)] for x, area in planes.most_common(5)],
+        "support_contact": None if skip_contact else contact_projection(mesh, a, support, tx, ty),
         "limitations": "Negative-X surface relief and estimated bead projection only; "
         "not character recognition, cavity depth, or physical verification.",
+    }
+
+
+def compare_engraving(source, gcode, component, preview=None):
+    """Project recessed floor and estimated beads onto a side-standing face.
+
+    The dominant negative-X plane is a hypothesis for a flat label face.
+    This is a footprint estimate, not a glyph or physical printability test.
+    """
+    mesh = trimesh.load_mesh(source, file_type="stl")
+    parts = sorted(
+        mesh.split(only_watertight=False),
+        key=lambda p: (round(p.bounds[0, 1], 3), round(p.bounds[0, 0], 3)),
+    )
+    if not 0 <= component < len(parts):
+        raise ValueError("Invalid component")
+    part = parts[component]
+    b = part.bounds
+    from collections import Counter
+
+    planes = Counter()
+    faces = []
+    for tri, normal, area in zip(part.triangles, part.face_normals, part.area_faces, strict=True):
+        c = tri.mean(axis=0)
+        if (
+            normal[0] < -0.999
+            and b[0, 1] + 0.75 < c[1] < b[0, 1] + 5.65
+            and b[0, 2] + 0.25 < c[2] < b[0, 2] + 4.95
+            and c[0] < b[0, 0] + 1
+        ):
+            x = round(float(c[0] - b[0, 0]), 3)
+            planes[x] += float(area)
+            faces.append((tri, x))
+    if not planes:
+        raise ValueError("No candidate label face")
+    reference = planes.most_common(1)[0][0]
+    floors = [(tri, x) for tri, x in faces if 0.1 <= x - reference <= 0.5]
+    if not floors:
+        raise ValueError("No recessed floor relative to dominant face; review source")
+    depth = max(x - reference for _, x in floors)
+    a = extrusions(gcode)
+    lo = np.array([np.min(np.minimum(a[:, i], a[:, i + 2]) - a[:, 5] / 2) for i in (0, 1)])
+    hi = np.array([np.max(np.maximum(a[:, i], a[:, i + 2]) + a[:, 5] / 2) for i in (0, 1)])
+    if np.max(np.abs((hi - lo) - (mesh.bounds[1, :2] - mesh.bounds[0, :2]))) > 1:
+        raise ValueError("Plate extent changed; translation-only alignment is unverified")
+    tx, ty = (lo + hi - mesh.bounds[0, :2] - mesh.bounds[1, :2]) / 2
+    res = 0.025
+    width, height = (math.ceil((b[1, i] - b[0, i]) / res) + 2 for i in (1, 2))
+    if width * height > 2_000_000:
+        raise ValueError("Projection exceeds pixel limit")
+    image = Image.new("1", (width, height))
+    draw = ImageDraw.Draw(image)
+    for tri, x in floors:
+        if abs(x - reference - depth) <= 0.015:
+            draw.polygon([((y - b[0, 1]) / res, (z - b[0, 2]) / res) for _, y, z in tri], fill=1)
+    mask = np.asarray(image, dtype=bool)
+    front, backing = np.zeros_like(mask), np.zeros_like(mask)
+    near = a[
+        (np.minimum(a[:, 0], a[:, 2]) < b[0, 0] + tx + 1.1)
+        & (np.maximum(a[:, 0], a[:, 2]) > b[0, 0] + tx - 0.5)
+        & (np.minimum(a[:, 1], a[:, 3]) < b[1, 1] + ty + 0.5)
+        & (np.maximum(a[:, 1], a[:, 3]) > b[0, 1] + ty - 0.5)
+    ]
+    for x0, y0, x1, y1, z, w, h in near:
+        steps = max(1, math.ceil(math.hypot(x1 - x0, y1 - y0) / 0.02))
+        for t in np.linspace(0, 1, steps + 1):
+            x = x0 + (x1 - x0) * t - tx - b[0, 0] - reference
+            y = y0 + (y1 - y0) * t - ty - b[0, 1]
+            at_front = x - w / 2 < 0.2 and x + w / 2 > -0.05
+            at_back = x - w / 2 < depth + 0.15 and x + w / 2 > depth + 0.05
+            if not (at_front or at_back):
+                continue
+            for iy in range(
+                max(0, math.floor((y - w / 2) / res)), min(width, math.ceil((y + w / 2) / res))
+            ):
+                if abs((iy + 0.5) * res - y) > w / 2:
+                    continue
+                z0 = max(0, math.floor((z - h - b[0, 2]) / res))
+                z1 = min(height, math.ceil((z - b[0, 2]) / res))
+                if z1 > z0:
+                    if at_front:
+                        front[z0:z1, iy] = True
+                    if at_back:
+                        backing[z0:z1, iy] = True
+    if preview:
+        preview.mkdir(parents=True, exist_ok=True)
+        for name, pixels in (
+            ("cavity-floor", mask),
+            ("front-deposition", front),
+            ("backing-deposition", backing),
+        ):
+            Image.fromarray(np.flipud(pixels).astype("uint8") * 255).save(preview / (name + ".png"))
+    count = int(mask.sum())
+    return {
+        "source_sha256": digest(source),
+        "gcode_sha256": digest(gcode),
+        "component": component,
+        "pixel_mm": res,
+        "floor_depth_mm": round(depth, 3),
+        "floor_pixels": count,
+        "projected_open_fraction": round(int((mask & ~front).sum()) / count, 3) if count else None,
+        "projected_backing_fraction": round(int((mask & backing).sum()) / count, 3)
+        if count
+        else None,
+        "status": "review_required",
+        "limits": "Approximate bead footprints; open pixels may also "
+        "indicate missing surrounding material. Inspect strokes and counters in native preview.",
     }
 
 
@@ -268,7 +357,12 @@ def main():
     parser.add_argument("--relief-depth", type=float, default=0.18)
     parser.add_argument("--preview", type=Path)
     parser.add_argument("--skip-contact", action="store_true")
+    parser.add_argument("--engraved", action="store_true", help="Compare recessed floor footprints")
     args = parser.parse_args()
+    if args.engraved:
+        result = compare_engraving(args.source, args.gcode, args.component, args.preview)
+        print(json.dumps(result, indent=2))
+        return
     print(
         json.dumps(
             compare(
