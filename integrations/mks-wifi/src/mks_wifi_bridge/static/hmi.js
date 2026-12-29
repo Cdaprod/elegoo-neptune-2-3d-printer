@@ -126,16 +126,66 @@
  const legacyPreview=(file,source)=>source==="local"
    ?"/api/printer/sdcard/local-preview?path="+encodeURIComponent(file.relative_path)
    :"/api/printer/sdcard/preview/"+encodeURIComponent(file.name);
+ // Keep gallery thumbnail requests below the server's preview capacity.
+ const thumbnailQueue=[], thumbnailActive=new Map(), thumbnailUrls=new Map();
+ let thumbnailBusy=false;
+ async function drainThumbnails(){
+  if(thumbnailBusy)return;
+  thumbnailBusy=true;
+  try{
+   while(thumbnailQueue.length){
+    const {img,url}=thumbnailQueue.shift();
+    if(!img.isConnected)continue;
+    const controller=new AbortController();thumbnailActive.set(img,controller);
+    try{
+     let response;
+     for(let attempt=0;attempt<4;attempt++){
+      response=await fetch(url,{credentials:'same-origin',signal:controller.signal});
+      if(response.status!==503||attempt===3)break;
+      await new Promise(resolve=>setTimeout(resolve,600*2**attempt));
+      if(controller.signal.aborted)break;
+     }
+     if(!response.ok)throw Error('Thumbnail unavailable');
+     const blob=await response.blob();
+     if(!img.isConnected||controller.signal.aborted)continue;
+     const objectUrl=URL.createObjectURL(blob);
+     thumbnailUrls.set(img,objectUrl);
+     const release=()=>{URL.revokeObjectURL(objectUrl);thumbnailUrls.delete(img);};
+     img.addEventListener('load',release,{once:true});
+     img.addEventListener('error',release,{once:true});
+     img.src=objectUrl;
+    }catch(error){if(!controller.signal.aborted&&img.isConnected)img.onerror?.();}
+    finally{thumbnailActive.delete(img);}
+   }
+  }finally{thumbnailBusy=false;}
+ }
+ const thumbnailObserver=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
+  for(const entry of entries){
+   if(!entry.isIntersecting)continue;
+   thumbnailObserver.unobserve(entry.target);
+   thumbnailQueue.push({img:entry.target,url:entry.target.dataset.thumbnailUrl});
+  }
+  drainThumbnails();
+ },{rootMargin:'120px'});
+ new MutationObserver(()=>{
+  for(const [img,controller] of thumbnailActive)if(!img.isConnected)controller.abort();
+  for(const [img,url] of thumbnailUrls)if(!img.isConnected){URL.revokeObjectURL(url);thumbnailUrls.delete(img);}
+ }).observe($('models'),{childList:true,subtree:true});
+ function queueThumbnail(img,url){
+  img.dataset.thumbnailUrl=url;
+  if(thumbnailObserver)thumbnailObserver.observe(img);
+  else{thumbnailQueue.push({img,url});queueMicrotask(drainThumbnails);}
+ }
  function setPreviewImage(img,file,source){
    img.loading="lazy";
    img.alt="Shaded extrusion geometry for "+(file.filename||file.name);
    if(hasGeometry(file,source)) {
-     img.src=modelUrl(file);
      img.onerror=()=>{
        img.onerror=null;
        if(file.preview_available)img.src=legacyPreview(file,source);
        else img.replaceWith(Object.assign(document.createElement("div"),{className:"model-placeholder",textContent:"▧"}));
      };
+     queueThumbnail(img,modelUrl(file));
    }else if(file.preview_available){
      img.src=legacyPreview(file,source);
      img.onerror=()=>img.replaceWith(Object.assign(document.createElement("div"),{className:"model-placeholder",textContent:"▧"}));

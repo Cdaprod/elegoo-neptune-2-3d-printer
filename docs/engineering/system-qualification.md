@@ -40,6 +40,15 @@ were 0.037 and 0.036 mm. This compares the same file and layer, not physical
 deposition or a live kiosk screenshot. Actual kiosk verification of the linked
 replacement remains necessary after deployment.
 
+The deployed kiosk did render the archived, unlinked Snug derivative
+`e8e07dd5ade53aa9eae6687198fda14dc1997076cfda4439b158849d4400c8bb`:
+the single-layer control showed layer 29/80 at Z=2.36 mm in
+[the kiosk capture](precision-calibration-v1/waveshare-layer29.png).
+The gallery also generated competing thumbnail requests and HTTP 503s.
+The follow-up queues visible thumbnails one at a time and releases their
+resources when cards leave the gallery. A simulated 1280 × 400 browser
+check observed one concurrent thumbnail request and no page errors.
+
 The gateway can reconcile explicitly requested precision jobs from their
 embedded settings. It retains previous receipts and candidates, verifies source
 identity, limits requeueing to one job per pass and records a durable attempt
