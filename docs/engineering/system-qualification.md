@@ -152,6 +152,39 @@ legibility or physical cavity depth. Inspect the equal-scale overlays before
 accepting a small feature. The independent parser compares emitted G-code, not
 an Orca GUI screenshot.
 
+### Live commissioning receipt
+
+Candidate `beb1fb1` is running on the Pi with healthy Observatory and a managed
+Mac worker. The prior deployment and a private Mac rollback snapshot were
+retained. The guarded deployment verified idle USB; no printer command was sent.
+The worker recovered two calibration intake jobs through its supported retry
+path. Both source hashes and all six linked Standard, Tree and Snug G-code
+hashes were verified against archived bytes. Each candidate reports 0.08 mm
+Arachne. Three older derivatives remain marked incorrectly classified.
+
+The STL Standard candidate `e341a48fa8a88947d04e321dd2a0557b8f5ff8212949a8e6cf4cee7f10df2e8e`
+was staged in the Observatory archive for operator review only. Its status is
+*requires compatibility confirmation*; no file was sent to OctoPrint. Review
+warnings and physical fit remain unqualified. The 3MF was admitted through
+the ordinary gateway submit path, not a database edit; delivery required
+recovery after the earlier contract mismatch. This does not prove a new
+iPhone AirDrop.
+
+The actual 1280 × 400 kiosk displayed the linked Bridges candidate in
+`precision-calibration-v1/waveshare-bridges-layer.png`. Its exact G-code
+`516c3a851dc366316b5f4780844ef75451da94af9a929fe1f76e910b5dab9b29`
+was independently compared at Z=2.36 mm: 7,812 reference moves, 6,261 display
+spans, and maximum sampled centerline distances of 0.037 and 0.036 mm.
+These are display comparisons, not physical measurements.
+
+Rapid candidate switching also exposed preview slot contention. The next
+source revision defers still images until interactive preview fails, pauses
+gallery thumbnails while inspecting, and retries busy previews with a bounded
+deadline. Single-plate 3MF sources resolve to their fingerprinted plate mesh;
+multiple plates require an explicit selection. The isolated browser regression
+covers busy recovery and plate identity. Deploying this revision requires its
+own guarded approval.
+
 ## Commissioning and measurement
 
 1. Obtain deployment authorization, then deploy the gateway and Observatory with

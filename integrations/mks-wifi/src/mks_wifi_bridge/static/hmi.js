@@ -12,13 +12,14 @@
    return res.json();
  }
  async function previewApi(path,signal){
+  const deadline=performance.now()+45000;
   for(let attempt=0;;attempt++){
    try{return await api(path,{signal});}
    catch(error){
-    if(error.status!==503||attempt>=3||signal.aborted)throw error;
+    if(error.status!==503||performance.now()>=deadline||signal.aborted)throw error;
     await new Promise((resolve,reject)=>{
      const abort=()=>{clearTimeout(timer);reject(new DOMException('Preview closed','AbortError'));};
-     const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve();},600*2**attempt);
+     const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve();},Math.min(5000,1000*2**attempt,Math.max(0,deadline-performance.now())));
      signal.addEventListener('abort',abort,{once:true});
     });
    }
@@ -122,7 +123,7 @@
  let inspected=null;
  const geometrySource=source=>["local","native_cache","archive"].includes(source);
  const hasGeometry=(file,source)=>geometrySource(source)&&file.source_present!==false&&(source!=="native_cache"||file.geometry_available===true);
- const modelUrl=(file,view="iso")=>file.engineering?"/api/model-registry/artifacts/"+file.sha256+"/thumbnail":file.archive?"/api/fabrication/artifacts/"+file.sha256+"/thumbnail?format=png":file.provider==="printer_sd"&&file.sha256?"/api/native-sd/assets/"+file.sha256+"/thumbnail":"/api/hmi/model-preview?path="+encodeURIComponent(file.relative_path)+"&view="+encodeURIComponent(view)+"&format=png";
+ const modelUrl=(file,view="iso")=>file.engineering?"/api/model-registry/artifacts/"+(file.preview_sha||file.sha256)+"/thumbnail":file.archive?"/api/fabrication/artifacts/"+file.sha256+"/thumbnail?format=png":file.provider==="printer_sd"&&file.sha256?"/api/native-sd/assets/"+file.sha256+"/thumbnail":"/api/hmi/model-preview?path="+encodeURIComponent(file.relative_path)+"&view="+encodeURIComponent(view)+"&format=png";
  const legacyPreview=(file,source)=>source==="local"
    ?"/api/printer/sdcard/local-preview?path="+encodeURIComponent(file.relative_path)
    :"/api/printer/sdcard/preview/"+encodeURIComponent(file.name);
@@ -134,6 +135,7 @@
   thumbnailBusy=true;
   try{
    while(thumbnailQueue.length){
+    if($('model-inspector').open)break;
     const {img,url}=thumbnailQueue.shift();
     if(!img.isConnected)continue;
     const controller=new AbortController();thumbnailActive.set(img,controller);
@@ -205,6 +207,7 @@
    const dialog=$("model-inspector");
    if(dialog.open)dialog.close();
    window.dispatchEvent(new CustomEvent("hmi:inspector",{detail:{open:false}}));
+   drainThumbnails();
  }
  $("inspector-close").addEventListener("click",closeInspector);
  $("inspector-exit").addEventListener("click",()=>{
@@ -413,9 +416,12 @@
    text('inspector-empty-title',hasGeometry(file,source)?'Preparing geometry':'Original bytes unavailable');
    text('inspector-empty-note',hasGeometry(file,source)?'Reading verified source geometry…':'This directory entry has no acquired G-code. Archive an original through upload, LilBitDrop or an external SD reader. USB selection does not download its contents.');
    const showPreview=url=>{preview.onerror=()=>{preview.hidden=true;empty.hidden=false;text('inspector-empty-title','Preview unavailable');};preview.onload=()=>{if(epoch!==inspectorEpoch)return;preview.hidden=false;empty.hidden=true;};preview.src=url;};
-   if(hasGeometry(file,source))showPreview(modelUrl(file));
-   else if(file.thumbnail_available)showPreview('/api/model-registry/artifacts/'+file.sha256+'/thumbnail');
-   else if(file.preview_available)showPreview(legacyPreview(file,source));
+   // Interactive geometry and its still image share the server's bounded
+   // renderer. Request the still only if interactive reconstruction fails.
+   if(!hasGeometry(file,source)){
+    if(file.thumbnail_available)showPreview('/api/model-registry/artifacts/'+file.sha256+'/thumbnail');
+    else if(file.preview_available)showPreview(legacyPreview(file,source));
+   }
    $('archive-original').hidden=hasGeometry(file,source);
    document.querySelector('.inspector-actions').style.display=hasGeometry(file,source)?'flex':'none';$('geometry-guide').hidden=!hasGeometry(file,source);
    document.querySelectorAll('[data-view-angle]').forEach(button=>button.disabled=!hasGeometry(file,source));
@@ -461,7 +467,22 @@
    window.dispatchEvent(new CustomEvent("hmi:inspector",{detail:{open:true}}));
    if(!hasGeometry(file,source))return;
    try{
-     const geometry=await previewApi(file.engineering?"/api/model-registry/artifacts/"+file.sha256+"/geometry":source==="archive"?"/api/fabrication/artifacts/"+file.sha256+"/geometry":source==="native_cache"&&file.sha256?"/api/native-sd/assets/"+file.sha256+"/geometry":"/api/hmi/model-geometry?path="+encodeURIComponent(file.relative_path),inspectorRequest.signal);
+     if(file.gateway_job&&/\.3mf$/i.test(file.filename||'')){
+      const project=await api('/api/fabrication/slicer-projects/'+file.sha256,{signal:inspectorRequest.signal});
+      if(epoch!==inspectorEpoch)return;
+      const plates=(project.plates||[]).filter(plate=>/^[0-9a-f]{64}$/.test(plate.sha256||''));
+      if(!plates.length)throw Error('No verified build plate geometry is available');
+      if(plates.length>1){
+       const label=document.createElement('label'),select=document.createElement('select');
+       label.textContent='Inspect build plate';select.add(new Option('Select a plate',''));
+       for(const plate of plates)select.add(new Option(plate.name||'Plate '+plate.id,plate.sha256));
+       select.value=plates.some(p=>p.sha256===file.preview_sha)?file.preview_sha:'';
+       select.onchange=()=>{if(select.value)openInspector({...file,preview_sha:select.value},source);};
+       label.append(select);gatewayDetail.append(label);
+       if(!select.value){text('inspector-empty-title','Select a build plate');return;}
+      }else file.preview_sha=plates[0].sha256;
+     }
+     const geometry=await previewApi(file.engineering?"/api/model-registry/artifacts/"+(file.preview_sha||file.sha256)+"/geometry":source==="archive"?"/api/fabrication/artifacts/"+file.sha256+"/geometry":source==="native_cache"&&file.sha256?"/api/native-sd/assets/"+file.sha256+"/geometry":"/api/hmi/model-geometry?path="+encodeURIComponent(file.relative_path),inspectorRequest.signal);
      if(epoch!==inspectorEpoch)return;
      const module=await import("/static/hmi_model_viewer.js");
      if(epoch!==inspectorEpoch)return;
@@ -490,6 +511,7 @@
      $("model-viewer-host").hidden=true;
      preview.hidden=!(preview.complete&&preview.naturalWidth);empty.hidden=!preview.hidden;
      text('inspector-empty-title','Geometry unavailable');text('inspector-empty-note',err.message);
+     if(err.name!=='AbortError'&&hasGeometry(file,source)&&(!/\.3mf$/i.test(file.filename||'')||file.preview_sha))showPreview(modelUrl(file));
      text("inspector-status","3D inspector unavailable: "+err.message+" · still-image fallback");
    }
  }
@@ -517,7 +539,7 @@
  }
  let galleryCardSequence=0;
  function gatewayFile(job,part,choices=[],selected=false){
-   const surface=part===job.source&&/\.(stl|obj)$/i.test(part.filename);
+   const surface=part===job.source&&/\.(stl|obj|3mf)$/i.test(part.filename);
    const gcode=part===job.gcode;
    return {...part,gateway_job:job,gateway_candidates:choices,gateway_candidate_selected:!!selected,
      archive:true,engineering:surface,source_present:surface||gcode,
