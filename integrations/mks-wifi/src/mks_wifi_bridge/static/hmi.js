@@ -259,6 +259,40 @@
      label.append(select);gatewayDetail.append(label);
     }
     line('Print Bay',job.state==='archived_review_required'?'Archived · slicing warning requires review':'Archived · operator review required');
+    if(job.qualification){
+     const q=job.qualification;
+     line('Candidate',q.candidate+' · '+q.layers+' support layers · '+q.interface_layers+' interface layers');
+     line('Support Z',q.min_z===null?'No support extrusion':q.min_z+'–'+q.max_z+' mm');
+     if(q.volume_mm3!==null)line('Support volume',q.volume_mm3+' mm³');
+     line('Contact review',q.model_origin_candidates+' possible model origins · '+q.underside_candidates+' possible underside layers');
+     for(const a of q.alternatives)if(a.state==='failed')line(a.name+' failed',a.error||'See gateway log');
+     const settings=document.createElement('details'),heading=document.createElement('summary');
+     heading.textContent='Effective Orca support settings';settings.append(heading);
+     for(const [key,value] of Object.entries(q.settings)){
+      const entry=document.createElement('div');entry.textContent=key.replaceAll('_',' ')+': '+value;
+      settings.append(entry);
+     }
+     gatewayDetail.append(settings);
+     const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect support layers';
+     const layers=document.createElement('select');layers.hidden=true;layers.setAttribute('aria-label','Support extrusion layer');
+     inspect.onclick=async()=>{
+      inspect.disabled=true;
+      try{
+       const report=await api('/api/fabrication/artifacts/'+job.gcode.sha256+'/support-analysis',{signal:inspectorRequest.signal});
+       layers.replaceChildren(new Option('Choose support layer',''),...report.layers.map(r=>new Option(
+        'Z '+r.z+' mm · '+(r.volume_mm3??'unknown')+' mm³ · '+r.origin.replaceAll('_',' '),String(r.z))));
+       layers.hidden=false;
+       layers.onchange=()=>{
+        if(!layers.value||!inspectorViewer)return;
+        $('geometry-mode').value='singlelayer';
+        $('geometry-range').value=String(inspectorViewer.layerFraction(Number(layers.value))*100);
+        updateGeometryPresentation();
+       };
+       inspect.textContent='Support layers · projected contacts only';
+      }catch(error){inspect.textContent='Support inspection unavailable · '+error.message;inspect.disabled=false;}
+     };
+     gatewayDetail.append(inspect,layers);
+    }
     if(job.support&&Number.isFinite(job.support.orca_support_mm3))line('Support volume',job.support.orca_support_mm3+' mm³');
     for(const [kind,value] of Object.entries(job.estimates))line(kind.replaceAll('_',' '),value);
     for(const warning of job.warnings)line('Slicing warning',warning);
@@ -365,7 +399,8 @@
      const ready=await viewer.ready;
      if(epoch!==inspectorEpoch||!ready)return;
      preview.hidden=true;empty.hidden=true;
-     document.querySelector('[data-view-angle=all]').hidden=!!file.engineering;$('geometry-presentation').hidden=!!file.engineering;$('geometry-mode').value='shaded';$('geometry-range').value='100';viewer.setPresentation('shaded',1);
+     document.querySelector('[data-view-angle=all]').hidden=!!file.engineering;$('geometry-presentation').hidden=!!file.engineering;$('geometry-mode').value='shaded';$('geometry-range').value='100';
+     document.querySelectorAll('[data-feature]').forEach(el=>el.checked=true);viewer.setPresentation('shaded',1);
      const stats=geometry.stats||{};
      const bounds=geometry.display_bounds||geometry.bounds||[[0,0,0],[0,0,0]];
      const dims=bounds[1].map((v,i)=>(v-bounds[0][i]).toFixed(1)).join(" × ");
@@ -846,6 +881,9 @@
   text('geometry-layer-status',$('model-viewer-host').dataset.viewerLayer?'Layer '+$('model-viewer-host').dataset.viewerLayer:'');
  };
  $('geometry-mode').addEventListener('change',updateGeometryPresentation);$('geometry-range').addEventListener('input',updateGeometryPresentation);
+ document.querySelectorAll('[data-feature]').forEach(el=>el.addEventListener('change',()=>{
+  inspectorViewer?.setFeatures([...document.querySelectorAll('[data-feature]:checked')].map(e=>Number(e.dataset.feature)));
+ }));
  let nativeTransfer=null;
  $("retrieve-sd").addEventListener("click",async()=>{
   if(!inspected||nativeTransfer)return;

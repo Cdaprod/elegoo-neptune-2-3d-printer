@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
 from fastapi.testclient import TestClient
 from test_observatory import make_service
 
@@ -310,3 +311,134 @@ def test_support_experiment_is_bounded_and_uses_geometric_proxies(monkeypatch, t
     square = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
     assert len(experiment.polygon_samples(square)) == 400
     assert experiment.deposit_distance(0.5, 0.1, [(0, 0, 1, 0, 0.4, 0.2)]) == 0
+
+
+def test_support_projection_distinguishes_model_origin_and_interface(tmp_path):
+    from mks_wifi_bridge.support_analysis import inspect_support
+
+    code = tmp_path / "part.gcode"
+    code.write_text(
+        "; filament_diameter = 1.75\n; support_top_z_distance = 0.2\n"
+        "; support_bottom_z_distance = 0.2\nG90\nM83\n"
+        ";TYPE:Outer wall\nG1 Z0.2\nG1 X2 E1\n"
+        ";TYPE:Support interface\n;HEIGHT:0.2\nG1 Z0.6\nG1 X0 E1\n"
+        ";TYPE:Bridge\nG1 Z1.0\nG1 X2 E1\n"
+    )
+    report = inspect_support(code)
+    assert report["layer_count"] == report["interface_layer_count"] == 1
+    layer = report["layers"][0]
+    assert layer["origin"] == "model_surface_candidate"
+    assert layer["model_below_projection_mm2"] > 0
+    assert layer["model_above_projection_mm2"] > 0
+    assert 2.4 < layer["volume_mm3"] < 2.41
+
+
+def test_gateway_qualification_roundtrip(monkeypatch):
+    from mks_wifi_bridge.gateway_provenance import decode
+
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    delivery = importlib.import_module("delivery")
+    qualification = {
+        "version": "2",
+        "candidate": "tree",
+        "settings": {"enable_support": "1", "support_on_build_plate_only": "0"},
+        "layers": 3,
+        "interface_layers": 1,
+        "min_z": 0.2,
+        "max_z": 0.6,
+        "volume_mm3": 1.2,
+        "coverage": "projected_review_required",
+        "model_origin_candidates": 0,
+        "underside_candidates": 1,
+        "alternatives": [
+            {"name": "standard", "state": "failed", "error": "empty layers"},
+            {"name": "tree", "state": "sliced"},
+            {"name": "snug", "state": "sliced"},
+        ],
+    }
+    manifest = {
+        "original_filename": "part.stl",
+        "source_sha256": "a" * 64,
+        "gcode_filename": "part.tree.gcode",
+        "gcode_sha256": "b" * 64,
+        "profiles": {"machine": "Neptune", "process": "Print Bay Tree", "filament": "PLA"},
+        "profile_sha256": "c" * 64,
+        "orca_version": "OrcaSlicer-2.5",
+        "slice_seconds": 2,
+        "estimates": {},
+        "warnings": ["Inspect supports"],
+        "qualification": qualification,
+    }
+    uri = delivery.slice_uri(manifest)
+    assert len(uri) < 2048
+    assert decode(uri, "b" * 64) == manifest
+    qualification["layers"] = -1
+    with pytest.raises(ValueError, match="qualification"):
+        decode(delivery.slice_uri(manifest), "b" * 64)
+
+
+def test_independent_candidates_recover_empty_layer_failure(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    gateway = importlib.import_module("gateway")
+    db = gateway.database(tmp_path / "state")
+    source = tmp_path / "part.stl"
+    source.write_bytes(b"solid part\nendsolid part\n")
+    sha = gateway.enqueue(db, tmp_path / "state", source, "macos_quarantine_sharingd")
+    with db:
+        db.execute(
+            "UPDATE jobs SET pipeline_version=1,state='failed',error=? WHERE sha=?",
+            ("SliceFailure: The object has empty layers between 5.2 and 5.8", sha),
+        )
+    gateway.recover_pipeline(db)
+    gateway.recover_pipeline(db)
+    assert db.execute("SELECT state,pipeline_version FROM jobs").fetchone()[:] == ("queued", 2)
+    assert db.execute("SELECT count(*) FROM job_events").fetchone()[0] == 1
+
+    calls, sent = [], []
+
+    def slice_one(_source, run, names):
+        label = next(iter(names))
+        calls.append(label)
+        if label != "tree":
+            return [{"name": label, "state": "failed", "error": "empty layers"}]
+        folder = run / label
+        folder.mkdir()
+        (folder / "support-report.json").write_text("{}")
+        code = folder / "part.gcode"
+        code.write_text("G1 X1 E1\n")
+        return [
+            {
+                "name": label,
+                "state": "sliced",
+                "path": code,
+                "details": {
+                    "profiles": {
+                        k: {"name": v}
+                        for k, v in {
+                            "machine": "Neptune",
+                            "process": "Print Bay Tree",
+                            "filament": "PLA",
+                        }.items()
+                    },
+                    "qualification": {"candidate": "tree"},
+                    "warnings": ["review"],
+                },
+            }
+        ]
+
+    def send(path, uri):
+        sent.append(uri)
+        return {"gallery": "models_registered", "gateway_link": {"state": "linked"}}
+
+    monkeypatch.setattr(gateway, "slice_alternatives", slice_one)
+    monkeypatch.setattr(gateway.delivery, "send", send)
+    monkeypatch.setattr(gateway.delivery, "slice_uri", lambda _: "candidate")
+    assert gateway.work_one(db, tmp_path / "state")
+    assert calls == ["standard", "tree", "snug"]
+    assert len(sent) == 2
+    assert db.execute("SELECT state FROM jobs").fetchone()[0] == "archived_review_required"
+    assert db.execute("SELECT count(*) FROM job_candidates").fetchone()[0] == 3
+    assert not gateway.work_one(db, tmp_path / "state")
+    db.close()

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Slice a synthetic overhang and a supplied STL; never contacts a printer."""
 
 import argparse
@@ -14,7 +13,12 @@ from toolpath import inspect
 
 def control_stl(path):
     # A connected pillar and cantilever, in millimetres. No external CAD tools.
-    cells = {(x, y, z) for z in range(12) for y in range(6) for x in range(16 if z >= 10 else 6)}
+    cells = {
+        (x, y, z)
+        for z in range(12)
+        for y in range(6)
+        for x in range(16 if z >= 10 else 6)
+    }
     faces = [
         ((1, 0, 0), [(1, 0, 0), (1, 1, 0), (1, 1, 1), (1, 0, 1)]),
         ((-1, 0, 0), [(0, 0, 0), (0, 0, 1), (0, 1, 1), (0, 1, 0)]),
@@ -29,13 +33,47 @@ def control_stl(path):
             for (dx, dy, dz), corners in faces:
                 if (x + dx, y + dy, z + dz) in cells:
                     continue
-                points = [(2 * (x + a), 2 * (y + b), 2 * (z + c)) for a, b, c in corners]
+                points = [
+                    (2 * (x + a), 2 * (y + b), 2 * (z + c)) for a, b, c in corners
+                ]
                 for indices in ((0, 1, 2), (0, 2, 3)):
                     out.write("facet normal 0 0 0\nouter loop\n")
                     for i in indices:
                         out.write("vertex {} {} {}\n".format(*points[i]))
                     out.write("endloop\nendfacet\n")
         out.write("endsolid cantilever\n")
+
+
+def cavity_stl(path):
+    """A roof over a floor: supports must start on the model inside the cavity."""
+    cells = {
+        (x, y, z)
+        for x in range(14)
+        for y in range(8)
+        for z in range(7)
+        if z in (0, 6) or x < 2
+    }
+    faces = [
+        ((1, 0, 0), [(1, 0, 0), (1, 1, 0), (1, 1, 1), (1, 0, 1)]),
+        ((-1, 0, 0), [(0, 0, 0), (0, 0, 1), (0, 1, 1), (0, 1, 0)]),
+        ((0, 1, 0), [(0, 1, 0), (0, 1, 1), (1, 1, 1), (1, 1, 0)]),
+        ((0, -1, 0), [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)]),
+        ((0, 0, 1), [(0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]),
+        ((0, 0, -1), [(0, 0, 0), (0, 1, 0), (1, 1, 0), (1, 0, 0)]),
+    ]
+    with path.open("w") as out:
+        out.write("solid cavity\n")
+        for x, y, z in sorted(cells):
+            for (dx, dy, dz), corners in faces:
+                if (x + dx, y + dy, z + dz) in cells:
+                    continue
+                points = [(x + a, y + b, z + c) for a, b, c in corners]
+                for triangle in ((0, 1, 2), (0, 2, 3)):
+                    out.write("facet normal 0 0 0\nouter loop\n")
+                    for i in triangle:
+                        out.write("vertex {} {} {}\n".format(*points[i]))
+                    out.write("endloop\nendfacet\n")
+        out.write("endsolid cavity\n")
 
 
 def qualify(source, root, walls=False):
@@ -104,7 +142,9 @@ def main():
     parser.add_argument(
         "--output", type=Path, help="New private directory for G-code and layer reports"
     )
-    parser.add_argument("--layers", action="store_true", help="Include layer details on stdout")
+    parser.add_argument(
+        "--layers", action="store_true", help="Include layer details on stdout"
+    )
     args = parser.parse_args()
     if args.output:
         args.output.mkdir(mode=0o700, parents=True, exist_ok=False)

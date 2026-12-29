@@ -108,7 +108,7 @@ export function mountViewer(host, model) {
     connectedGeometry(model,center).forEach((geometry,category)=>{
       if(!geometry)return;
       const material=new THREE.MeshStandardMaterial({color:MATERIALS[category],roughness:.58,metalness:.11});
-      const mesh=new THREE.Mesh(geometry,material);mesh.frustumCulled=false;scene.add(mesh);meshes.push(mesh);
+      const mesh=new THREE.Mesh(geometry,material);mesh.userData.feature=category;mesh.frustumCulled=false;scene.add(mesh);meshes.push(mesh);
     });
   }else{
   const groups = MATERIALS.map(()=>[]);
@@ -136,7 +136,7 @@ export function mountViewer(host, model) {
       matrix.compose(mid,quaternion,scale);
       mesh.setMatrixAt(i,matrix);
     });
-    mesh.instanceMatrix.needsUpdate=true;
+    mesh.userData.feature=category;mesh.instanceMatrix.needsUpdate=true;
     scene.add(mesh);
     meshes.push(mesh);
   }
@@ -147,6 +147,8 @@ export function mountViewer(host, model) {
   const pathPositions=new Float32Array(segments.length*6);
   segments.forEach((s,i)=>{pathPositions.set([s[0]-center[0],s[2]-center[2],-(s[1]-center[1]),s[3]-center[0],s[5]-center[2],-(s[4]-center[1])],i*6);});
   const pathGeometry=new THREE.BufferGeometry();pathGeometry.setAttribute('position',new THREE.BufferAttribute(pathPositions,3));
+  const pathIndex=new THREE.BufferAttribute(new Uint32Array(segments.length*2),1);
+  pathGeometry.setIndex(pathIndex);
   const pathColors=new Float32Array(segments.length*6), palette=MATERIALS.map(c=>new THREE.Color(c));
   segments.forEach((s,i)=>{const c=palette[s[7]]||palette[0];pathColors.set([c.r,c.g,c.b,c.r,c.g,c.b],i*6);});
   pathGeometry.setAttribute('color',new THREE.BufferAttribute(pathColors,3));
@@ -154,16 +156,35 @@ export function mountViewer(host, model) {
   const section=new THREE.Plane(new THREE.Vector3(0,-1,0),0);
   const bottom=new THREE.Plane(new THREE.Vector3(0,1,0),0);
   const layerZ=[...new Set(segments.filter(s=>Math.abs(s[2]-s[5])<.001).map(s=>s[2]))].sort((a,b)=>a-b);
+  let enabledFeatures=new Set(MATERIALS.map((_,i)=>i)),lastMode='shaded',lastFraction=1;
+  function setFeatures(features){
+    enabledFeatures=new Set(features);
+    setPresentation(lastMode,lastFraction);
+  }
+  function layerFraction(z){
+    if(!layerZ.length)return 0;
+    const index=layerZ.reduce((best,v,i)=>Math.abs(v-z)<Math.abs(layerZ[best]-z)?i:best,0);
+    return Math.min(1,(index+.5)/layerZ.length);
+  }
   function setPresentation(mode='shaded',fraction=1){
     if(surface)mode='shaded';fraction=Math.max(0,Math.min(1,Number(fraction)||0));
-    const toolpath=mode==='toolpath';for(const mesh of meshes)mesh.visible=!toolpath;
-    paths.visible=toolpath;pathGeometry.setDrawRange(0,Math.max(0,Math.round(segments.length*fraction))*2);
+    lastMode=mode;lastFraction=fraction;
+    const toolpath=mode==='toolpath';for(const mesh of meshes)mesh.visible=!toolpath&&(surface||enabledFeatures.has(mesh.userData.feature));
+    paths.visible=toolpath;
+    if(toolpath){
+      const layer=layerZ[Math.min(layerZ.length-1,Math.floor(fraction*layerZ.length))]??Infinity;
+      let count=0;
+      segments.forEach((s,i)=>{if(enabledFeatures.has(s[7])&&Math.min(s[2],s[5])<=layer+.001){
+        pathIndex.array[count++]=i*2;pathIndex.array[count++]=i*2+1;
+      }});
+      pathIndex.needsUpdate=true;pathGeometry.setDrawRange(0,count);
+    }
     section.constant=lo[2]-center[2]+(hi[2]-lo[2])*fraction;
     if(mode==='singlelayer'&&layerZ.length){
       const index=Math.min(layerZ.length-1,Math.floor(fraction*layerZ.length));
       const z=layerZ[index], previous=index?layerZ[index-1]:lo[2]-.2;
       section.constant=z-center[2]+.001;bottom.constant=-(previous-center[2])+.001;
-      renderer.clippingPlanes=[section,bottom];host.dataset.viewerLayer=String(index+1)+' / '+layerZ.length;
+      renderer.clippingPlanes=[section,bottom];host.dataset.viewerLayer=String(index+1)+' / '+layerZ.length+' · Z '+z.toFixed(2)+' mm';
     }else{renderer.clippingPlanes=mode==='layers'?[section]:[];delete host.dataset.viewerLayer;}
     host.dataset.viewerPresentation=mode;host.dataset.viewerRange=String(fraction);invalidate();
   }
@@ -248,7 +269,7 @@ export function mountViewer(host, model) {
   resize();
   function snapshot(){return {position:camera.position.toArray(),target:controls.target.toArray(),zoom:camera.zoom,panLimit:fitSpan*2};}
   return {
-    ready,setView,setPresentation,snapshot,
+    ready,setView,setPresentation,setFeatures,layerFraction,snapshot,
     dispose() {
       if(disposed)return;
       disposed=true;resolveReady(false);

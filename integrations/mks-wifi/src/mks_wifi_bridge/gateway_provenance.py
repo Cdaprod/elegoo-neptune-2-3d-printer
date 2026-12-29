@@ -3,6 +3,7 @@
 import base64
 import json
 import re
+import zlib
 
 PREFIX = "printbay-gateway:v1:"
 SHA = re.compile(r"[a-f0-9]{64}")
@@ -25,9 +26,17 @@ def decode(uri, executable):
         return None
     encoded = uri[len(PREFIX) :]
     try:
+        compressed = encoded.startswith("z.")
+        if compressed:
+            encoded = encoded[2:]
         raw = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
+        if compressed:
+            decoder = zlib.decompressobj()
+            raw = decoder.decompress(raw, 32769)
+            if len(raw) > 32768 or not decoder.eof or decoder.unused_data:
+                raise ValueError("Invalid compressed gateway provenance")
         data = json.loads(raw)
-    except (ValueError, UnicodeError) as error:
+    except (ValueError, UnicodeError, zlib.error) as error:
         raise ValueError("Invalid gateway provenance") from error
     required = {
         "original_filename",
@@ -43,7 +52,7 @@ def decode(uri, executable):
     if (
         not isinstance(data, dict)
         or not required <= set(data)
-        or set(data) - required - {"warnings", "support"}
+        or set(data) - required - {"warnings", "support", "qualification"}
     ):
         raise ValueError("Invalid gateway manifest fields")
     warnings = data.get("warnings", [])
@@ -53,6 +62,83 @@ def decode(uri, executable):
         or any(not isinstance(w, str) or len(w) > 240 for w in warnings)
     ):
         raise ValueError("Invalid gateway warnings")
+    qualification = data.get("qualification")
+    if qualification is not None:
+        fields = {
+            "version",
+            "candidate",
+            "settings",
+            "layers",
+            "interface_layers",
+            "min_z",
+            "max_z",
+            "volume_mm3",
+            "coverage",
+            "model_origin_candidates",
+            "underside_candidates",
+            "alternatives",
+        }
+        setting_keys = {
+            "enable_support",
+            "support_type",
+            "support_style",
+            "support_on_build_plate_only",
+            "support_threshold_angle",
+            "support_critical_regions_only",
+            "support_remove_small_overhang",
+            "support_top_z_distance",
+            "support_bottom_z_distance",
+            "support_object_xy_distance",
+            "support_interface_top_layers",
+            "support_interface_bottom_layers",
+            "independent_support_layer_height",
+            "layer_height",
+        }
+
+        def number(value, limit):
+            return type(value) in (int, float) and 0 <= value <= limit
+
+        if (
+            not isinstance(qualification, dict)
+            or set(qualification) != fields
+            or qualification["version"] != "2"
+            or qualification["candidate"] not in ("standard", "tree", "snug")
+            or not isinstance(qualification["settings"], dict)
+            or set(qualification["settings"]) - setting_keys
+            or any(
+                not isinstance(v, str) or len(v) > 80 for v in qualification["settings"].values()
+            )
+            or any(
+                type(qualification[k]) is not int or not 0 <= qualification[k] <= 10000
+                for k in (
+                    "layers",
+                    "interface_layers",
+                    "model_origin_candidates",
+                    "underside_candidates",
+                )
+            )
+            or any(
+                qualification[k] is not None and not number(qualification[k], 100000)
+                for k in ("min_z", "max_z")
+            )
+            or (
+                qualification["volume_mm3"] is not None
+                and not number(qualification["volume_mm3"], 1e9)
+            )
+            or qualification["coverage"]
+            not in ("projected_review_required", "sample_limit_unverified")
+            or not isinstance(qualification["alternatives"], list)
+            or len(qualification["alternatives"]) != 3
+            or any(
+                not isinstance(a, dict)
+                or set(a) - {"name", "state", "error"}
+                or a.get("name") not in ("standard", "tree", "snug")
+                or a.get("state") not in ("sliced", "failed")
+                or ("error" in a and (not isinstance(a["error"], str) or len(a["error"]) > 100))
+                for a in qualification["alternatives"]
+            )
+        ):
+            raise ValueError("Invalid gateway support qualification")
     support = data.get("support")
     if support is not None and (
         not isinstance(support, dict)
@@ -295,11 +381,14 @@ def jobs(archive, query="", limit=100):
                 identity = {}
                 if len(model_ids) == 1:
                     identity = {
-                        "model_id": identities[0]["id"], "model_name": identities[0]["name"]
+                        "model_id": identities[0]["id"],
+                        "model_name": identities[0]["name"],
                     }
                     if len(identities) == 1:
-                        identity.update(revision_id=identities[0]["revision_id"],
-                                        revision_label=identities[0]["label"])
+                        identity.update(
+                            revision_id=identities[0]["revision_id"],
+                            revision_label=identities[0]["label"],
+                        )
                 result.append(
                     {
                         "id": row["sha256"] + ":" + claim["profile_sha256"],
@@ -321,6 +410,7 @@ def jobs(archive, query="", limit=100):
                         "estimates": claim["estimates"],
                         "warnings": claim.get("warnings", []),
                         "support": claim.get("support"),
+                        "qualification": claim.get("qualification"),
                         "state": "archived_review_required"
                         if warnings_for_metadata({"gateway_slice_claims": [claim]})
                         else "archived_for_review",

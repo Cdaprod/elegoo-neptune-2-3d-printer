@@ -1383,6 +1383,19 @@ def create_app(
 
         return await asyncio.to_thread(reconcile)
 
+    @app.get(
+        "/api/fabrication/artifacts/{sha}/support-analysis", dependencies=[Depends(require_auth)]
+    )
+    async def artifact_support_analysis(sha: str):
+        from .support_analysis import inspect_support
+
+        try:
+            path = fabrication_archive.verified(sha)
+            result = await render_preview(inspect_support, path)
+            return {"sha256": sha, **result, "printer_command_sent": False}
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.get("/api/fabrication/artifacts/{sha}/{derivative}", dependencies=[Depends(require_auth)])
     async def archive_derivative(sha: str, derivative: str, format: str = "svg"):
         try:

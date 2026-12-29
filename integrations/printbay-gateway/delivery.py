@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import json
 import sys
+import zlib
 from pathlib import Path
 
 import keychain
@@ -12,7 +13,7 @@ import keychain
 HERE = Path(__file__).resolve().parent
 SHARED = HERE if (HERE / "ingestion_client.py").exists() else HERE.parent / "lilbitdrop"
 sys.path.insert(0, str(SHARED))
-from ingestion_client import forward  # noqa: E402
+from ingestion_client import forward
 
 PORT = 18000
 KINDS = {
@@ -49,8 +50,12 @@ def capabilities():
                 f"Scoped Observatory ingestion is unavailable (HTTP {response.status})"
             )
         data = json.loads(raw)
-        if not data.get("archive_only") or "filesystem_watcher" not in data.get("providers", []):
-            raise ValueError("Observatory does not advertise archive-only gateway support")
+        if not data.get("archive_only") or "filesystem_watcher" not in data.get(
+            "providers", []
+        ):
+            raise ValueError(
+                "Observatory does not advertise archive-only gateway support"
+            )
         return data
     finally:
         conn.close()
@@ -76,7 +81,16 @@ def slice_uri(manifest):
     # Provenance is opaque to the existing ingestion API. Preserve the source
     # association and reproducibility summary with the generated artifact.
     raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-    uri = "printbay-gateway:v1:" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    # The v2 qualification adds settings and alternative outcomes. Keep the
+    # existing source header limit without discarding warnings or lineage.
+    prefix = "z." if "qualification" in manifest else ""
+    if prefix:
+        raw = zlib.compress(raw, 9)
+    uri = (
+        "printbay-gateway:v1:"
+        + prefix
+        + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    )
     if len(uri) > 2048:
         raise ValueError("Gateway provenance exceeds ingestion limit")
     return uri

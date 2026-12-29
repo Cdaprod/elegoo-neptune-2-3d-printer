@@ -16,7 +16,7 @@ from pathlib import Path
 
 import delivery
 import keychain
-from slicer import ARCHIVE_ONLY, MESH, slice_file
+from slicer import ARCHIVE_ONLY, MESH, VARIANTS, slice_alternatives, slice_file
 
 STATE = Path.home() / "Library/Application Support/Print Bay Gateway"
 MAX_BYTES = 50 * 1024**2
@@ -52,7 +52,17 @@ def database(root=STATE):
         CREATE TABLE IF NOT EXISTS slice_history(
           sha TEXT NOT NULL, saved REAL NOT NULL, manifest TEXT, output TEXT,
           source_receipt TEXT, slice_receipt TEXT);
+        CREATE TABLE IF NOT EXISTS job_candidates(
+          sha TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
+          filename TEXT, manifest TEXT, receipt TEXT, error TEXT,
+          PRIMARY KEY(sha,name));
+        CREATE TABLE IF NOT EXISTS job_events(
+          sha TEXT NOT NULL, at REAL NOT NULL, event TEXT NOT NULL);
     """)
+    if "pipeline_version" not in {r[1] for r in db.execute("PRAGMA table_info(jobs)")}:
+        db.execute(
+            "ALTER TABLE jobs ADD COLUMN pipeline_version INTEGER NOT NULL DEFAULT 1"
+        )
     # Reconcile older workers that treated a canonical receipt as gallery registration.
     with db:
         for row in db.execute(
@@ -72,7 +82,9 @@ def database(root=STATE):
 
 
 def signature(info):
-    return json.dumps([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+    return json.dumps(
+        [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    )
 
 
 def enqueue(db, root, path, origin):
@@ -120,8 +132,8 @@ def enqueue(db, root, path, origin):
             scratch = None
             now = time.time()
             db.execute(
-                "INSERT INTO jobs(sha,name,original_name,origin,state,created,updated) "
-                "VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO jobs(sha,name,original_name,origin,state,created,updated,pipeline_version) "
+                "VALUES(?,?,?,?,?,?,?,2)",
                 (identity, name, path.name[:240], origin, "queued", now, now),
             )
         return identity
@@ -140,6 +152,8 @@ def update(db, sha, **values):
 
 
 def process(db, root, row):
+    if row["pipeline_version"] == 2 and Path(row["name"]).suffix.lower() in MESH:
+        return process_candidates(db, root, row)
     sha = row["sha"]
     folder = root / "jobs" / sha
     source = folder / row["name"]
@@ -158,16 +172,23 @@ def process(db, root, row):
                 raise ValueError("Generated G-code exceeds Observatory's 50 MiB limit")
             stem = Path(row["name"]).stem
             suffix = (
-                ".autosupport" if details["support"]["selected"] == "Print Bay AutoSupport" else ""
+                ".autosupport"
+                if details["support"]["selected"] == "Print Bay AutoSupport"
+                else ""
             )
             gcode = folder / (stem + suffix + ".gcode")
             if gcode.exists():
-                gcode = folder / (stem + suffix + "-" + delivery.digest(output)[:12] + ".gcode")
+                gcode = folder / (
+                    stem + suffix + "-" + delivery.digest(output)[:12] + ".gcode"
+                )
             shutil.copyfile(output, gcode)
             comparison = run / "standard-review.gcode"
             if comparison.exists():
                 baseline = folder / (
-                    stem + ".standard-review-" + delivery.digest(comparison)[:12] + ".gcode"
+                    stem
+                    + ".standard-review-"
+                    + delivery.digest(comparison)[:12]
+                    + ".gcode"
                 )
                 if not baseline.exists():
                     shutil.copyfile(comparison, baseline)
@@ -199,20 +220,174 @@ def process(db, root, row):
             receipt = delivery.send(output, delivery.slice_uri(summary))
             update(db, sha, slice_receipt=json.dumps(receipt))
         source_receipt = json.loads(
-            db.execute("SELECT source_receipt FROM jobs WHERE sha=?", (sha,)).fetchone()[0]
+            db.execute(
+                "SELECT source_receipt FROM jobs WHERE sha=?", (sha,)
+            ).fetchone()[0]
         )
         slice_receipt = json.loads(
-            db.execute("SELECT slice_receipt FROM jobs WHERE sha=?", (sha,)).fetchone()[0]
+            db.execute("SELECT slice_receipt FROM jobs WHERE sha=?", (sha,)).fetchone()[
+                0
+            ]
         )
         linked = slice_receipt.get("gateway_link", {}).get("state") == "linked"
         state = (
-            ("archived_review_required" if manifest.get("warnings") else "ready_to_print")
+            (
+                "archived_review_required"
+                if manifest.get("warnings")
+                else "ready_to_print"
+            )
             if source_receipt.get("gallery") == "models_registered" and linked
             else "archived_pending_gallery"
         )
         update(db, sha, state=state, error=None, next_attempt=0)
     else:
         update(db, sha, state="archived", error=None, next_attempt=0)
+
+
+def recover_pipeline(db):
+    """Retry a legacy empty-layer failure once with the new independent alternatives."""
+    with db:
+        rows = db.execute(
+            "SELECT sha FROM jobs WHERE pipeline_version=1 AND state='failed' "
+            "AND error LIKE '%object has empty layers%' AND source_receipt IS NULL"
+        ).fetchall()
+        for row in rows:
+            db.execute(
+                "INSERT INTO job_events VALUES(?,?,?)",
+                (
+                    row["sha"],
+                    time.time(),
+                    "Recovered legacy empty-layer failure for pipeline v2",
+                ),
+            )
+            db.execute(
+                "UPDATE jobs SET pipeline_version=2,state='queued',attempts=0,"
+                "next_attempt=0,error=NULL,updated=? WHERE sha=?",
+                (time.time(), row["sha"]),
+            )
+
+
+def process_candidates(db, root, row):
+    sha = row["sha"]
+    folder = root / "jobs" / sha
+    source = folder / row["name"]
+    if delivery.digest(source) != sha:
+        raise SliceFailure("Stored source checksum mismatch")
+    update(db, sha, state="slicing", error=None)
+    for label, _ in VARIANTS:
+        existing = db.execute(
+            "SELECT * FROM job_candidates WHERE sha=? AND name=?", (sha, label)
+        ).fetchone()
+        if existing:
+            continue
+        run = Path(tempfile.mkdtemp(prefix="slice-v2-", dir=folder))
+        try:
+            result = slice_alternatives(source, run, names={label})[0]
+            if result["state"] == "failed":
+                with db:
+                    db.execute(
+                        "INSERT INTO job_candidates(sha,name,state,error) VALUES(?,?,?,?)",
+                        (sha, label, "failed", result["error"]),
+                    )
+                continue
+            details = result["details"]
+            output = folder / (Path(row["name"]).stem + "." + label + ".gcode")
+            if output.exists() and delivery.digest(output) != delivery.digest(
+                result["path"]
+            ):
+                output = folder / (
+                    Path(row["name"]).stem
+                    + "."
+                    + label
+                    + "."
+                    + delivery.digest(result["path"])[:12]
+                    + ".gcode"
+                )
+                if output.exists() and delivery.digest(output) != delivery.digest(
+                    result["path"]
+                ):
+                    raise SliceFailure(
+                        "Candidate identity collision; preserve it for review"
+                    )
+            shutil.copyfile(result["path"], output)
+            shutil.copyfile(
+                run / label / "support-report.json",
+                folder / (output.stem + ".support.json"),
+            )
+            details.update(
+                original_filename=row["original_name"],
+                source_sha256=sha,
+                gcode_filename=output.name,
+                gcode_sha256=delivery.digest(output),
+            )
+            details.pop("orca_support_mm3", None)
+            with db:
+                db.execute(
+                    "INSERT INTO job_candidates(sha,name,state,filename,manifest) "
+                    "VALUES(?,?,?,?,?)",
+                    (sha, label, "sliced", output.name, json.dumps(details)),
+                )
+        finally:
+            shutil.rmtree(run)
+    candidates = db.execute(
+        "SELECT * FROM job_candidates WHERE sha=? ORDER BY name", (sha,)
+    ).fetchall()
+    summary = [
+        {
+            "name": c["name"],
+            "state": c["state"],
+            **({"error": c["error"][:100]} if c["error"] else {}),
+        }
+        for c in candidates
+    ]
+    if not any(c["state"] == "sliced" for c in candidates):
+        raise SliceFailure(
+            "All alternatives failed: "
+            + "; ".join(c["name"] + ": " + (c["error"] or "")[:100] for c in candidates)
+        )
+    update(db, sha, state="delivering")
+    current = db.execute(
+        "SELECT source_receipt FROM jobs WHERE sha=?", (sha,)
+    ).fetchone()
+    if not current["source_receipt"]:
+        receipt = delivery.send(source, "printbay-gateway:source:" + sha)
+        update(db, sha, source_receipt=json.dumps(receipt))
+    for candidate in candidates:
+        if candidate["state"] != "sliced" or candidate["receipt"]:
+            continue
+        manifest = json.loads(candidate["manifest"])
+        output = folder / candidate["filename"]
+        if delivery.digest(output) != manifest["gcode_sha256"]:
+            raise SliceFailure("Stored candidate checksum mismatch")
+        manifest["qualification"]["alternatives"] = summary
+        payload = {
+            **manifest,
+            "profiles": {k: v["name"] for k, v in manifest["profiles"].items()},
+        }
+        receipt = delivery.send(output, delivery.slice_uri(payload))
+        if receipt.get("gateway_link", {}).get("state") != "linked" or any(
+            receipt.get(k)
+            for k in ("printing", "selected", "staged", "printer_command_sent")
+        ):
+            raise ValueError("Candidate archive link not confirmed")
+        with db:
+            db.execute(
+                "UPDATE job_candidates SET receipt=? WHERE sha=? AND name=?",
+                (json.dumps(receipt), sha, candidate["name"]),
+            )
+    source_receipt = json.loads(
+        db.execute("SELECT source_receipt FROM jobs WHERE sha=?", (sha,)).fetchone()[0]
+    )
+    update(
+        db,
+        sha,
+        state="archived_review_required"
+        if source_receipt.get("gallery") == "models_registered"
+        else "archived_pending_gallery",
+        manifest=json.dumps({"pipeline_version": 2, "alternatives": summary}),
+        error=None,
+        next_attempt=0,
+    )
 
 
 def work_one(db, root):
@@ -243,6 +418,7 @@ def run(root):
     db = database(root)
     with (root / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        recover_pipeline(db)
         config = json.loads((root / "config.json").read_text())
         if not config.get("downloads_airdrop_only"):
             raise ValueError("Downloads intake must be explicitly enabled")
@@ -256,15 +432,25 @@ def run(root):
                 fd,
                 filter=select.KQ_FILTER_VNODE,
                 flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
-                fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_RENAME | select.KQ_NOTE_DELETE,
+                fflags=select.KQ_NOTE_WRITE
+                | select.KQ_NOTE_RENAME
+                | select.KQ_NOTE_DELETE,
             )
             kq.control([event], 0, 0)
             while True:
                 for packet in intake.iterdir():
-                    if packet.name.startswith(".") or not packet.is_dir() or packet.is_symlink():
+                    if (
+                        packet.name.startswith(".")
+                        or not packet.is_dir()
+                        or packet.is_symlink()
+                    ):
                         continue
                     files = list(packet.iterdir())
-                    if len(files) == 1 and files[0].is_file() and not files[0].is_symlink():
+                    if (
+                        len(files) == 1
+                        and files[0].is_file()
+                        and not files[0].is_symlink()
+                    ):
                         try:
                             enqueue(db, root, files[0], "macos_quarantine_sharingd")
                         except (OSError, ValueError) as error:
@@ -310,10 +496,16 @@ def main():
         if args.action == "work-once":
             print(json.dumps({"worked": work_one(db, args.state)}))
         elif args.action == "submit":
-            print(json.dumps({"sha256": enqueue(db, args.state, args.path, "explicit_operator")}))
+            print(
+                json.dumps(
+                    {"sha256": enqueue(db, args.state, args.path, "explicit_operator")}
+                )
+            )
         elif args.action == "reslice":
             with db:
-                row = db.execute("SELECT * FROM jobs WHERE sha=?", (args.sha,)).fetchone()
+                row = db.execute(
+                    "SELECT * FROM jobs WHERE sha=?", (args.sha,)
+                ).fetchone()
                 if (
                     not row
                     or Path(row["name"]).suffix.lower() not in MESH
@@ -326,12 +518,22 @@ def main():
                     )
                 ):
                     raise SystemExit("No completed or failed mesh job with that SHA")
+                candidates = [
+                    dict(candidate)
+                    for candidate in db.execute(
+                        "SELECT * FROM job_candidates WHERE sha=?", (args.sha,)
+                    )
+                ]
                 db.execute(
                     "INSERT INTO slice_history VALUES(?,?,?,?,?,?)",
                     (
                         args.sha,
                         time.time(),
-                        row["manifest"],
+                        json.dumps(
+                            {"manifest": row["manifest"], "candidates": candidates}
+                        )
+                        if candidates
+                        else row["manifest"],
                         row["output"],
                         row["source_receipt"],
                         row["slice_receipt"],
@@ -339,9 +541,11 @@ def main():
                 )
                 db.execute(
                     "UPDATE jobs SET state='queued',attempts=0,next_attempt=0,error=NULL,"
-                    "manifest=NULL,output=NULL,source_receipt=NULL,slice_receipt=NULL WHERE sha=?",
+                    "pipeline_version=2,manifest=NULL,output=NULL,source_receipt=NULL,"
+                    "slice_receipt=NULL WHERE sha=?",
                     (args.sha,),
                 )
+                db.execute("DELETE FROM job_candidates WHERE sha=?", (args.sha,))
         elif args.action == "retry":
             with db:
                 changed = db.execute(
@@ -364,7 +568,9 @@ def main():
                     "FROM jobs ORDER BY created DESC LIMIT 50"
                 )
             ]
-            held = db.execute("SELECT count(*) FROM observations WHERE status='held'").fetchone()[0]
+            held = db.execute(
+                "SELECT count(*) FROM observations WHERE status='held'"
+            ).fetchone()[0]
             print(json.dumps({"jobs": jobs, "held_downloads": held}, indent=2))
 
 

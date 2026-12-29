@@ -24,11 +24,20 @@ FILES = (
     "toolpath.py",
     "delivery.py",
     "keychain.py",
+    "support_analysis.py",
 )
 
 
+def worker_source(name):
+    if name == "support_analysis.py":
+        return HERE.parent / "mks-wifi/src/mks_wifi_bridge/support_analysis.py"
+    return HERE / name
+
+
 def launchctl(*args, check=True):
-    return subprocess.run(["/bin/launchctl", *args], capture_output=True, text=True, check=check)
+    return subprocess.run(
+        ["/bin/launchctl", *args], capture_output=True, text=True, check=check
+    )
 
 
 def main():
@@ -50,19 +59,20 @@ def main():
         if not PLIST.exists() or not (STATE / "config.json").exists():
             raise SystemExit("No managed gateway installation to update")
         prior = plistlib.loads(PLIST.read_bytes())
-        if prior.get("Label") != LABEL or str(STATE / "app/gateway.py") not in prior.get(
-            "ProgramArguments", []
-        ):
+        if prior.get("Label") != LABEL or str(
+            STATE / "app/gateway.py"
+        ) not in prior.get("ProgramArguments", []):
             raise SystemExit("Existing LaunchAgent is not the managed gateway")
         launchctl("bootout", domain + "/" + LABEL, check=False)
         app = STATE / "app"
         previous = {
-            name: (app / name).read_bytes() if (app / name).exists() else None for name in FILES
+            name: (app / name).read_bytes() if (app / name).exists() else None
+            for name in FILES
         }
         try:
             for name in FILES:
                 temp = app / (name + ".new")
-                temp.write_bytes((HERE / name).read_bytes())
+                temp.write_bytes(worker_source(name).read_bytes())
                 temp.replace(app / name)
             launchctl("bootstrap", domain, str(PLIST))
         except Exception:
@@ -79,19 +89,21 @@ def main():
         if not PLIST.exists() or not (STATE / "config.json").exists():
             raise SystemExit("No managed gateway installation to repair")
         prior = plistlib.loads(PLIST.read_bytes())
-        if prior.get("Label") != LABEL or str(STATE / "app/gateway.py") not in prior.get(
-            "ProgramArguments", []
-        ):
+        if prior.get("Label") != LABEL or str(
+            STATE / "app/gateway.py"
+        ) not in prior.get("ProgramArguments", []):
             raise SystemExit("Existing LaunchAgent is not the managed gateway")
         for label in (LABEL, WATCH_LABEL):
             launchctl("bootout", domain + "/" + label, check=False)
     elif PLIST.exists() or WATCH_PLIST.exists() or STATE.exists():
-        raise SystemExit("Gateway state already exists; preserve and review it before installation")
+        raise SystemExit(
+            "Gateway state already exists; preserve and review it before installation"
+        )
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     app = STATE / "app"
     app.mkdir(mode=0o700, exist_ok=True)
     for name in FILES:
-        shutil.copyfile(HERE / name, app / name)
+        shutil.copyfile(worker_source(name), app / name)
     shared = HERE.parent / "lilbitdrop/ingestion_client.py"
     shutil.copyfile(shared, app / "ingestion_client.py")
     if not (STATE / "config.json").exists():
@@ -162,7 +174,10 @@ def main():
     }
     for path, value in ((PLIST, config), (WATCH_PLIST, watch_config)):
         if path.exists():
-            if not args.repair or plistlib.loads(path.read_bytes()).get("Label") != value["Label"]:
+            if (
+                not args.repair
+                or plistlib.loads(path.read_bytes()).get("Label") != value["Label"]
+            ):
                 raise SystemExit("Unexpected LaunchAgent at " + str(path))
             path.write_bytes(plistlib.dumps(value))
         else:

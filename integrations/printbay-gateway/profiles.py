@@ -13,7 +13,7 @@ NAMES = {
 
 # Versioned overrides use Orca 2.5's installed process schema. Everything else
 # is inherited from the operator's existing Neptune process.
-PROCESS_VERSION = "1"
+PROCESS_VERSION = "2"
 PROCESS_PROFILES = {
     "Print Bay Standard": {},
     "Print Bay AutoSupport": {
@@ -28,6 +28,21 @@ PROCESS_PROFILES = {
         "support_interface_spacing": "0.25",
         "support_object_xy_distance": "0.35",
     },
+}
+PROCESS_PROFILES["Print Bay Standard"] = {"enable_support": "0"}
+PROCESS_PROFILES["Print Bay Tree"] = {
+    **PROCESS_PROFILES["Print Bay AutoSupport"],
+    "support_critical_regions_only": "0",
+    "support_remove_small_overhang": "1",
+    "support_interface_bottom_layers": "2",
+}
+PROCESS_PROFILES["Print Bay Normal Snug"] = {
+    **PROCESS_PROFILES["Print Bay AutoSupport"],
+    "support_type": "normal(auto)",
+    "support_style": "snug",
+    "support_critical_regions_only": "0",
+    "support_remove_small_overhang": "1",
+    "support_interface_bottom_layers": "2",
 }
 DIAGNOSTIC_PROFILES = {
     "Print Bay NormalSupport": {
@@ -97,16 +112,13 @@ def resolve(root=ROOT, names=NAMES, process_profile="Print Bay Standard"):
                     raise ValueError(
                         "Print Bay profile must inherit the configured Neptune process"
                     )
-                overrides = {
-                    k: installed[k]
-                    for k in PROCESS_PROFILES["Print Bay AutoSupport"]
-                    if k in installed
-                }
+                overrides = {k: installed[k] for k in overrides if k in installed}
             merged.update(overrides)
             merged["name"] = process_profile
         result[kind] = {
             "name": process_profile if kind == "process" else name,
-            "chain": ([process_profile] if kind == "process" else []) + [n for n, _ in chain],
+            "chain": ([process_profile] if kind == "process" else [])
+            + [n for n, _ in chain],
             "settings": merged,
         }
     return result
@@ -139,7 +151,9 @@ def install_process_profiles(root=ROOT):
         encoded = json.dumps(data, indent=2) + "\n"
         if path.exists():
             if json.loads(path.read_text()) != data:
-                raise ValueError("Existing Orca profile differs; preserve and review: " + name)
+                raise ValueError(
+                    "Existing Orca profile differs; preserve and review: " + name
+                )
         else:
             with path.open("x") as out:
                 out.write(encoded)

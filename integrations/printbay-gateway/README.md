@@ -106,6 +106,58 @@ reports an actionable retry response.
 
 ## Support qualification and toolpath inspection
 
+### Independent candidates and recovery
+
+Pipeline v2 attempts Standard (supports off), Tree and Normal Snug independently.
+A fatal Standard slice does not prevent the other attempts. Each result is
+persisted before delivery; deterministic failures are not retried automatically.
+The worker recovers legacy empty-layer failures without a source receipt once
+on startup. Successful jobs and existing archive objects are left intact.
+Network delivery retries use the saved candidate receipts. An explicit
+reslice retains the previous candidate records and files.
+
+The worker reads effective settings from the generated G-code. Support-enabled
+candidates require build-plate-only off, critical-only off, small-overhang
+filtering on, 0.20 mm top/bottom clearance, 0.35 mm XY clearance and two
+interface layers. These are isolated Print Bay settings; they do not change
+the operator's existing printer, filament or process presets. The slicer may
+still omit support where geometry or filtering prevents it. Minimum printable
+support feature size is not exposed as a separate setting in the inspected
+Orca 2.5 output; wall minimum feature size is not a support setting.
+
+The gallery shows each successful candidate, failed alternatives, applied
+settings and warnings. Inspect support layers opens a per-layer report and
+selects the corresponding single-layer view. The report measures positive XY
+extrusion using the declared filament diameter and projects nearby model
+and support footprints on a 0.25 mm grid. These are possible contact regions,
+not proof of connectivity, adhesion or removability. The bounded report marks
+coverage unverified if its sampling budget is exceeded. No candidate gains
+print authority from this analysis.
+
+December 28 recovery qualification, Orca 2.5.0-rc: the latest AirDrop
+(`Components-Plate.stl`) was admitted by the intake helper but the legacy
+worker stopped at Standard's empty-layer error (5.2–5.8 mm). An isolated
+run produced Tree only: 37 support layers, Z 0.2–7.4 mm, four interface
+layers and 702.8527 mm³; no projected model-origin or underside contacts
+were detected. Standard and Snug both failed with the empty-layer error.
+The source contains multiple upright components; no automatic rotation was
+applied. This is not a print-ready qualification.
+
+The separate roof/floor cavity control produced zero Standard support,
+29 Tree support layers and 17 Snug layers. Snug had one projected
+model-origin candidate and one underside candidate; Tree had an underside
+candidate but no projected model origin. The control has a much larger
+cavity than the ZBF6 gap. A 0.40 mm gap with 0.20 mm clearance on each side
+leaves no nominal thickness for support extrusion; do not reduce clearances
+without reviewing the risk of fusing the bodies.
+
+Deploy the Observatory candidate first so it accepts v2 provenance, then
+update the managed Mac worker with `install.py --update-worker`. This
+preserves the intake helper, queue, credentials and archived jobs. Use the
+existing guarded release supervisor and retain its rollback image and backup.
+After recovery, qualify a fresh native AirDrop without manually submitting,
+slicing or inserting a queue row. Physical printing remains a separate action.
+
 A vanished floating-region warning is not evidence that support was deposited.
 The worker counts positive XY extrusion moves by Orca feature annotation and
 cross-checks the support volume from Orca's `--export-statistics` output.
