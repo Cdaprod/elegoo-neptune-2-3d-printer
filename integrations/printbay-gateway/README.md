@@ -158,6 +158,32 @@ existing guarded release supervisor and retain its rollback image and backup.
 After recovery, qualify a fresh native AirDrop without manually submitting,
 slicing or inserting a queue row. Physical printing remains a separate action.
 
+### Pipeline v2 live qualification
+
+The guarded Observatory deployment of `dcdcde3` passed backup, rollback
+image, candidate import, Compose, health and idle USB checks. Updating the
+user worker recovered the previously admitted source automatically; its Tree
+artifact linked to the canonical source and appeared in the 1280×400 gallery.
+Standard and Snug failed rather than producing executable output.
+
+A subsequent operator AirDrop was admitted with `macos_quarantine_sharingd`
+provenance. Source SHA-256:
+`5055f967897374e0ec2f2b52102d646a2775e9976aad6602c05d89fdd6bceabf`.
+Without manual queue insertion or slicing, Tree produced G-code SHA-256
+`c591d61a500d0e8193db396b7313cf9d25afaa192c4cabadbf35a6f12729bf5b`,
+which received a linked archive receipt and appeared in the gallery.
+It reported 37 support layers, Z 0.2–7.4 mm, 4 interface layers,
+341.1387 mm³ support, 16m 51s and 1.11 g estimated filament.
+No projected model origins or underside contacts were detected. Standard
+and Snug failed on empty layers. The job remains review required.
+The archive receipts reported no printing or printer command.
+
+Thirty resource samples during preparation and recovery showed Pi available
+memory of 2230–2567 MiB and 153 MiB swap in use. The Mac had substantial
+pre-existing swap usage; these samples do not establish its cause. The
+touchscreen check exercised the gallery, candidate details and support layer
+selection through the authenticated kiosk browser.
+
 A vanished floating-region warning is not evidence that support was deposited.
 The worker counts positive XY extrusion moves by Orca feature annotation and
 cross-checks the support volume from Orca's `--export-statistics` output.

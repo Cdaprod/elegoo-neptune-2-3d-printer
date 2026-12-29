@@ -258,6 +258,10 @@
      };
      label.append(select);gatewayDetail.append(label);
     }
+    const sourceButton=document.createElement('button');sourceButton.type='button';
+    sourceButton.textContent='Inspect source · '+job.source.filename;
+    sourceButton.onclick=()=>openInspector(gatewayFile(job,job.source,choices,file.gateway_candidate_selected),'archive');
+    gatewayDetail.append(sourceButton);
     line('Print Bay',job.state==='archived_review_required'?'Archived · slicing warning requires review':'Archived · operator review required');
     if(job.qualification){
      const q=job.qualification;
