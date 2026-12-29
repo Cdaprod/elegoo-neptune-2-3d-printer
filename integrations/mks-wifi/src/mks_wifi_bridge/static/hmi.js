@@ -263,6 +263,11 @@
     sourceButton.onclick=()=>openInspector(gatewayFile(job,job.source,choices,file.gateway_candidate_selected),'archive');
     gatewayDetail.append(sourceButton);
     line('Print Bay',job.state==='archived_review_required'?'Archived · slicing warning requires review':'Archived · operator review required');
+    if(job.qualification_audit?.status==='incorrectly_classified'){
+     const audit=job.qualification_audit;
+     line('Stale derivative','Requested '+audit.requested_height+' mm Arachne · actual '+
+       audit.observed.layer_height+' mm '+audit.observed.wall_generator+' · regenerate before use');
+    }
     if(job.qualification){
      const q=job.qualification;
      line('Candidate',q.candidate+' · '+q.layers+' support layers · '+q.interface_layers+' interface layers');
@@ -367,6 +372,7 @@
    if(!hasGeometry(file,source)){text('inspector-status',file.bytes_available?'Original archived · no interactive preview':'Metadata only · no reconstructed model');text('inspector-details',file.bytes_available?'Unsliced source or archived artifact · slice in OrcaSlicer before printing':'Directory or history observation · original bytes not acquired');}
    const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
    $("print-again").hidden=!executableFile||!!file.source_project_sha||
+     file.gateway_job?.qualification_audit?.status==='incorrectly_classified'||
      ((file.gateway_candidates?.length||0)>1&&!file.gateway_candidate_selected);
    $("print-again").textContent="Send to Print Bay";
    const packageSha=file.source_project_sha||file.metadata?.source_3mf||

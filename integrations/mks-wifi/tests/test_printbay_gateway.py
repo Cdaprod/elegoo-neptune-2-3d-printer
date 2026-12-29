@@ -533,6 +533,8 @@ def test_gateway_qualification_roundtrip(monkeypatch):
         "surface": {"status": "forward_relief_candidate", "offset_mm": 0.18},
     }
     assert decode(delivery.slice_uri(manifest), "b" * 64) == manifest
+    qualification["precision"]["version"] = "4"
+    assert decode(delivery.slice_uri(manifest), "b" * 64) == manifest
     qualification["precision"]["contact"]["near_interface"] = 4
     with pytest.raises(ValueError, match="qualification"):
         decode(delivery.slice_uri(manifest), "b" * 64)
@@ -606,3 +608,66 @@ def test_independent_candidates_recover_empty_layer_failure(tmp_path, monkeypatc
     assert db.execute("SELECT count(*) FROM job_candidates").fetchone()[0] == 3
     assert not gateway.work_one(db, tmp_path / "state")
     db.close()
+
+
+def test_precision_reconciliation_preserves_history_and_runs_once(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    gateway = importlib.import_module("gateway")
+    source = tmp_path / "coupon.stl"
+    source.write_bytes(b"solid coupon\nendsolid coupon\n")
+    state = tmp_path / "state"
+    db = gateway.database(state)
+    sha = gateway.enqueue(db, state, source, "explicit_operator", "precision-labels", "0.08")
+    output = state / "jobs" / sha / "old.gcode"
+    output.write_text("; layer_height = 0.2\n; wall_generator = classic\nG1 X1 E1\n")
+    manifest = json.dumps({"gcode_sha256": hashlib.sha256(output.read_bytes()).hexdigest()})
+    with db:
+        db.execute("UPDATE jobs SET state='archived_review_required' WHERE sha=?", (sha,))
+        db.execute(
+            "INSERT INTO job_candidates(sha,name,state,filename,manifest) VALUES(?,?,?,?,?)",
+            (sha, "standard", "sliced", output.name, manifest),
+        )
+    assert gateway.reconcile_precision(db, state)
+    assert output.exists()
+    assert db.execute("SELECT state FROM jobs WHERE sha=?", (sha,)).fetchone()[0] == "queued_v3"
+    assert db.execute("SELECT count(*) FROM slice_history WHERE sha=?", (sha,)).fetchone()[0] == 1
+    with db:
+        db.execute("UPDATE jobs SET state='archived_review_required' WHERE sha=?", (sha,))
+        db.execute(
+            "INSERT INTO job_candidates(sha,name,state,filename,manifest) VALUES(?,?,?,?,?)",
+            (sha, "standard", "sliced", output.name, manifest),
+        )
+    assert not gateway.reconcile_precision(db, state)
+    db.close()
+
+
+@pytest.mark.parametrize(
+    "status,permanent", [(422, True), (401, True), (408, False), (429, False), (503, False)]
+)
+def test_delivery_rejection_classification(tmp_path, monkeypatch, status, permanent):
+    root = Path(__file__).parents[3] / "integrations/printbay-gateway"
+    monkeypatch.syspath_prepend(str(root))
+    delivery = importlib.import_module("delivery")
+    path = tmp_path / "test.gcode"
+    path.write_text("G1 X1 E1\n")
+    monkeypatch.setattr(delivery.keychain, "get", lambda: "test")
+    def reject(*args, **kwargs):
+        raise ValueError(f"Canonical ingestion rejected transfer (HTTP {status})")
+    monkeypatch.setattr(delivery, "forward", reject)
+    with pytest.raises(ValueError) as error:
+        delivery.send(path, "test")
+    assert isinstance(error.value, delivery.PermanentDeliveryError) == permanent
+
+
+def test_historical_slice_audit_uses_embedded_settings(tmp_path, monkeypatch):
+    root = Path(__file__).parents[3]
+    monkeypatch.syspath_prepend(str(root / "scripts"))
+    audit = importlib.import_module("audit_printbay_slices")
+    code = tmp_path / "part.gcode"
+    code.write_text("; layer_height = 0.2\n; wall_generator = classic\nG1 X1 E1\n")
+    assert audit.assess(code, "0.08", "arachne")["status"] == "incorrectly_classified"
+    code.write_text("; layer_height = 0.08\n; wall_generator = arachne\n")
+    assert audit.assess(code, "0.08", "arachne")["status"] == "matches_requested"
+    code.write_text("G1 X1 E1\n")
+    assert audit.assess(code, "0.08", "arachne")["status"] == "unverified"

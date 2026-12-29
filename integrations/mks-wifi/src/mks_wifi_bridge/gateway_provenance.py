@@ -150,7 +150,7 @@ def decode(uri, executable):
             )
             return (
                 value["family"] == "precision-labels"
-                and value["version"] == "3"
+                and value["version"] in ("3", "4")
                 and value["lettering"] == "review_required"
                 and valid_contact
                 and valid_surface
@@ -416,6 +416,9 @@ def jobs(archive, query="", limit=100):
                 claim = decode(row["source_uri"], row["sha256"])
                 if claim not in json.loads(row["metadata"]).get("gateway_slice_claims", []):
                     continue
+                audit = json.loads(row["metadata"]).get("manufacturing_qualification_audit")
+                if audit and audit.get("source_sha256") != claim["source_sha256"]:
+                    audit = None
                 if query.casefold() not in claim["original_filename"].casefold():
                     continue
                 source = db.execute(
@@ -471,7 +474,10 @@ def jobs(archive, query="", limit=100):
                         "warnings": claim.get("warnings", []),
                         "support": claim.get("support"),
                         "qualification": claim.get("qualification"),
-                        "state": "archived_review_required"
+                        "qualification_audit": audit,
+                        "state": "stale_incorrectly_classified"
+                        if audit and audit.get("status") == "incorrectly_classified"
+                        else "archived_review_required"
                         if warnings_for_metadata({"gateway_slice_claims": [claim]})
                         else "archived_for_review",
                     }

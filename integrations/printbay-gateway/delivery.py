@@ -4,6 +4,7 @@ import base64
 import hashlib
 import http.client
 import json
+import re
 import sys
 import zlib
 from pathlib import Path
@@ -13,9 +14,13 @@ import keychain
 HERE = Path(__file__).resolve().parent
 SHARED = HERE if (HERE / "ingestion_client.py").exists() else HERE.parent / "lilbitdrop"
 sys.path.insert(0, str(SHARED))
-from ingestion_client import forward
+from ingestion_client import forward  # noqa: E402 - shared client lives beside the gateway
 
 PORT = 18000
+
+
+class PermanentDeliveryError(ValueError):
+    """A rejected archive request needs a contract correction, not a retry."""
 KINDS = {
     ".stl": "manufacturing_geometry",
     ".obj": "manufacturing_geometry",
@@ -63,18 +68,24 @@ def capabilities():
 
 def send(path, source_uri):
     sha = digest(path)
-    return forward(
-        path,
-        path.name,
-        KINDS[path.suffix.lower()],
-        sha,
-        path.stat().st_size,
-        "gateway",
-        keychain.get(),
-        PORT,
-        provider="filesystem_watcher",
-        source_uri=source_uri,
-    )
+    try:
+        return forward(
+            path,
+            path.name,
+            KINDS[path.suffix.lower()],
+            sha,
+            path.stat().st_size,
+            "gateway",
+            keychain.get(),
+            PORT,
+            provider="filesystem_watcher",
+            source_uri=source_uri,
+        )
+    except ValueError as error:
+        status = re.fullmatch(r"Canonical ingestion rejected transfer \(HTTP (\d{3})\)", str(error))
+        if status and 400 <= int(status[1]) < 500 and int(status[1]) not in (408, 429):
+            raise PermanentDeliveryError(str(error)) from error
+        raise
 
 
 def slice_uri(manifest):

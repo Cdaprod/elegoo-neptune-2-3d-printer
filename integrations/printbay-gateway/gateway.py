@@ -16,7 +16,14 @@ from pathlib import Path
 
 import delivery
 import keychain
-from slicer import ARCHIVE_ONLY, MESH, VARIANTS, slice_alternatives, slice_file
+from slicer import (
+    ARCHIVE_ONLY,
+    MESH,
+    VARIANTS,
+    applied_support_settings,
+    slice_alternatives,
+    slice_file,
+)
 
 STATE = Path.home() / "Library/Application Support/Print Bay Gateway"
 MAX_BYTES = 50 * 1024**2
@@ -145,7 +152,8 @@ def enqueue(db, root, path, origin, family=None, height=None):
             now = time.time()
             family = family or route_family(root, identity, path.name)
             db.execute(
-                "INSERT INTO jobs(sha,name,original_name,origin,state,created,updated,pipeline_version,family,precision_height) "
+                "INSERT INTO jobs(sha,name,original_name,origin,state,created,updated,"
+                "pipeline_version,family,precision_height) "
                 "VALUES(?,?,?,?,?,?,?,3,?,?)",
                 (
                     identity,
@@ -464,7 +472,7 @@ def work_one(db, root):
         process(db, root, row)
     except Exception as error:  # noqa: BLE001 - persist failures so launchd can continue
         attempts = row["attempts"] + 1
-        permanent = isinstance(error, SliceFailure)
+        permanent = isinstance(error, (SliceFailure, delivery.PermanentDeliveryError))
         update(
             db,
             row["sha"],
@@ -474,6 +482,115 @@ def work_one(db, root):
             error=type(error).__name__ + ": " + str(error)[:300],
         )
     return True
+
+
+def queue_reslice(db, root, row, family=None):
+    """Retain receipts and outputs before requeuing through the normal worker."""
+    sha = row["sha"]
+    candidates = [
+        dict(candidate)
+        for candidate in db.execute("SELECT * FROM job_candidates WHERE sha=?", (sha,))
+    ]
+    db.execute(
+        "INSERT INTO slice_history VALUES(?,?,?,?,?,?)",
+        (
+            sha,
+            time.time(),
+            json.dumps({"manifest": row["manifest"], "candidates": candidates})
+            if candidates
+            else row["manifest"],
+            row["output"],
+            row["source_receipt"],
+            row["slice_receipt"],
+        ),
+    )
+    db.execute(
+        "UPDATE jobs SET state='queued_v3',attempts=0,next_attempt=0,error=NULL,"
+        "pipeline_version=3,manifest=NULL,output=NULL,source_receipt=NULL,"
+        "slice_receipt=NULL,updated=? WHERE sha=?",
+        (time.time(), sha),
+    )
+    if family:
+        db.execute("UPDATE jobs SET family=? WHERE sha=?", (family, sha))
+        if family == "precision-labels":
+            db.execute(
+                "UPDATE jobs SET precision_height=? WHERE sha=?", (precision_height(root), sha)
+            )
+    db.execute("DELETE FROM job_candidates WHERE sha=?", (sha,))
+
+
+def reconcile_precision(db, root):
+    """Requeue at most one explicitly requested precision job per pass.
+
+    The embedded settings, not preset names, establish the mismatch. A durable
+    event prevents repeated regeneration of the same intent after a failure.
+    """
+    for row in db.execute(
+        "SELECT * FROM jobs WHERE family='precision-labels' AND state IN "
+        "('archived_review_required','archived_pending_gallery','ready_to_print') "
+        "AND NOT EXISTS (SELECT 1 FROM job_events e WHERE e.sha=jobs.sha AND "
+        "e.event='precision_reconcile_checked_v1:' || jobs.precision_height) "
+        "ORDER BY updated LIMIT 10"
+    ).fetchall():
+        sha = row["sha"]
+        marker = "precision_reconcile_v1:" + row["precision_height"]
+        checked = "precision_reconcile_checked_v1:" + row["precision_height"]
+        if db.execute(
+            "SELECT 1 FROM job_events WHERE sha=? AND event=?", (sha, marker)
+        ).fetchone():
+            with db:
+                db.execute("INSERT INTO job_events VALUES(?,?,?)", (sha, time.time(), checked))
+            continue
+        folder = root / "jobs" / sha
+        source = folder / row["name"]
+        if not source.is_file() or delivery.digest(source) != sha:
+            with db:
+                db.execute("INSERT INTO job_events VALUES(?,?,?)", (sha, time.time(), checked))
+                db.execute(
+                    "INSERT INTO job_events VALUES(?,?,?)",
+                    (sha, time.time(), "precision_reconcile_source_unverified"),
+                )
+            continue
+        candidates = db.execute(
+            "SELECT * FROM job_candidates WHERE sha=?", (sha,)
+        ).fetchall()
+        if not candidates:
+            # Legacy single-output jobs have no authoritative variant records.
+            # Leave them for explicit review rather than infer their intent.
+            with db:
+                db.execute("INSERT INTO job_events VALUES(?,?,?)", (sha, time.time(), checked))
+                db.execute(
+                    "INSERT INTO job_events VALUES(?,?,?)",
+                    (sha, time.time(), "precision_reconcile_legacy_review_required"),
+                )
+            continue
+        stale = len(candidates) < len(VARIANTS)
+        for candidate in candidates:
+            if candidate["state"] != "sliced" or not candidate["filename"]:
+                continue
+            path = folder / candidate["filename"]
+            manifest = json.loads(candidate["manifest"] or "{}")
+            if not path.is_file() or delivery.digest(path) != manifest.get("gcode_sha256"):
+                stale = True
+                break
+            settings = applied_support_settings(path, precision=True)
+            try:
+                height_ok = float(settings.get("layer_height")) == float(row["precision_height"])
+            except (ValueError, TypeError):
+                height_ok = False
+            if not height_ok or settings.get("wall_generator", "").lower() != "arachne":
+                stale = True
+                break
+        if not stale:
+            with db:
+                db.execute("INSERT INTO job_events VALUES(?,?,?)", (sha, time.time(), checked))
+            continue
+        with db:
+            queue_reslice(db, root, row)
+            db.execute("INSERT INTO job_events VALUES(?,?,?)", (sha, time.time(), marker))
+            db.execute("INSERT INTO job_events VALUES(?,?,?)", (sha, time.time(), checked))
+        return True
+    return False
 
 
 def run(root):
@@ -499,7 +616,16 @@ def run(root):
                 | select.KQ_NOTE_DELETE,
             )
             kq.control([event], 0, 0)
+            next_reconciliation = 0
             while True:
+                if time.monotonic() >= next_reconciliation:
+                    try:
+                        reconcile_precision(db, root)
+                    except (OSError, ValueError, sqlite3.Error):
+                        # A damaged historical record must not stop new intake.
+                        print("Precision reconciliation unavailable; review gateway state",
+                              flush=True)
+                    next_reconciliation = time.monotonic() + 60
                 for packet in intake.iterdir():
                     if (
                         packet.name.startswith(".")
@@ -563,7 +689,9 @@ def main():
         elif args.action == "submit":
             print(
                 json.dumps(
-                    {"sha256": enqueue(db, args.state, args.path, "explicit_operator", args.family, args.height)}
+                    {"sha256": enqueue(
+                        db, args.state, args.path, "explicit_operator", args.family, args.height
+                    )}
                 )
             )
         elif args.action == "reslice":
@@ -583,43 +711,7 @@ def main():
                     )
                 ):
                     raise SystemExit("No completed or failed mesh job with that SHA")
-                candidates = [
-                    dict(candidate)
-                    for candidate in db.execute(
-                        "SELECT * FROM job_candidates WHERE sha=?", (args.sha,)
-                    )
-                ]
-                db.execute(
-                    "INSERT INTO slice_history VALUES(?,?,?,?,?,?)",
-                    (
-                        args.sha,
-                        time.time(),
-                        json.dumps(
-                            {"manifest": row["manifest"], "candidates": candidates}
-                        )
-                        if candidates
-                        else row["manifest"],
-                        row["output"],
-                        row["source_receipt"],
-                        row["slice_receipt"],
-                    ),
-                )
-                db.execute(
-                    "UPDATE jobs SET state='queued_v3',attempts=0,next_attempt=0,error=NULL,"
-                    "pipeline_version=3,manifest=NULL,output=NULL,source_receipt=NULL,"
-                    "slice_receipt=NULL WHERE sha=?",
-                    (args.sha,),
-                )
-                if args.family:
-                    db.execute(
-                        "UPDATE jobs SET family=? WHERE sha=?", (args.family, args.sha)
-                    )
-                    if args.family == "precision-labels":
-                        db.execute(
-                            "UPDATE jobs SET precision_height=? WHERE sha=?",
-                            (precision_height(args.state), args.sha),
-                        )
-                db.execute("DELETE FROM job_candidates WHERE sha=?", (args.sha,))
+                queue_reslice(db, args.state, row, args.family)
         elif args.action == "retry":
             with db:
                 changed = db.execute(

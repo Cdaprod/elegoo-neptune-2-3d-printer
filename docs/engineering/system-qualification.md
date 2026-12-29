@@ -1,5 +1,47 @@
 # Manufacturing system qualification
 
+## Precision contract recovery
+
+Candidate `e1b8bda` was deployed through the guarded supervisor. The Observatory
+image reported healthy and the read-only USB connection remained Operational.
+The managed Mac worker was updated after a private rollback snapshot of its
+configuration, application and SQLite ledger. No printer command was issued.
+
+The retained calibration request specified 0.08 mm Arachne. Its three older
+G-code files actually embedded 0.20 mm Classic. Their original bytes and
+receipts remain archived; the archive metadata now records the mismatch
+separately from the original gateway claim. The audit script verifies the
+source association and each archived SHA before annotating:
+`scripts/audit_printbay_slices.py`. Its default mode is read only.
+
+Live slicing produced 0.08 mm Arachne alternatives for both the calibration STL
+and the independently submitted 3MF. Delivery exposed a contract defect:
+the deployed validator accepted precision version 3 only, while the gateway
+sent version 4. HTTP 422 prevented linking. The follow-up accepts both versions,
+shows the historical classification in the gallery, and treats nontransient
+HTTP rejections as terminal. Its deployment and successful live delivery require
+separate verification. The 3MF submission is a new ingestion exercise, not a
+fresh iPhone AirDrop.
+
+The gateway can reconcile explicitly requested precision jobs from their
+embedded settings. It retains previous receipts and candidates, verifies source
+identity, limits requeueing to one job per pass and records a durable attempt
+marker. Jobs without authoritative intent or source bytes require review.
+The archive preview reconciler remains bounded; STEP and FCStd native surface
+rendering and automatic reprocessing of historical 3MF projects are not
+implemented. Do not infer missing source relationships from filenames.
+
+### Physical measurement checklist
+
+After separate authorization for a supervised print, record source and G-code
+SHA-256, effective profile, material, nozzle and instrument resolution. Measure
+base X/Y/Z, wall thickness, slot width and ramp angle with repeated readings.
+Inspect recessed lettering depth, opening width, counters, backing and paint
+fill with magnification; compare minimum features to the actual toolpaths.
+Record first-layer distortion separately. The exploratory snap clearances in
+the v1 coupon do not match their nominal manifest values and must not be used
+as calibrated references.
+
 ## Scope and current state
 
 This is a source qualification, not a production deployment or physical print. The
