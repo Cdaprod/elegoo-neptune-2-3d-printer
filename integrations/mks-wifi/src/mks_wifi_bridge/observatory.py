@@ -1817,24 +1817,17 @@ def create_app(
                     raise ValueError(
                         "Delivery outcome unknown; inspect OctoPrint, never retry automatically"
                     ) from None
-                # Persist only a verified exact file identity. A reported upload by
-                # itself does not establish that OctoPrint retained the intended bytes.
+                # OctoPrint listings need not include hashes and plugins can process
+                # files on upload. Verify the actual download before recording it.
                 try:
                     if result.get("status") not in {"imported", "already_imported"}:
                         raise ValueError("OctoPrint file identity was not verified")
                     delivered_filename = result["filename"]
-                    listing = await printer.backend.get("/api/files/local")
-                    files = listing.get("files", [])
-                    matching = [
-                        entry
-                        for entry in files
-                        if isinstance(entry, dict) and entry.get("name") == delivered_filename
-                    ]
-                    if (
-                        len(matching) != 1
-                        or matching[0].get("hash") != hashlib.sha1(payload).hexdigest()
-                    ):
-                        raise ValueError("Delivered OctoPrint file hash is unverified")
+                    stored = await printer.backend.read_local_file(delivered_filename)
+                    await asyncio.to_thread(
+                        fabrication_archive.record_verified_delivery,
+                        stage_id, row["sha256"], delivered_filename, payload, stored,
+                    )
                 except (ValueError, KeyError, TypeError, OctoPrintError):
                     with fabrication_archive.db() as db:
                         db.execute(
@@ -1844,12 +1837,6 @@ def create_app(
                     raise ValueError(
                         "Delivery identity unverified; inspect OctoPrint, never retry automatically"
                     ) from None
-                with fabrication_archive.db() as db:
-                    db.execute(
-                        "UPDATE artifact_stages SET status='delivered_octoprint_local',"
-                        "delivered_filename=? WHERE id=? AND status='delivery_in_progress'",
-                        (delivered_filename, stage_id),
-                    )
                 return {
                     **result,
                     "sha256": row["sha256"],
@@ -1859,6 +1846,47 @@ def create_app(
                     "print_started": False,
                 }
             except (OSError, ValueError, KeyError, TypeError, OctoPrintError) as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+    @app.post(
+        "/api/fabrication/staging/{stage_id}/verify-delivery",
+        dependencies=[Depends(require_control_token)],
+    )
+    async def verify_existing_delivery(stage_id: str, request: Request):
+        """Reconcile a previously uncertain upload by reading, never uploading or printing."""
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                raise HTTPException(413, "Confirmation exceeds limit")
+        try:
+            confirmation = json.loads(raw)
+        except ValueError as exc:
+            raise HTTPException(422, "Explicit verification confirmation required") from exc
+        if not re.fullmatch(r"[0-9a-f]{32}", stage_id) or confirmation != {
+            "confirmation": "VERIFY " + stage_id
+        }:
+            raise HTTPException(422, "Explicit verification confirmation required")
+        if not app.state.hmi_import_enabled or not octoprint_mode or printer.backend is None:
+            raise HTTPException(423, "OctoPrint delivery verification is unavailable")
+        async with printer.io_lock:
+            try:
+                with fabrication_archive.db() as db:
+                    row = db.execute(
+                        "SELECT sha256,status FROM artifact_stages WHERE id=?", (stage_id,)
+                    ).fetchone()
+                if row is None or row["status"] != "delivery_unknown":
+                    raise ValueError("Stage has no uncertain delivery to verify")
+                path = await asyncio.to_thread(fabrication_archive.verified, row["sha256"])
+                original = await asyncio.to_thread(path.read_bytes)
+                filename = stage_id + ".gcode"
+                stored = await printer.backend.read_local_file(filename)
+                digest = await asyncio.to_thread(
+                    fabrication_archive.record_verified_delivery,
+                    stage_id, row["sha256"], filename, original, stored,
+                )
+                return {"stage_id": stage_id, "execution_sha256": digest, "print_started": False}
+            except (OSError, ValueError, TypeError, OctoPrintError) as exc:
                 raise HTTPException(409, str(exc)) from exc
 
     @app.post(
@@ -1959,15 +1987,21 @@ def create_app(
                     raise ValueError("Older delivery lacks an exact verified OctoPrint name")
                 path = await asyncio.to_thread(fabrication_archive.verified, row["sha256"])
                 await validate_print_geometry(path, require_declared=require_declared)
-                with path.open("rb") as stream:
-                    expected_sha1 = hashlib.file_digest(stream, "sha1").hexdigest()
-                listing = await printer.backend.get("/api/files/local")
-                matching = [
-                    entry
-                    for entry in listing.get("files", [])
-                    if isinstance(entry, dict) and entry.get("name") == filename
-                ]
-                if len(matching) != 1 or matching[0].get("hash") != expected_sha1:
+                with fabrication_archive.db() as db:
+                    copy = db.execute(
+                        "SELECT source_sha256,execution_sha256 FROM stage_delivery_copies "
+                        "WHERE stage_id=?", (stage_id,),
+                    ).fetchone()
+                execution_sha = row["sha256"]
+                if copy:
+                    if copy["source_sha256"] != row["sha256"]:
+                        raise ValueError("Delivery source identity changed")
+                    execution_sha = copy["execution_sha256"]
+                execution_path = await asyncio.to_thread(fabrication_archive.verified, execution_sha)
+                with execution_path.open("rb") as stream:
+                    expected = hashlib.file_digest(stream, "sha256").hexdigest()
+                stored = await printer.backend.read_local_file(filename)
+                if hashlib.sha256(stored).hexdigest() != expected:
                     raise ValueError("Exact OctoPrint file content could not be verified")
                 with fabrication_archive.db() as db:
                     unresolved = db.execute(
@@ -1993,8 +2027,9 @@ def create_app(
                         "accepted": True,
                         "print_start_requested": False,
                     }
-                execution_sha = row["sha256"]
                 if inspection and inspection["enabled"]:
+                    if execution_sha != row["sha256"]:
+                        raise ValueError("Layer inspection cannot use a transformed delivery copy")
                     try:
                         host = await printer.backend.inspection_status()
                     except (AttributeError, OctoPrintError) as exc:

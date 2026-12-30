@@ -76,6 +76,30 @@ def multipart(filename: str, data: bytes) -> tuple[str, bytes]:
     return boundary, body + f"--{boundary}--\r\n".encode()
 
 
+def verify_display_layer_copy(original: bytes, stored: bytes) -> str:
+    """Accept only exact bytes or DisplayLayerProgress's known layer messages.
+
+    All original bytes must remain unchanged. Unknown slicer markers or plugin
+    transformations fail closed. The caller must retain the stored bytes as the
+    execution artifact when this returns a transformation name.
+    """
+    if original == stored:
+        return "identity"
+    pattern = re.compile(rb"(?m)^;LAYER:([0-9]{1,8})(\r?\n)")
+    expected, count = pattern.subn(
+        lambda m: m.group(0) + b"M117 INDICATOR-Layer" + m.group(1) + m.group(2),
+        original,
+    )
+    footer = (
+        b"; BEGIN DISPLAYLAYERPROGRESS SETTINGS\n"
+        b"; DisplayLayerProgress_layerIndicatorProcessed = true\n"
+        b"; END   DISPLAYLAYERPROGRESS SETTINGS\n"
+    )
+    if count and stored == expected + footer:
+        return "display_layer_progress_1"
+    raise ValueError("OctoPrint stored bytes differ from the approved G-code")
+
+
 def upload_local_gcode(
     base_url: str, api_key: str, filename: str, data: bytes, *, opener=None
 ) -> dict:

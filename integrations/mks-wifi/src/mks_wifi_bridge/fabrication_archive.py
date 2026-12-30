@@ -85,6 +85,11 @@ class FabricationArchive:
                     stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
                     execution_sha256 TEXT NOT NULL,
                     execution_id TEXT UNIQUE);
+                CREATE TABLE IF NOT EXISTS stage_delivery_copies(
+                    stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
+                    source_sha256 TEXT NOT NULL REFERENCES fabrication_artifacts(sha256),
+                    execution_sha256 TEXT NOT NULL REFERENCES fabrication_artifacts(sha256),
+                    transformation TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS stage_reconciliations(
                     stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
                     prior_status TEXT NOT NULL, observed_at TEXT NOT NULL);
@@ -404,6 +409,43 @@ class FabricationArchive:
                                 event["source"],
                             ),
                         )
+
+    def record_verified_delivery(self, stage_id, source_sha, filename, original, stored):
+        """Preserve the exact bytes read back from OctoPrint before marking delivery."""
+        from .fabrication_ingestion import ArtifactSubmission, FabricationIngestion
+        from .octoprint_local_import import verify_display_layer_copy
+
+        if hashlib.sha256(original).hexdigest() != source_sha:
+            raise ValueError("Canonical original changed")
+        transformation = verify_display_layer_copy(original, stored)
+        digest = hashlib.sha256(stored).hexdigest()
+        if digest != source_sha:
+            submission = ArtifactSubmission(
+                f"{stage_id}-{digest[:16]}.gcode", "observatory_octoprint_execution",
+                f"neptune://stage/{stage_id}", expected_sha256=digest,
+            )
+            if FabricationIngestion(self).submit(submission, BytesIO(stored)) != digest:
+                raise ValueError("Stored execution artifact identity changed")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                "UPDATE artifact_stages SET status='delivered_octoprint_local',"
+                "delivered_filename=? WHERE id=? AND sha256=? "
+                "AND status IN ('delivery_in_progress','delivery_unknown')",
+                (filename, stage_id, source_sha),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("Stage is not awaiting delivery verification")
+            db.execute(
+                "INSERT INTO stage_delivery_copies VALUES(?,?,?,?)",
+                (stage_id, source_sha, digest, transformation),
+            )
+            if digest != source_sha:
+                db.execute(
+                    "INSERT OR IGNORE INTO artifact_relationships VALUES(?,?,'derived_from')",
+                    (digest, source_sha),
+                )
+        return digest
 
     def register_inspection_copy(self, stage_id, source_sha, original, execution, policy):
         """Archive the exact host execution stream and bind it to its source stage."""
