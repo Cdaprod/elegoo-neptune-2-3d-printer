@@ -1020,6 +1020,22 @@ def create_app(
                 "machine_state_events": [],
                 "note": f"Timeline storage unavailable: {str(exc) or type(exc).__name__}",
             }
+        # Present the original artifact name for staged OctoPrint filenames.
+        sessions = timeline_data.get("sessions") or []
+        names = {s.get("filename") for s in sessions if isinstance(s.get("filename"), str)}
+        staged_names = [n for n in names if re.fullmatch(r"[0-9a-f]{32}\.gcode", n)]
+        if staged_names:
+            with suppress(sqlite3.Error), fabrication_archive.db() as db:
+                placeholders = ",".join("?" for _ in staged_names)
+                rows = db.execute(
+                    "SELECT s.delivered_filename,a.filename FROM artifact_stages s "
+                    "JOIN fabrication_artifacts a ON a.sha256=s.sha256 "
+                    f"WHERE s.delivered_filename IN ({placeholders})", staged_names,
+                ).fetchall()
+                labels = {row[0]: row[1] for row in rows}
+                for session in sessions:
+                    if session.get("filename") in labels:
+                        session["display_filename"] = labels[session["filename"]]
         payload["timeline"] = timeline_data
         payload["print_job"] = print_job_summary(payload)
         payload["printer_backend"] = "octoprint" if octoprint_mode else "mks"

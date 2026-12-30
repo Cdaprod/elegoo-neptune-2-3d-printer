@@ -460,3 +460,14 @@ targets were zero on return to Operational. The physical first layer and finishe
 coupon require operator observation. The execution claim has the verified
 execution hash but its session association is still unlinked; do not treat the
 API completion as physical acceptance or start another print to resolve it.
+
+The operator subsequently confirmed a first line, a square and surrounding
+outline, and a cleared bed. Photos show a thin strand between the part and
+nozzle. The coupon's end code retracted along a model wipe path and presented
+the print; it contained no brush movement. The brush position and safe travel
+envelope have not been commissioned. No brush motion is enabled by this change.
+
+The follow-up adds a completion notice when a previously observed running job
+is reported completed in print history. It exits the idle display, offers a
+history link and dismisses without issuing printer commands. Historical jobs
+already present on first use do not trigger notices. Deployment remains separate.

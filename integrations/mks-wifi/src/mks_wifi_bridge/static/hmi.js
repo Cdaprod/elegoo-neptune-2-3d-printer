@@ -28,7 +28,11 @@
  let pauseNotice=null,lastPauseSnapshot=null;
  let printStatus=null,lastPrintSnapshot=null;
  import('/static/print_status_notice.js').then(({mountPrintStatus})=>{
-  printStatus=mountPrintStatus(()=>route('print-bay'));
+  printStatus=mountPrintStatus(()=>route('print-bay'),()=>{
+   route('controls');
+   selectOperation('history');
+   $('operations-frame').src='/?presentation=hmi-operations&view=history';
+  });
   if(lastPrintSnapshot)printStatus.update(lastPrintSnapshot);
  }).catch(()=>{});
  import('/static/pause_notice.js').then(({mountPauseNotice})=>{
