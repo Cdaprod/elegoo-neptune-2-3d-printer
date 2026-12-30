@@ -25,6 +25,30 @@ POINTS = ("approach", "start", "end", "exit")
 AXES = ("x", "y", "z")
 
 
+class CleaningCancelled(ValueError):
+    """Cancellation arrived before the next move was dispatched."""
+
+
+def fingerprint(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    ).hexdigest()
+
+
+def validate_segments(current, moves, limits):
+    # G1 is a straight segment. In a rectangular machine envelope, checking both
+    # ends also bounds every interpolated point; reject malformed moves explicitly.
+    for point in [current, *(move["point"] for move in moves)]:
+        if set(point) != set(AXES) or any(
+            isinstance(point[a], bool)
+            or not isinstance(point[a], (int, float))
+            or not math.isfinite(point[a])
+            or not 0 <= point[a] <= limits[a]
+            for a in AXES
+        ):
+            raise ValueError("Trajectory segment is outside the machine envelope")
+
+
 def stamp():
     return datetime.now(UTC).isoformat()
 
@@ -88,6 +112,7 @@ def trajectory(config, current, limits, clearance=False):
     add({**start, "z": safe_z}, travel, "lift")
     add({**exit_, "z": safe_z}, travel, "exit")
     add(exit_, travel, "exit")
+    validate_segments(current, moves, limits)
     return moves
 
 
@@ -212,6 +237,36 @@ class CleaningService:
             raise ValueError("OctoPrint did not report the active printer profile")
         return printer_id + ":" + profile
 
+    async def machine_fingerprint(self, pid):
+        backend = self.printer.backend
+        connection = (await backend.get("/api/connection")).get("current") or {}
+        profile_id = connection.get("printerProfile")
+        printer_id = os.getenv("NEPTUNE_CLEANING_PRINTER_ID", "").strip()
+        revision = os.getenv("NEPTUNE_CLEANING_MACHINE_REVISION", "").strip()
+        if not revision or not printer_id or not profile_id or pid != printer_id + ":" + profile_id:
+            raise ValueError("Configure a machine revision and verify the active printer identity")
+        profiles = (await backend.get("/api/printerprofiles")).get("profiles") or {}
+        profile = profiles.get(profile_id)
+        if not isinstance(profile, dict) or not profile.get("current"):
+            raise ValueError("Active OctoPrint printer profile is unavailable")
+        return fingerprint(
+            {
+                "printer_id": pid,
+                "machine_revision": revision,
+                "profile": profile,
+                "connection": {
+                    k: connection.get(k) for k in ("port", "baudrate", "printerProfile")
+                },
+                "axis_limits_mm": self.executor.axis_limits_mm,
+            }
+        )
+
+    async def require_machine(self, pid, config):
+        digest = await self.machine_fingerprint(pid)
+        if not config or config.get("machine_sha256") != digest:
+            raise ValueError("Machine configuration changed; recapture all four waypoints")
+        return digest
+
     async def idle(self, owned=False):
         p = self.printer
         if not p.backend:
@@ -320,9 +375,15 @@ class CleaningService:
                 or not command.startswith(("G1 ", "G90", "G91", "M82", "M83", "M400"))
             ):
                 raise ValueError("Cleaning command rejected")
-        await asyncio.to_thread(
-            backend._post_json_sync, "/api/printer/command", {"command": command}
-        )
+        if command.startswith("G1 ") and self.cancel.is_set():
+            raise CleaningCancelled("Cancelled before the next move")
+
+        def dispatch():
+            if command.startswith("G1 ") and self.cancel.is_set():
+                raise CleaningCancelled("Cancelled before the next move")
+            backend._post_json_sync("/api/printer/command", {"command": command})
+
+        await asyncio.to_thread(dispatch)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             await asyncio.sleep(0.25)
@@ -414,6 +475,12 @@ class CleaningService:
                 reference_status = "XYZ home acknowledged; physical reference unverified"
             except (ValueError, OctoPrintError) as exc:
                 reference_status = str(exc)
+            try:
+                if config:
+                    await self.require_machine(pid, config)
+                machine_status = "Current" if config else "Not calibrated"
+            except (ValueError, OctoPrintError) as exc:
+                machine_status = str(exc)
             return {
                 "printer_id": pid,
                 "version": version,
@@ -421,6 +488,7 @@ class CleaningService:
                 "limits": self.executor.axis_limits_mm,
                 "run": self.run if self.task and not self.task.done() else latest or self.run,
                 "reference_status": reference_status,
+                "machine_status": machine_status,
                 "query_enabled": self.query_enabled(),
                 "execution_enabled": os.getenv("NEPTUNE_NOZZLE_CLEANING_ENABLED", "false").lower()
                 == "true"
@@ -486,6 +554,7 @@ class CleaningService:
             raise ValueError("Cleaning is active")
         pid = await self.identity()
         version, prior = self.config(pid)
+        machine_sha256 = await self.machine_fingerprint(pid)
         _, _, epoch = await self.events()
         if request.version != version:
             raise ValueError("Configuration changed; reload before saving")
@@ -493,12 +562,20 @@ class CleaningService:
         if (
             request.captures
             and prior
-            and prior.get("capture_epoch") != epoch
+            and (
+                prior.get("capture_epoch") != epoch or prior.get("machine_sha256") != machine_sha256
+            )
             and set(request.captures) != set(POINTS)
         ):
             raise ValueError(
                 "Reference changed; recapture all four waypoints before changing coordinates"
             )
+        if (
+            prior
+            and prior.get("machine_sha256") != machine_sha256
+            and set(request.captures) != set(POINTS)
+        ):
+            raise ValueError("Machine configuration changed; recapture all four waypoints")
         for name, token in request.captures.items():
             sample = self.samples.get(token)
             if (
@@ -518,6 +595,7 @@ class CleaningService:
             "travel_mm_s": request.travel_mm_s,
             "temperature_c": request.temperature_c,
             "capture_epoch": epoch if request.captures else (prior or {}).get("capture_epoch"),
+            "machine_sha256": machine_sha256,
         }
         with self.db_factory() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -537,6 +615,7 @@ class CleaningService:
     async def preview(self, req):
         pid = await self.identity()
         version, config = self.config(pid)
+        machine_sha256 = await self.require_machine(pid, config)
         sample = self.samples.get(req.sample)
         if (
             version != req.version
@@ -570,6 +649,7 @@ class CleaningService:
             "modes": modes,
             "moves": moves,
             "epoch": epoch,
+            "machine_sha256": machine_sha256,
             "time": time.monotonic(),
         }
         return {
@@ -598,6 +678,7 @@ class CleaningService:
         version, config = self.config(pid)
         if not config or version != req.version:
             raise ValueError("Load the current calibration version")
+        machine_sha256 = await self.require_machine(pid, config)
         identity = (pid, version)
         preview = self.previews.pop(req.preview_token, None)
         if (
@@ -605,6 +686,7 @@ class CleaningService:
             or (preview["pid"], preview["version"], preview["clearance"])
             != (pid, version, req.clearance)
             or time.monotonic() - preview["time"] > 60
+            or preview.get("machine_sha256") != machine_sha256
         ):
             raise ValueError("Review a fresh trajectory before starting")
         if not req.clearance and self.approved_clearance != (*identity, preview["epoch"]):
@@ -623,6 +705,7 @@ class CleaningService:
             "started_at": stamp(),
             "step": 0,
             "epoch": preview["epoch"],
+            "machine_sha256": machine_sha256,
         }
         self.record_run()
         self.task = asyncio.create_task(self.execute(pid, version, config, req.clearance, preview))
@@ -635,6 +718,7 @@ class CleaningService:
                 await self.idle()
                 if await self.identity() != pid:
                     raise ValueError("Printer identity changed")
+                await self.require_machine(pid, config)
                 events, cursor, epoch = await self.events()
                 if epoch != preview["epoch"]:
                     raise ValueError("Printer connection changed; review a fresh trajectory")
@@ -671,11 +755,15 @@ class CleaningService:
                     if self.cancel.is_set():
                         break
                     await self.idle(owned=True)
+                    await self.require_machine(pid, config)
                     if self.cancel.is_set():
                         break
                     self.run["step"] = index + 1
                     self.record_run()
-                    await self.observed_command(move_command(move), timeout=300)
+                    try:
+                        await self.observed_command(move_command(move), timeout=300)
+                    except CleaningCancelled:
+                        break
                     await self.observed_command("M400", timeout=300)
                 # Restore both modes: G90/G91 may reset the extrusion mode.
                 await self.idle(owned=True)
@@ -795,9 +883,15 @@ def cleaning_router(
         ):
             raise HTTPException(409, "Confirm the completed clearance test for this run")
         pid = await respond(service.identity)
-        version, _ = service.config(pid)
+        version, config = service.config(pid)
+        machine = await respond(service.require_machine, pid, config)
         _, _, epoch = await respond(service.events)
-        if (pid, version, epoch) != (run.get("printer_id"), run.get("version"), run.get("epoch")):
+        if (pid, version, epoch, machine) != (
+            run.get("printer_id"),
+            run.get("version"),
+            run.get("epoch"),
+            run.get("machine_sha256"),
+        ):
             raise HTTPException(409, "Calibration changed since the clearance test")
         service.approved_clearance = (pid, version, epoch)
         run["awaiting_physical_confirmation"] = False
@@ -816,8 +910,14 @@ def cleaning_router(
             raise HTTPException(409, "Confirm an observed completed contact wipe")
         pid = await respond(service.identity)
         _, _, epoch = await respond(service.events)
-        version, _ = service.config(pid)
-        if (pid, version, epoch) != (run.get("printer_id"), run.get("version"), run.get("epoch")):
+        version, config = service.config(pid)
+        machine = await respond(service.require_machine, pid, config)
+        if (pid, version, epoch, machine) != (
+            run.get("printer_id"),
+            run.get("version"),
+            run.get("epoch"),
+            run.get("machine_sha256"),
+        ):
             raise HTTPException(409, "Printer reference or calibration changed")
         run["physically_qualified_at"] = stamp()
         service.record_run()
@@ -827,6 +927,7 @@ def cleaning_router(
     async def preflight(extrusion_mode: Literal["M82", "M83"]):
         pid = await respond(service.identity)
         version, config = service.config(pid)
+        machine = await respond(service.require_machine, pid, config)
         with service.db_factory() as db:
             rows = db.execute(
                 "SELECT details FROM nozzle_cleaning_runs WHERE printer_id=? "
@@ -838,6 +939,7 @@ def cleaning_router(
                 r
                 for row in rows
                 if (r := json.loads(row["details"])).get("version") == version
+                and r.get("machine_sha256") == machine
                 and r.get("physically_qualified_at")
                 and not r.get("clearance")
             ),
@@ -857,9 +959,8 @@ def cleaning_router(
             "printer_id": pid,
             "version": version,
             "qualification_run_id": receipt["id"],
-            "config_sha256": hashlib.sha256(
-                json.dumps(config, sort_keys=True).encode()
-            ).hexdigest(),
+            "machine_sha256": machine,
+            "config_sha256": fingerprint(config),
             "preconditions": "Operator must establish a trusted homed reference and be at the "
             "safe approach waypoint, "
             "with G21, G90 and the selected extrusion mode active. Verify physical clearance and "

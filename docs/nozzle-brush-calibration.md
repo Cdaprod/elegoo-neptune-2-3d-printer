@@ -11,7 +11,13 @@ trusted home and physically verify the brush, clips, cables and the entire path.
    approved deployment and rollback procedure. The Neptune Terminal plugin must
    report a current connection and reference epoch. Do not restart OctoPrint
    during a print.
-2. Set a unique `NEPTUNE_CLEANING_PRINTER_ID` for the physical printer. Confirm
+2. Set a unique `NEPTUNE_CLEANING_PRINTER_ID` for the physical printer and a
+   `NEPTUNE_CLEANING_MACHINE_REVISION` for its physical configuration. Bump the
+   revision after changing the brush, firmware settings or other hardware that
+   OctoPrint cannot report. The calibration also fingerprints the active
+   OctoPrint profile, connection settings and software axis limits. A change
+   requires recapturing all four waypoints and repeating physical qualification.
+   Confirm
    the configured axis limits against the actual machine. Enable
    `NEPTUNE_CLEANING_POSITION_QUERY_ENABLED` for explicit one-shot captures.
    No periodic position polling is enabled. Leave
@@ -51,7 +57,8 @@ explicit, acknowledged G21, positioning and extrusion mode commands in the curre
 if it cannot establish them, preview is blocked. Do not guess the modes.
 Interleaved commands, lost acknowledgments, reference changes and reconnects
 stop the operation with an unknown or failed outcome. Cancel stops after the
-current move; it is not an emergency stop. Inspect the printer and terminal
+current move; a cancellation received before dispatch prevents the next move.
+It is not an emergency stop. Inspect the printer and terminal
 before any recovery. The service does not retry motion or resume after restart.
 Keep other OctoPrint clients and automated command sources idle during a run.
 

@@ -624,6 +624,12 @@
             <button class="btn" type="button" data-clean="qualify">Qualify observed wipe</button>
             <button class="btn" type="button" data-clean="export">View qualified preflight</button></div>
           <p id="cleaning-message" role="status" aria-live="polite"></p>
+          <dialog id="clean-action-dialog" aria-labelledby="clean-action-title">
+            <h2 id="clean-action-title">Confirm cleaning action</h2>
+            <p id="clean-action-description"></p>
+            <div class="preview-actions"><button type="button" class="btn" id="clean-action-close">Go back</button>
+              <button type="button" class="btn" id="clean-action-approve">Authorize action</button></div>
+          </dialog>
         </details>
         <article class="card motion-status" id="motion-status"><div id="motion-status-text">M114 polling and one-shot queries are disabled until separately authorized. No simulated values are shown.</div><div class="preview-actions" style="margin-top:10px"><button class="btn" id="motion-query-button" type="button" disabled>One-shot M114 query · disabled</button><span class="disabled-note" id="motion-query-note">Read-only position queries require explicit server opt-in and a fresh idle state.</span></div></article>
         <div class="grid motion-axis-grid" style="margin-top:12px">

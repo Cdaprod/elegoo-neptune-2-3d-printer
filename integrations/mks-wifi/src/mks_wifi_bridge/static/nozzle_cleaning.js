@@ -21,7 +21,7 @@ if (panel) {
     const active = ['starting','running'].includes(run.status);
     $('cleaning-identity').textContent = state?.unavailable || (state?.printer_id
       ? state.printer_id+' · calibration v'+state.version+' · '+(state.execution_enabled ? 'execution enabled' : 'execution locked')+
-        ' · '+(state.reference_status || 'reference unavailable')+' · limits '+xyz(state.limits)
+        ' · '+(state.reference_status || 'reference unavailable')+' · '+(state.machine_status || '')+' · limits '+xyz(state.limits)
       : 'Printer unavailable');
     if (run.id) {
       $('cleaning-identity').textContent += ' · last run: '+run.status+
@@ -163,7 +163,19 @@ if (panel) {
     } catch (e) { message(e.message); }
     finally { busy = false; render(); }
   }
-  buttons.forEach(b => b.addEventListener('click',() => act(b.dataset.clean)));
+  const dialog = $('clean-action-dialog');
+  buttons.forEach(b => b.addEventListener('click',() => {
+    if (b.dataset.clean !== 'start') return act(b.dataset.clean);
+    $('clean-action-description').textContent = $('clean-mode').value === 'clearance'
+      ? 'Run the reviewed slow clearance traversal above the brush? Observe the printer throughout.'
+      : 'Run the reviewed brush contact wipe? Observe the printer throughout.';
+    dialog.showModal();
+  }));
+  $('clean-action-close').addEventListener('click',() => dialog.close());
+  $('clean-action-approve').addEventListener('click',() => {
+    dialog.close();
+    if (!busy && !buttons.find(b => b.dataset.clean === 'start').disabled) act('start');
+  });
   points.forEach(b => b.addEventListener('click',() => act('',b.dataset.point)));
   for (const id of ['clean-passes','clean-wipe','clean-travel','clean-temp','clean-mode'])
     $(id).addEventListener('change',invalidate);
