@@ -127,59 +127,95 @@
  const legacyPreview=(file,source)=>source==="local"
    ?"/api/printer/sdcard/local-preview?path="+encodeURIComponent(file.relative_path)
    :"/api/printer/sdcard/preview/"+encodeURIComponent(file.name);
- // Keep gallery thumbnail requests below the server's preview capacity.
- const thumbnailQueue=[], thumbnailActive=new Map(), thumbnailUrls=new Map();
+ // Keep requests below the server's preview capacity and retain decoded
+ // previews across gallery refreshes. Evict by size and least recent use.
+ const thumbnailQueue=[], thumbnailCache=new Map();
+ const thumbnailLimit=128, thumbnailByteLimit=32*1024*1024;
+ let thumbnailBytes=0;
  let thumbnailBusy=false;
+ function cachedThumbnail(url){
+  const entry=thumbnailCache.get(url);
+  if(entry){thumbnailCache.delete(url);thumbnailCache.set(url,entry);}
+  return entry;
+ }
+ function storeThumbnail(url,blob){
+  if(blob.size>thumbnailByteLimit)throw Error('Thumbnail exceeds cache budget');
+  const entry={objectUrl:URL.createObjectURL(blob),size:blob.size};
+  thumbnailCache.set(url,entry);thumbnailBytes+=entry.size;
+  while(thumbnailCache.size>thumbnailLimit||thumbnailBytes>thumbnailByteLimit){
+   const [key,old]=thumbnailCache.entries().next().value;
+   thumbnailCache.delete(key);thumbnailBytes-=old.size;
+   URL.revokeObjectURL(old.objectUrl);
+  }
+  return entry.objectUrl;
+ }
+ function enqueueThumbnail(img){
+  if(!img.isConnected||img.getAttribute('src')||img.dataset.thumbnailQueued||
+     Number(img.dataset.thumbnailRetryAt||0)>Date.now())return;
+  thumbnailObserver?.unobserve(img);
+  img.dataset.thumbnailQueued='true';
+  thumbnailQueue.push({img,url:img.dataset.thumbnailUrl});
+ }
  async function drainThumbnails(){
-  if(thumbnailBusy)return;
+  if(thumbnailBusy||state.view!=='models')return;
   thumbnailBusy=true;
   try{
    while(thumbnailQueue.length){
-    if($('model-inspector').open)break;
+    if($('model-inspector').open||state.view!=='models')break;
     const {img,url}=thumbnailQueue.shift();
+    delete img.dataset.thumbnailQueued;
     if(!img.isConnected)continue;
-    const controller=new AbortController();thumbnailActive.set(img,controller);
+    const cached=cachedThumbnail(url);
+    if(cached){img.src=cached.objectUrl;continue;}
     try{
      let response;
      for(let attempt=0;attempt<4;attempt++){
-      response=await fetch(url,{credentials:'same-origin',signal:controller.signal});
+      response=await fetch(url,{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
       if(response.status!==503||attempt===3)break;
       await new Promise(resolve=>setTimeout(resolve,600*2**attempt));
-      if(controller.signal.aborted)break;
      }
-     if(!response.ok)throw Error('Thumbnail unavailable');
+     if(!response.ok){
+      const error=Error('Thumbnail unavailable');error.status=response.status;throw error;
+     }
      const blob=await response.blob();
-     if(!img.isConnected||controller.signal.aborted)continue;
-     const objectUrl=URL.createObjectURL(blob);
-     thumbnailUrls.set(img,objectUrl);
-     const release=()=>{URL.revokeObjectURL(objectUrl);thumbnailUrls.delete(img);};
-     img.addEventListener('load',release,{once:true});
-     img.addEventListener('error',release,{once:true});
-     img.src=objectUrl;
-    }catch(error){if(!controller.signal.aborted&&img.isConnected)img.onerror?.();}
-    finally{thumbnailActive.delete(img);}
+     const objectUrl=storeThumbnail(url,blob);
+     if(img.isConnected)img.src=objectUrl;
+    }catch(error){
+     if(!img.isConnected)continue;
+     const transient=!error.status||error.status===503||error.status===429||error.status>=500;
+     const retries=Number(img.dataset.thumbnailRetries||0);
+     if(transient&&retries<3){
+      img.dataset.thumbnailRetries=String(retries+1);
+      const delay=15000*2**retries;
+      img.dataset.thumbnailRetryAt=String(Date.now()+delay);
+      setTimeout(()=>{delete img.dataset.thumbnailRetryAt;enqueueThumbnail(img);drainThumbnails();},delay);
+     }else img.onerror?.();
+    }
    }
   }finally{thumbnailBusy=false;}
  }
  const thumbnailObserver=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
   for(const entry of entries){
    if(!entry.isIntersecting)continue;
-   thumbnailObserver.unobserve(entry.target);
-   thumbnailQueue.push({img:entry.target,url:entry.target.dataset.thumbnailUrl});
+   enqueueThumbnail(entry.target);
   }
   drainThumbnails();
- },{rootMargin:'120px'});
- new MutationObserver(()=>{
-  for(const [img,controller] of thumbnailActive)if(!img.isConnected)controller.abort();
-  for(const [img,url] of thumbnailUrls)if(!img.isConnected){URL.revokeObjectURL(url);thumbnailUrls.delete(img);}
- }).observe($('models'),{childList:true,subtree:true});
+ },{rootMargin:'800px'});
  function queueThumbnail(img,url){
   img.dataset.thumbnailUrl=url;
-  if(thumbnailObserver)thumbnailObserver.observe(img);
-  else{thumbnailQueue.push({img,url});queueMicrotask(drainThumbnails);}
+  const cached=cachedThumbnail(url);
+  if(cached)img.src=cached.objectUrl;
+  else if(thumbnailObserver)thumbnailObserver.observe(img);
+  else queueMicrotask(()=>{enqueueThumbnail(img);drainThumbnails();});
+ }
+ function prefetchGallery(){
+  // Warm the first page before scrolling; the observer handles later cards.
+  const images=$('models').querySelectorAll('.model:not([hidden]) img[data-thumbnail-url]');
+  for(const img of Array.from(images).slice(0,24))enqueueThumbnail(img);
+  drainThumbnails();
  }
  function setPreviewImage(img,file,source){
-   img.loading="lazy";
+   img.loading="eager";
    img.alt="Shaded extrusion geometry for "+(file.filename||file.name);
    if(hasGeometry(file,source)) {
      img.onerror=()=>{
@@ -653,7 +689,8 @@
     if(aTime&&bTime&&aTime!==bTime)return sort==='oldest'?aTime.localeCompare(bTime):bTime.localeCompare(aTime);
     return Number(a.dataset.order)-Number(b.dataset.order);
    });
-   for(const item of sorted)host.append(item);
+   if(sorted.some((item,index)=>item!==models[index]))
+    for(const item of sorted)host.append(item);
   }
   let empty=host.querySelector('#gallery-no-match');
   if(models.length&&shown===0){
@@ -661,6 +698,7 @@
    empty.textContent='No artifacts match these filters. Change type, source or status to see more files.';
   }else empty?.remove();
   if(models.length)text('model-count',shown+' of '+models.length+' files');
+  if(state.view==='models')prefetchGallery();
  }
  window.addEventListener('hmi:filter-models',filterModels);
  for(const id of ['gallery-type','gallery-sort','gallery-source','gallery-status'])$(id).addEventListener('change',filterModels);
@@ -816,13 +854,18 @@
   await Promise.all(pending);
  }
  let recentGalleryKey='';
+ let lastGalleryRender='';
  async function loadFiles(){
   if(state.loading)return;state.loading=true;const host=$("models");const requestedProvider=$("storage-provider").value,requestedFilter=$("model-filter").value;
   try{
    const collection=$('storage-provider').value;registryPager.hidden=!registryPages[collection];registryPager.style.display=registryPages[collection]?'inline-flex':'none';$('archive-files').hidden=!!registryPages[collection];
    $('new-model').hidden=!['models','models_source','unassigned'].includes(collection);
+   if(!['printbay','models','models_source','unassigned'].includes(collection))lastGalleryRender='';
    if(collection==='printbay'){
     const result=await api('/api/printbay/jobs?'+new URLSearchParams({q:requestedFilter,limit:'200'}));
+    const renderKey=JSON.stringify([collection,requestedFilter,result]);
+    if(host.dataset.collection===collection&&lastGalleryRender===renderKey)return;
+    lastGalleryRender=renderKey;
     delete host.dataset.layout;host.replaceChildren();host.dataset.collection=collection;
     const groups=new Map();
     for(const job of result.items){
@@ -845,6 +888,9 @@
     const pagination=registryPages[collection];
     const query=new URLSearchParams({limit:'24',q:requestedFilter});if(collection==='models_source')query.set('date_basis','source_modified');if(collection==='unassigned')query.set('unassigned','true');if(pagination.before)query.set('before',pagination.before);
     const result=await api('/api/model-registry/'+(collection!=='unassigned'?'models':'artifacts')+'?'+query);
+    const renderKey=JSON.stringify([collection,requestedFilter,pagination.before,result]);
+    if(host.dataset.collection===collection&&lastGalleryRender===renderKey)return;
+    lastGalleryRender=renderKey;
     host.replaceChildren();host.dataset.collection=collection;
     registryPrevious.disabled=!pagination.previous.length;registryNext.disabled=!result.next;
     registryPrevious.onclick=()=>{pagination.before=pagination.previous.pop();loadFiles();};registryNext.onclick=()=>{pagination.previous.push(pagination.before);pagination.before=result.next;loadFiles();};

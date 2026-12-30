@@ -425,3 +425,16 @@ running entries at that sample. Integrity checks had reached 159 of 259.
 These moving counts demonstrate progress, not convergence. Continue monitoring
 the worker and review historical blockers. Fresh iPhone ingestion and physical
 calibration remain unverified.
+
+### Gallery preview refresh correction
+
+The gallery previously waited for viewport intersection before requesting
+thumbnails and rebuilt cards on each 15-second refresh. The follow-up prefetches
+the first 24 matching cards, loads later cards before they enter the viewport,
+and retains thumbnails in a bounded 128-entry / 32 MiB cache. Unchanged Print Bay
+and model registry responses retain their existing cards. Requests remain
+serial, with bounded retries for temporary failures.
+
+The candidate gallery was inspected at 1280 × 400 against read-only production
+data in a local browser. The Print Bay cards displayed geometry previews.
+Physical kiosk verification requires a separately approved deployment.
