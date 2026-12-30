@@ -144,6 +144,7 @@ def qualify(snapshot, revision):
         + tag
         + "\n    pull_policy: never\n    environment:\n"
         '      OCTOPRINT_MKS_AUTO_CONNECT: "false"\n'
+        '      OCTOPRINT_USB_AUTO_CONNECT: "false"\n'
         '      OCTOPRINT_SERIAL_LOG_ENABLED: "true"\n'
     )
     os.chmod(overlay, 0o600)
@@ -202,7 +203,7 @@ def qualify(snapshot, revision):
             "-e",
             "S6_KEEP_ENV=1",
             "-e",
-            "OCTOPRINT_USB_AUTO_CONNECT=preserve",
+            "OCTOPRINT_USB_AUTO_CONNECT=false",
             "-e",
             "OCTOPRINT_MKS_AUTO_CONNECT=false",
             "-e",

@@ -96,6 +96,7 @@ def overlay(tag, rollback_volume=None):
         "    environment:\n      OCTOPRINT_TRANSPORT: usb\n"
         '      S6_KEEP_ENV: "1"\n'
         '      OCTOPRINT_MKS_AUTO_CONNECT: "false"\n'
+        '      OCTOPRINT_USB_AUTO_CONNECT: "false"\n'
         '      OCTOPRINT_SERIAL_LOG_ENABLED: "true"\n'
     )
     if rollback_volume:
@@ -179,6 +180,7 @@ def rendered_service(args, expected_image, volume):
         or service["environment"].get("OCTOPRINT_TRANSPORT") != "usb"
         or service["environment"].get("S6_KEEP_ENV") != "1"
         or service["environment"].get("OCTOPRINT_MKS_AUTO_CONNECT") != "false"
+        or service["environment"].get("OCTOPRINT_USB_AUTO_CONNECT") != "false"
         or service["environment"].get("OCTOPRINT_SERIAL_LOG_ENABLED") != "true"
     ):
         raise ValueError("Rendered Compose service does not match the guarded plan")
