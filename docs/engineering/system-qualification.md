@@ -445,3 +445,18 @@ had the previous script loaded, so the idle gallery page was refreshed and
 returned to its previous view. The live kiosk then loaded the new script:
 11 of 11 thumbnail cards had decoded images, including 6 outside the viewport.
 OctoPrint remained running. No printer commands were sent.
+
+### Single-layer coupon execution, 2026-12-30
+
+The operator approved candidate `184cf83`. The supervisor verified the backup,
+rollback image, candidate imports, Compose configuration and idle USB before
+deployment; the new Observatory was healthy at 17:29 UTC. OctoPrint was not
+restarted. The existing coupon upload was read back and verified as the source
+G-code plus DisplayLayerProgress layer messages and its footer. The exact
+execution copy was archived separately before the one authorized start request.
+
+OctoPrint reported Printing, then Operational at 100% at 17:32 UTC. Both heater
+targets were zero on return to Operational. The physical first layer and finished
+coupon require operator observation. The execution claim has the verified
+execution hash but its session association is still unlinked; do not treat the
+API completion as physical acceptance or start another print to resolve it.
