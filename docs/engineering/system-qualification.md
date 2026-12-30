@@ -228,3 +228,44 @@ still need a retry while rendering slots are occupied. No printer action was sen
 5. Compare measurements to the intended part tolerances, including uncertainty.
    Retain failed results with the exact execution record. Approve a manufacturing
    baseline only after operator review of physical results.
+
+## Production qualification PQ-01–05
+
+The read-only production inventory at revision `a35fa5d` contained 259 archived
+assets: 163 manufacturing geometries, 51 projects and 45 G-code files. Fifty
+projects used the older processor and 24 G-code files lacked a recorded source
+link. The snapshot showed substantial preview eviction and two toolpath failures;
+eviction is not evidence of missing original bytes. These counts describe the
+pre-update deployment, not the candidate's eventual reconciliation results.
+
+The candidate adds **Fabrication gallery → ⋯ → Asset qualification** and
+authenticated `GET /api/fabrication/reconciliation/status`. The inventory
+endpoint supports cursor paging and classification filters. Complete means the
+applicable recorded derivatives are present; it does not mean print approved.
+Stale settings are compared against embedded G-code, with missing intent
+reported as unverified. Integrity checks retain the verification time and file
+size/mtime; changed files are rechecked. Original bytes are retained.
+
+The single worker resumes interrupted jobs on startup, limits work to one
+background job at a time, and yields to interactive previews and resource
+pressure. Identical interactive requests share work even if one client closes.
+Preview caches remain bounded and evicted items are generated on demand.
+Previously registered 3MF projects may refresh only when all extracted
+geometry hashes match; prior manifests are retained. Larger projects, changed
+geometry, unregistered projects, unavailable CAD renderers and unverified source
+links require review. The worker cannot slice or authorize a print. Mac-side
+slicing remains in the gateway; preview generation stays on the Pi because the
+existing authenticated ingestion interface does not provide a source-download
+worker contract.
+
+The staged precision coupon exposes **Calibration measurements** in Print Bay.
+The form records repeated measurements, instrument resolution, lettering,
+paint fill, fit and optional photos against the exact source and G-code hashes
+and embedded settings. Records are append-only operator observations. Nominal
+snap values remain unqualified. No measurement or print is inferred.
+
+Fresh iPhone AirDrop acceptance remains pending until the operator sends a new
+file. Observe the gateway and gallery without advancing queues or substituting
+artifacts. Physical coupon measurements require a separately authorized print.
+Review the candidate's deployment receipt and live inventory before declaring
+PQ-01–05 complete.

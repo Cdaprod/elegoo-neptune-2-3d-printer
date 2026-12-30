@@ -955,7 +955,9 @@ def install(app, read_auth, write_auth, archive):
 
         try:
             registry.digest(sha)
-            return await render(EngineeringPreview(archive).geometry, sha)
+            return await render(
+                EngineeringPreview(archive).geometry, sha, key=("surface", sha, "geometry")
+            )
         except (OSError, ValueError) as error:
             raise HTTPException(404, str(error)) from error
 
@@ -967,7 +969,9 @@ def install(app, read_auth, write_auth, archive):
 
         try:
             registry.digest(sha)
-            data = await render(EngineeringPreview(archive).thumbnail, sha)
+            data = await render(
+                EngineeringPreview(archive).thumbnail, sha, key=("surface", sha, "thumbnail")
+            )
             return Response(
                 data,
                 media_type="image/png",

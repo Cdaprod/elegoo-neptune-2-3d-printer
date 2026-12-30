@@ -382,6 +382,17 @@ def link(archive, executable, uri, filename):
             if len(claims) >= 64:
                 raise ValueError("Gateway provenance claim limit exceeded")
             claims.append(data)
+            # Embedded settings must be compared against the current intent.
+            # The next bounded reconciliation pass will rebuild the observation.
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='slice_setting_observations'"
+            ).fetchone():
+                db.execute("DELETE FROM slice_setting_observations WHERE sha=?", (executable,))
+                db.execute(
+                    "DELETE FROM derivative_reconciliation WHERE sha=? AND kind='slice_settings'",
+                    (executable,),
+                )
         db.execute(
             "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
             (json.dumps(metadata), executable),

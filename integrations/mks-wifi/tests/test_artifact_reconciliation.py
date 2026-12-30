@@ -1,7 +1,7 @@
 import sqlite3
 from unittest.mock import patch
 
-from mks_wifi_bridge.artifact_reconciliation import Reconciler, applicable
+from mks_wifi_bridge.artifact_reconciliation import Reconciler, applicable, observe_settings
 
 
 class Archive:
@@ -11,7 +11,8 @@ class Archive:
         self.path = root / "test.sqlite"
         with self.db() as db:
             db.executescript("""
-                CREATE TABLE fabrication_artifacts(sha256 TEXT,filename TEXT);
+                CREATE TABLE fabrication_artifacts(
+                    sha256 TEXT,filename TEXT,metadata TEXT DEFAULT '{}');
                 CREATE TABLE artifact_custody(sha256 TEXT,archived INTEGER,artifact_kind TEXT);
                 CREATE TABLE model_representations(sha256 TEXT,active INTEGER);
                 CREATE TABLE artifact_provenance(sha256 TEXT,provider TEXT);
@@ -19,7 +20,9 @@ class Archive:
             """)
             for i, name in enumerate(("a.stl", "b.3mf", "c.step", "d.gcode"), 1):
                 sha = str(i) * 64
-                db.execute("INSERT INTO fabrication_artifacts VALUES(?,?)", (sha, name))
+                db.execute(
+                    "INSERT INTO fabrication_artifacts(sha256,filename) VALUES(?,?)", (sha, name)
+                )
                 db.execute("INSERT INTO artifact_custody VALUES(?,1,?)", (sha, "test"))
 
     def db(self):
@@ -38,11 +41,11 @@ def test_inventory_and_idempotent_schedule(tmp_path):
     assert items[1]["project_processing"] == "explicit_processing_required"
     assert items[2]["preview"] == "native_cad_renderer_unavailable"
     assert applicable("a.step") == ()
-    assert applicable("a.gco") == ("toolpath", "toolpath_thumbnail")
+    assert applicable("a.gco") == ("slice_settings", "toolpath", "toolpath_thumbnail")
     reconcile.schedule()
     reconcile.schedule()
     with archive.db() as db:
-        assert db.execute("SELECT count(*) FROM derivative_reconciliation").fetchone()[0] == 4
+        assert db.execute("SELECT count(*) FROM derivative_reconciliation").fetchone()[0] == 9
 
 
 def test_failure_is_terminal_for_invalid_geometry(tmp_path):
@@ -78,13 +81,16 @@ def test_eviction_does_not_schedule_an_endless_rebuild(tmp_path):
     reconcile.schedule()
     with archive.db() as db:
         db.execute("UPDATE derivative_reconciliation SET state='complete'")
+        db.execute(
+            "UPDATE derivative_reconciliation SET state='failed' WHERE kind='source_integrity'"
+        )
     reconcile.schedule()
     with archive.db() as db:
         assert (
             db.execute(
                 "SELECT count(*) FROM derivative_reconciliation WHERE state='evicted'"
             ).fetchone()[0]
-            == 4
+            == 5
         )
     assert not reconcile.step()
 
@@ -112,14 +118,14 @@ def test_canonical_intake_generates_previews_and_registers_once(tmp_path):
         ingest.submit(ArtifactSubmission(name, "http", "test:" + name, kind), BytesIO(data))
     reconcile = Reconciler(archive)
     reconcile.schedule()
-    for _ in range(5):
+    for _ in range(10):
         if not reconcile.step():
             break
     reconcile.schedule()
     assert not reconcile.step()
     with archive.db() as db:
         states = [r[0] for r in db.execute("SELECT state FROM derivative_reconciliation")]
-        assert states == ["complete"] * 5
+        assert states == ["complete"] * 8
         assert db.execute("SELECT count(*) FROM model_representations").fetchone()[0] == 1
 
 
@@ -141,6 +147,8 @@ def test_reconciliation_route_precedes_collection_route(tmp_path, monkeypatch):
         assert response.status_code == 200
         assert response.json() == {"items": [], "next": None}
         headers = {"Authorization": "Bearer " + token}
+        status = client.get("/api/fabrication/reconciliation/status", headers=headers)
+        assert status.status_code == 200 and status.json()["assets"] == 0
         assert (
             client.get("/api/fabrication/reconciliation/" + "f" * 64, headers=headers).status_code
             == 404
@@ -149,3 +157,110 @@ def test_reconciliation_route_precedes_collection_route(tmp_path, monkeypatch):
             client.get("/api/fabrication/reconciliation/invalid", headers=headers).status_code
             == 422
         )
+
+
+def test_effective_settings_are_read_from_bytes_not_profile_name(tmp_path):
+    path = tmp_path / "precision.gcode"
+    path.write_text("; layer_height = 0.20\n; wall_generator = classic\n")
+    metadata = {
+        "gateway_slice_claims": [
+            {"qualification": {"settings": {"layer_height": "0.08", "wall_generator": "arachne"}}}
+        ]
+    }
+    result = observe_settings(path, metadata)
+    assert result["status"] == "incorrectly_classified"
+    assert result["mismatch"] == ["layer_height", "wall_generator"]
+    path.write_text("; layer_height = 0.080\n; wall_generator = Arachne\n")
+    assert observe_settings(path, metadata)["status"] == "matches_requested"
+    assert observe_settings(path, {})["status"] == "unverified"
+
+
+def test_preview_single_flight_survives_cancelled_client():
+    import asyncio
+    import threading
+
+    from mks_wifi_bridge.preview_jobs import render
+
+    started, finish = threading.Event(), threading.Event()
+    calls = []
+
+    def work():
+        calls.append(1)
+        started.set()
+        assert finish.wait(5)
+        return "geometry"
+
+    async def exercise():
+        first = asyncio.create_task(render(work, key=("test", "same")))
+        await asyncio.to_thread(started.wait, 5)
+        second = asyncio.create_task(render(work, key=("test", "same")))
+        await asyncio.sleep(0)
+        first.cancel()
+        try:
+            await first
+        except asyncio.CancelledError:
+            pass
+        finish.set()
+        assert await second == "geometry"
+
+    asyncio.run(exercise())
+    assert calls == [1]
+
+
+def test_calibration_observations_require_exact_link_and_preserve_photo(tmp_path, monkeypatch):
+    import hashlib
+    from io import BytesIO
+
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from test_observatory import make_service
+
+    from mks_wifi_bridge import calibration_records
+    from mks_wifi_bridge.fabrication_archive import FabricationArchive
+    from mks_wifi_bridge.fabrication_ingestion import ArtifactSubmission, FabricationIngestion
+    from mks_wifi_bridge.motion_timeline import MotionTimeline
+    from mks_wifi_bridge.observatory import create_app
+
+    token = "calibration-test-" + "x" * 32
+    monkeypatch.setenv("NEPTUNE_OBSERVATORY_TOKEN", token)
+    timeline = MotionTimeline(tmp_path / "ledger.sqlite")
+    app = create_app(make_service(), timeline=timeline, bind_host="0.0.0.0")
+    archive = FabricationArchive(timeline)
+    source_path = tmp_path / "source.stl"
+    source_path.write_bytes(b"calibration source fixture")
+    code_path = tmp_path / "coupon.gcode"
+    code_path.write_text("; layer_height = 0.08\n; wall_generator = arachne\nG1 X1 E1\n")
+    source = FabricationIngestion(archive).submit_path(
+        source_path,
+        ArtifactSubmission("source.stl", "http", "test:source", "manufacturing_geometry"),
+    )
+    code = archive.ingest(code_path)
+    monkeypatch.setattr(calibration_records, "CALIBRATION_SOURCES", {source})
+    with archive.db() as db:
+        db.execute("INSERT INTO artifact_relationships VALUES(?,?,'derived_from')", (code, source))
+    image = BytesIO()
+    Image.new("RGB", (4, 4)).save(image, "PNG")
+    headers = {"Authorization": "Bearer " + token}
+    with TestClient(app) as client:
+        base = "/api/fabrication/calibration/" + code
+        assert client.get(base).status_code == 401
+        info = client.get(base, headers=headers).json()
+        assert info["source_sha256"] == source
+        assert info["effective_settings"]["observed"]["layer_height"] == "0.08"
+        photo = client.post(base + "/photos", content=image.getvalue(), headers=headers)
+        assert photo.status_code == 200
+        digest = hashlib.sha256(image.getvalue()).hexdigest()
+        assert photo.json()["sha256"] == digest
+        record = {
+            "measurements": {"base_x_mm": [80.01, 80.02]},
+            "instrument_resolution_mm": 0.01,
+            "legibility": "clear",
+            "paint_fill": "",
+            "fit": "",
+            "notes": "",
+            "photo_sha256": [digest],
+        }
+        assert client.post(base, json=record, headers=headers).status_code == 200
+        assert len(client.get(base, headers=headers).json()["records"]) == 1
+        record["photo_sha256"] = ["f" * 64]
+        assert client.post(base, json=record, headers=headers).status_code == 422

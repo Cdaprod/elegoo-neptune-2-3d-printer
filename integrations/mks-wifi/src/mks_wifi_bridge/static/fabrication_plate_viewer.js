@@ -28,7 +28,17 @@ export async function openPlateViewer(sha,label){
   try{
     dialog.showModal();
     window.dispatchEvent(new CustomEvent("neptune:plate-viewer",{detail:{open:true}}));
-    const response=await fetch('/api/fabrication/artifacts/'+sha+'/geometry',{credentials:'same-origin',signal:current.abort.signal});
+    let response;
+    const deadline=performance.now()+45000;
+    for(let attempt=0;;attempt++){
+      response=await fetch('/api/fabrication/artifacts/'+sha+'/geometry',{credentials:'same-origin',signal:current.abort.signal});
+      if(response.status!==503||performance.now()>=deadline)break;
+      await new Promise((resolve,reject)=>{
+        const abort=()=>{clearTimeout(timer);reject(new DOMException('Preview closed','AbortError'));};
+        const timer=setTimeout(()=>{current.abort.signal.removeEventListener('abort',abort);resolve();},Math.min(4000,500*2**attempt));
+        current.abort.signal.addEventListener('abort',abort,{once:true});
+      });
+    }
     if(!response.ok)throw new Error('Geometry unavailable ('+response.status+')');
     const model=await response.json();
     if(active!==current||current.abort.signal.aborted)return;

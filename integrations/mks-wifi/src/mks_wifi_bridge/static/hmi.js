@@ -664,6 +664,55 @@
  }
  window.addEventListener('hmi:filter-models',filterModels);
  for(const id of ['gallery-type','gallery-sort','gallery-source','gallery-status'])$(id).addEventListener('change',filterModels);
+ const qualificationButton=document.createElement('button');
+ qualificationButton.type='button';qualificationButton.textContent='Asset qualification';
+ document.querySelector('.gallery-action-menu').append(qualificationButton);
+ qualificationButton.onclick=async()=>{
+  const dialog=document.createElement('dialog');
+  dialog.style.cssText='width:min(900px,94vw);max-height:90vh;overflow:auto;background:#102333;color:#e1f4ff;border:1px solid #5285a0;padding:14px';
+  const close=document.createElement('button');close.textContent='Close';close.onclick=()=>dialog.close();
+  const title=document.createElement('h2');title.textContent='Asset qualification';
+  const status=document.createElement('p');status.textContent='Reading inventory…';
+  const filter=document.createElement('select');
+  for(const state of ['all','complete','incomplete','blocked','stale','processing']){
+   const option=document.createElement('option');option.value=state;option.textContent=state;filter.append(option);
+  }
+  const list=document.createElement('div');list.style.cssText='display:grid;gap:6px;overflow-wrap:anywhere';
+  const next=document.createElement('button');next.textContent='Next page';next.hidden=true;
+  dialog.append(close,title,status,filter,list,next);
+  dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
+  let cursor='',generation=0;
+  const draw=items=>{
+   list.replaceChildren();
+   for(const item of items){
+    const row=document.createElement('div');
+    row.textContent=item.filename+' · '+item.classification+' · '+item.sha256.slice(0,16)+
+      (item.blockers.length?' · '+item.blockers.join('; '):'')+
+      (item.slice_qualification?' · settings '+item.slice_qualification.status:'');
+    list.append(row);
+   }
+  };
+  const load=async()=>{
+   const current=++generation;
+   const query=new URLSearchParams({limit:'100'});
+   if(cursor)query.set('after',cursor);
+   if(filter.value!=='all')query.set('classification',filter.value);
+   next.disabled=true;
+   try{
+    const page=await api('/api/fabrication/reconciliation?'+query);
+    if(current!==generation||!dialog.isConnected)return;
+    cursor=page.next||'';next.hidden=!cursor;draw(page.items);
+   }catch(error){status.textContent=error.message;}finally{if(current===generation)next.disabled=false;}
+  };
+  filter.onchange=()=>{cursor='';load();};
+  next.onclick=load;
+  try{
+   const summary=await api('/api/fabrication/reconciliation/status');
+   status.textContent=summary.assets+' assets · '+Object.entries(summary.classifications).map(([k,v])=>k+' '+v).join(' · ')+
+    ' · worker '+summary.worker.state.replaceAll('_',' ');
+   await load();
+  }catch(error){status.textContent=error.message;}
+ };
  const provider=$('storage-provider'),quick=$('gallery-quick');
  provider.addEventListener('change',()=>{
   localStorage.setItem('neptune.gallery.provider',provider.value);

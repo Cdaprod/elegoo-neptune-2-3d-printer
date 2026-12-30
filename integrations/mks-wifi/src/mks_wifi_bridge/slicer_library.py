@@ -667,6 +667,85 @@ class SlicerLibrary:
         }
 
 
+def refresh_registered_project(archive, sha):
+    """Refresh a previously published project only when all existing identities match.
+
+    Different extracted geometry requires a new reviewed derivative revision.
+    The previous manifest is retained even when only processor metadata changes.
+    """
+    import os
+    import shutil
+    import tempfile
+
+    source = archive.verified(sha)
+    library = SlicerLibrary(archive)
+    old = library.detail(sha)
+    if old.get("processor") == VERSION:
+        return
+    if not old.get("bodies"):
+        raise ValueError("Previously registered body identities are required")
+    reserve = max(0, int(os.getenv("NEPTUNE_ARCHIVE_MIN_FREE_BYTES", str(1024**3))))
+    with ZipFile(source) as package:
+        expanded = sum(item.file_size for item in package.infolist())
+    from .preview_jobs import PreviewBusy, available_memory
+
+    if expanded > 64 * 1024**2:
+        raise ValueError("Project exceeds automatic refresh memory budget; review on build node")
+    available = available_memory()
+    if available is not None and available < 512 * 1024**2 + 20 * expanded:
+        raise PreviewBusy("Insufficient memory for project refresh")
+    if shutil.disk_usage(archive.root).free < reserve + 4 * expanded:
+        raise OSError("Project refresh would violate archive storage reserve")
+    with tempfile.TemporaryDirectory(prefix=".project-refresh-", dir=archive.root) as directory:
+        work = Path(directory)
+        fresh = extract_project(source, work)
+
+        def file_sha(relative):
+            with (work / relative).open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+
+        prior_bodies = {(b["resource"], b["object_id"]): b["sha256"] for b in old["bodies"]}
+        fresh_bodies = {
+            (b["resource"], b["object_id"]): file_sha(b["geometry_file"]) for b in fresh["bodies"]
+        }
+        prior_plates = {str(p["id"]): p.get("sha256") for p in old.get("plates", [])}
+        fresh_plates = {
+            str(p["id"]): file_sha(p["geometry_file"]) if p.get("geometry_file") else None
+            for p in fresh["plates"]
+        }
+        if prior_bodies != fresh_bodies or prior_plates != fresh_plates:
+            raise ValueError("Extracted identities changed; versioned project review required")
+        for body in fresh["bodies"]:
+            body["sha256"] = fresh_bodies[(body["resource"], body["object_id"])]
+        for plate in fresh["plates"]:
+            if fresh_plates[str(plate["id"])]:
+                plate["sha256"] = fresh_plates[str(plate["id"])]
+        for digest in set(prior_bodies.values()) | {v for v in prior_plates.values() if v}:
+            archive.verified(digest)
+        fresh["source_name"] = old["source_name"]
+        if "source_observation" in old:
+            fresh["source_observation"] = old["source_observation"]
+    from .fabrication_archive import now
+
+    with archive.db() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS slicer_project_manifest_history(
+            sha TEXT NOT NULL,processor TEXT NOT NULL,manifest TEXT NOT NULL,
+            retained_at TEXT NOT NULL,PRIMARY KEY(sha,processor))""")
+        row = db.execute(
+            "SELECT processor,manifest FROM slicer_projects WHERE sha256=?", (sha,)
+        ).fetchone()
+        if row["processor"] != old["processor"]:
+            raise OSError("Project changed during refresh")
+        db.execute(
+            "INSERT OR IGNORE INTO slicer_project_manifest_history VALUES(?,?,?,?)",
+            (sha, row["processor"], row["manifest"], now()),
+        )
+        db.execute(
+            "UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=?",
+            (VERSION, json.dumps(fresh), sha),
+        )
+
+
 def ingest_sliced_project(archive, sha, provider="orca_slicer"):
     """Derive typed bodies and exact embedded G-code after canonical custody.
 

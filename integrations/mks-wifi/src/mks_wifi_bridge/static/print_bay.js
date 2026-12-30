@@ -929,6 +929,9 @@ function renderArchiveStages(data,capabilities){
     gatewaySources.length?'Gateway source · '+gatewaySources.map(s=>s.filename+' · '+s.process).join(' / '):'Source relationship unverified';
    selectedProvenance.title=packageSha||gatewaySources.map(s=>s.sha256+' · '+s.profile_sha256).join('\n')||'No verified source for this submission';
    const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect exact G-code in 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(selected.sha256,selected.filename)).catch(e=>message(e.message));selectedActions.append(inspect);
+   if([...gatewaySources.map(s=>s.sha256),packageSha].some(s=>['61288af05fa4cfd0325a9cc2a96f3acc718a29d37cef5e554358fb037ede1f8c','02ee1bd4301c9834716da6186c3e26511f26ffc6825ef2b3c7f18497d75b747a'].includes(s))){
+    const calibration=document.createElement('button');calibration.type='button';calibration.textContent='Calibration measurements';calibration.onclick=()=>import('/static/calibration_records.js').then(m=>m.openCalibration(selected.sha256)).catch(e=>message(e.message));selectedActions.append(calibration);
+   }
   }
   // Keep the selected job's review actions available even when its queue page changes.
   const visible=pageItems('incoming',items);

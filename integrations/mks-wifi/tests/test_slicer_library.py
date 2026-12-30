@@ -117,6 +117,41 @@ def test_cycle_and_unsafe_package_are_rejected(tmp_path):
         extract_project(source, tmp_path / "unsafe")
 
 
+def test_registered_project_refresh_preserves_manifest_and_rejects_changed_identity(tmp_path):
+    from mks_wifi_bridge.slicer_library import ingest_sliced_project, refresh_registered_project
+
+    source = tmp_path / "project.3mf"
+    project(source)
+    archive = FabricationArchive(SimpleNamespace(path=str(tmp_path / "registry.sqlite")))
+    ModelRegistry(archive)
+    sha = FabricationIngestion(archive).submit_path(
+        source, ArtifactSubmission(source.name, "orca_slicer", "source", "slicer_project")
+    )
+    assert ingest_sliced_project(archive, sha)["state"] == "complete"
+    library = SlicerLibrary(archive)
+    old = {**library.detail(sha), "processor": "3mf-bodies-v1"}
+    with archive.db() as db:
+        db.execute(
+            "UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=?",
+            (old["processor"], json.dumps(old), sha),
+        )
+    refresh_registered_project(archive, sha)
+    assert library.detail(sha)["processor"] != old["processor"]
+    with archive.db() as db:
+        retained = db.execute(
+            "SELECT manifest FROM slicer_project_manifest_history WHERE sha=?", (sha,)
+        ).fetchone()[0]
+        assert json.loads(retained) == old
+        bad = {**old, "bodies": [{**old["bodies"][0], "sha256": "f" * 64}]}
+        db.execute(
+            "UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=?",
+            (bad["processor"], json.dumps(bad), sha),
+        )
+    with pytest.raises(ValueError, match="identities changed"):
+        refresh_registered_project(archive, sha)
+    assert library.detail(sha) == bad
+
+
 def test_shared_geometry_keeps_each_projects_configuration_context(tmp_path):
     archive = FabricationArchive(SimpleNamespace(path=str(tmp_path / "shared.sqlite")))
     registry = ModelRegistry(archive)

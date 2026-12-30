@@ -1240,6 +1240,9 @@ def create_app(
     from .slicer_library import install as install_slicer_library
 
     install_slicer_library(app, require_auth, require_control_token, fabrication_archive)
+    from .calibration_records import install as install_calibration_records
+
+    install_calibration_records(app, require_auth, require_control_token, fabrication_archive)
     from .layer_checkpoints import install as install_layer_metadata
 
     install_layer_metadata(app, require_auth, fabrication_archive, printer.backend)
@@ -1368,14 +1371,31 @@ def create_app(
     install_ingestion_api(app, fabrication_archive, require_control_token)
 
     # Register this fixed path before the collection parameter route.
+    @app.get("/api/fabrication/reconciliation/status", dependencies=[Depends(require_auth)])
+    async def reconciliation_status():
+        return await asyncio.to_thread(app.state.artifact_reconciler.status)
+
     @app.get("/api/fabrication/reconciliation", dependencies=[Depends(require_auth)])
-    async def reconciliation_inventory(after: str = "", limit: int = 50):
+    async def reconciliation_inventory(after: str = "", limit: int = 50, classification: str = ""):
         import re
 
         if (after and not re.fullmatch(r"[a-f0-9]{64}", after)) or not 1 <= limit <= 200:
             raise HTTPException(422, "Invalid reconciliation cursor or limit")
+        if classification and classification not in {
+            "complete",
+            "incomplete",
+            "blocked",
+            "stale",
+            "processing",
+        }:
+            raise HTTPException(422, "Invalid asset classification")
         items = await asyncio.to_thread(app.state.artifact_reconciler.audit)
-        page = [item for item in items if item["sha256"] > after]
+        page = [
+            item
+            for item in items
+            if item["sha256"] > after
+            and (not classification or item["classification"] == classification)
+        ]
         return {
             "items": page[:limit],
             "next": page[limit - 1]["sha256"] if len(page) > limit else None,
@@ -1451,6 +1471,7 @@ def create_app(
                 geometry = await render_preview(
                     fabrication_archive.previews.geometry,
                     preview_source.relative_to(fabrication_archive.root).as_posix(),
+                    key=("archive", sha, "geometry"),
                 )
                 fabrication_archive.mark_derivative(sha, "geometry", "generated")
                 return geometry
@@ -1464,7 +1485,9 @@ def create_app(
                 )
                 preview_source = await asyncio.to_thread(fabrication_archive.preview_source, sha)
                 svg = await render_preview(
-                    method, preview_source.relative_to(fabrication_archive.root).as_posix()
+                    method,
+                    preview_source.relative_to(fabrication_archive.root).as_posix(),
+                    key=("archive", sha, "thumbnail", format),
                 )
                 fabrication_archive.mark_derivative(sha, "thumbnail", "generated")
                 return Response(svg, media_type="image/png" if format == "png" else "image/svg+xml")
