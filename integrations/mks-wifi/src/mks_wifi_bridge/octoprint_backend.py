@@ -222,7 +222,8 @@ class OctoPrintBackend:
 
     async def get(self, endpoint: str) -> dict[str, Any]:
         # Endpoints are fixed internal literals, never caller-controlled URLs.
-        if endpoint not in {
+        terminal = re.fullmatch(r"/api/plugin/neptune_terminal\?limit=([1-9][0-9]{0,2})", endpoint)
+        if not (terminal and int(terminal.group(1)) <= 500) and endpoint not in {
             "/api/connection",
             "/api/printerprofiles",
             "/api/printer",
