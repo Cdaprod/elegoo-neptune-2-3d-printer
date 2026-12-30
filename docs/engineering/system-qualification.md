@@ -409,3 +409,19 @@ overwrite the live archive or database; restore a backup to a new directory
 for inspection. Keep OctoPrint and all physical controls untouched. After
 deployment, verify the running revision, health, inventory progress and
 fresh intake before requesting release acceptance.
+
+### Guarded deployment receipt
+
+The operator approved `1820537`. The supervisor rechecked preflight at
+2026-12-30 02:59:11 UTC and verified revision, health, configuration and idle
+USB at 02:59:27 UTC. The running image reported the exact candidate revision;
+OctoPrint remained Operational. The previous image and verified backup were
+retained. No printer commands were sent.
+
+At 03:00 UTC the live inventory still contained 259 originals: 38 complete,
+71 incomplete, 54 processing, 74 blocked and 22 stale. The queue had 250
+complete, 380 evicted, 8 failed and 134 pending entries, with no retrying or
+running entries at that sample. Integrity checks had reached 159 of 259.
+These moving counts demonstrate progress, not convergence. Continue monitoring
+the worker and review historical blockers. Fresh iPhone ingestion and physical
+calibration remain unverified.
