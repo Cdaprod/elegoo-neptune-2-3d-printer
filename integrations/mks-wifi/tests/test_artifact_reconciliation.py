@@ -69,6 +69,54 @@ def test_failure_is_terminal_for_invalid_geometry(tmp_path):
         assert row["error"] == "bad hash"
 
 
+def test_worker_restart_recovers_running_job_and_bounds_retries(tmp_path):
+    import asyncio
+
+    archive = Archive(tmp_path)
+    reconciler = Reconciler(archive)
+    reconciler.schedule()
+    with archive.db() as db:
+        row = db.execute("SELECT sha,kind FROM derivative_reconciliation LIMIT 1").fetchone()
+        identity = (row["sha"], row["kind"])
+        db.execute("UPDATE derivative_reconciliation SET state='complete'")
+        db.execute(
+            "UPDATE derivative_reconciliation SET state='running' WHERE sha=? AND kind=?", identity
+        )
+
+    async def restart():
+        with patch("mks_wifi_bridge.artifact_reconciliation.background_ready", return_value=False):
+            worker = asyncio.create_task(reconciler.run())
+            await asyncio.sleep(0.05)
+            worker.cancel()
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
+
+    asyncio.run(restart())
+    with archive.db() as db:
+        assert (
+            db.execute(
+                "SELECT state FROM derivative_reconciliation WHERE sha=? AND kind=?", identity
+            ).fetchone()[0]
+            == "pending"
+        )
+    with patch.object(archive, "verified", side_effect=OSError("temporary"), create=True):
+        for expected in ("retry", "retry", "failed"):
+            with archive.db() as db:
+                db.execute("UPDATE derivative_reconciliation SET next_at=0")
+            assert reconciler.step()
+            with archive.db() as db:
+                assert (
+                    db.execute(
+                        "SELECT state FROM derivative_reconciliation WHERE sha=? AND kind=?",
+                        identity,
+                    ).fetchone()[0]
+                    == expected
+                )
+        assert not reconciler.step()
+
+
 def test_project_plate_inventory_identifies_geometry(tmp_path):
     import json
 
@@ -230,6 +278,62 @@ def test_cached_kiosk_requests_do_not_starve_background_work(tmp_path, monkeypat
         assert preview_jobs.background_ready(tmp_path)
 
     asyncio.run(exercise())
+
+
+def test_preview_concurrency_is_bounded_and_recovers():
+    import threading
+
+    import pytest
+
+    from mks_wifi_bridge.preview_jobs import PreviewBusy, _submit
+
+    release = threading.Event()
+
+    def work():
+        assert release.wait(5)
+        return "preview"
+
+    first = _submit(("test", "first"), work, (), False)
+    second = _submit(("test", "second"), work, (), False)
+    completed = [threading.Event(), threading.Event()]
+    first.add_done_callback(lambda _: completed[0].set())
+    second.add_done_callback(lambda _: completed[1].set())
+    try:
+        with pytest.raises(PreviewBusy):
+            _submit(("test", "third"), work, (), False)
+    finally:
+        release.set()
+    assert first.result(timeout=5) == second.result(timeout=5) == "preview"
+    assert all(event.wait(5) for event in completed)
+    third = _submit(("test", "third"), lambda: "recovered", (), False)
+    assert third.result(timeout=5) == "recovered"
+
+
+def test_active_preview_does_not_starve_integrity_checks(tmp_path, monkeypatch):
+    import threading
+
+    from mks_wifi_bridge import preview_jobs
+
+    monkeypatch.setattr(preview_jobs, "available_memory", lambda: 2 * 1024**3)
+    monkeypatch.setattr(preview_jobs.os, "getloadavg", lambda: (0.1, 0.1, 0.1))
+    archive = Archive(tmp_path)
+    reconciler = Reconciler(archive)
+    reconciler.schedule()
+    release = threading.Event()
+    preview = preview_jobs._submit(("test", "held"), lambda: release.wait(5), (), False)
+    try:
+        assert not preview_jobs.background_ready(tmp_path)
+        assert preview_jobs.background_ready(tmp_path, allow_interactive=True)
+        with patch.object(archive, "verified", side_effect=ValueError("fixture"), create=True):
+            assert reconciler.step(allow_previews=False)
+        with archive.db() as db:
+            row = db.execute(
+                "SELECT kind FROM derivative_reconciliation WHERE state='failed'"
+            ).fetchone()
+            assert row[0] in {"source_integrity", "slice_settings"}
+    finally:
+        release.set()
+        preview.result(timeout=5)
 
 
 def test_calibration_observations_require_exact_link_and_preserve_photo(tmp_path, monkeypatch):

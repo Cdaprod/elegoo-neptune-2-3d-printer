@@ -39,12 +39,12 @@ def available_memory():
     return min(limits) if limits else None
 
 
-def background_ready(root):
+def background_ready(root, *, allow_interactive=False):
     """Conservatively yield to interactive work and host resource pressure."""
     with _lock:
         # Cached kiosk thumbnails arrive continuously. A quiet-period timer
         # would starve reconciliation even when no renderer is busy.
-        if _inflight:
+        if _inflight and not allow_interactive:
             return False
     try:
         if shutil.disk_usage(root).free < 512 * 1024**2:

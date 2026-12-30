@@ -402,7 +402,7 @@ class Reconciler:
                             (now, item["sha256"], kind, VERSION),
                         )
 
-    def step(self):
+    def step(self, *, allow_previews=True):
         now = time.time()
         with self.archive.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -412,10 +412,14 @@ class Reconciler:
                 WHERE version=? AND state='running' AND updated<?""",
                 (VERSION, now - 3600),
             )
+            # Integrity and settings checks do not use the preview pool. Keep
+            # them moving while interactive rendering occupies that pool.
+            kinds = "" if allow_previews else " AND kind IN ('source_integrity','slice_settings')"
             row = db.execute(
                 """SELECT * FROM derivative_reconciliation
-                WHERE version=? AND state IN ('pending','retry') AND next_at<=?
-                ORDER BY updated,sha,kind LIMIT 1""",
+                WHERE version=? AND state IN ('pending','retry') AND next_at<=?"""
+                + kinds
+                + " ORDER BY updated,sha,kind LIMIT 1",
                 (VERSION, now),
             ).fetchone()
             if not row:
@@ -544,13 +548,16 @@ class Reconciler:
         while True:
             worked = False
             try:
-                if await asyncio.to_thread(background_ready, self.archive.root):
+                if await asyncio.to_thread(
+                    background_ready, self.archive.root, allow_interactive=True
+                ):
                     self.runtime["state"] = "processing"
                     if time.monotonic() >= next_schedule:
                         await asyncio.to_thread(self.schedule)
                         self.runtime["last_scheduled_at"] = time.time()
                         next_schedule = time.monotonic() + 300
-                    worked = await asyncio.to_thread(self.step)
+                    previews_ready = await asyncio.to_thread(background_ready, self.archive.root)
+                    worked = await asyncio.to_thread(self.step, allow_previews=previews_ready)
                     self.runtime["state"] = "idle"
                 else:
                     self.runtime["state"] = "deferred_for_resources_or_interactive_preview"

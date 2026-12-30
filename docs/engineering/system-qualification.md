@@ -310,3 +310,102 @@ filament and one exceeded the display budget; their originals remain intact.
 Release acceptance still requires the worker to settle, review of blocked
 assets, a fresh unattended iPhone transfer and operator-controlled physical
 calibration. No printer commands were sent.
+
+## Release acceptance RA-01–05
+
+### RA-01: production inventory and convergence
+
+At 2026-12-30 02:43 UTC, production revision `879f940` was healthy.
+The independent read-only SHA-256 pass verified all 259 original files.
+The registry contained 259 unique originals. The reconciliation API reported
+7 complete, 15 incomplete, 121 processing, 69 blocked and 47 stale.
+Counting the API's applicable resident derivatives and checks separately from
+its classification gave 7 with all present, 46 with some and 206 with none.
+These are point-in-time counts: caches are evictable and a missing check is
+not a missing original or a print failure.
+
+Nonresident items: 223 integrity checks, 36 settings checks, 44 project
+refreshes, 156 surfaces and 156 surface thumbnails, 37 toolpaths and 36
+toolpath thumbnails. The queue contained 302 pending, 0 running, 0 retrying,
+8 failed, 82 complete and 380 evicted entries. Its 302 pending entries were
+222 integrity checks, 36 settings checks and 44 project refreshes; the
+additional nonresident integrity check was not yet reflected in the queue.
+Snapshots can change while the worker runs.
+
+The blockers included 43 registrations requiring review, 24 unverified G-code
+source relationships, 44 older project processors and 9 unverified effective
+settings. Four toolpaths and their thumbnails failed: three had no deposited
+filament and one exceeded the display budget. These are terminal derivative
+failures, not deleted originals. Three historical derivatives embedded 0.20 mm
+Classic despite a 0.08 mm Arachne request; their source already has newer
+0.08 mm alternatives. Preserve both sets. Missing historical relationships and
+unqualified project changes require evidence or operator review.
+
+The queue advanced across scheduling cycles without duplicate canonical
+originals, but had **not converged**. Its preview cache is bounded; eviction
+does not schedule a perpetual rebuild. The sampled cache held approximately
+118 MB, including four duplicate-content cache files totaling about 254 KB;
+the canonical registry had no duplicate SHA identities. The data volume had
+about 24.6 GiB free. Cache copies are disposable derivatives, not duplicate
+originals.
+
+Continuous interactive previews could also defer non-rendering checks. The
+follow-up source change allows integrity and settings checks under the same
+memory, disk and load limits while a preview is active; rendering still waits
+for the shared pool. The isolated held-preview regression reproduced the
+condition. This change is **not deployed** to `879f940`; convergence and
+contention behavior must be rechecked after an approved deployment.
+
+### RA-02: resilience
+
+The isolated suite exercises interrupted job recovery, bounded retries,
+single-flight previews, contention recovery and cache eviction without endless
+regeneration. Python: 494 passed; browser: 45 passed and the isolated
+1280 × 400 preview recovery check passed. These tests use temporary state and
+do not restart OctoPrint or production services. The follow-up preserves the
+preview concurrency cap and limits nonrendering work to the existing worker.
+
+### RA-03 and RA-04: operator acceptance
+
+The managed Mac intake and gateway were running with the Downloads intake
+policy enabled. A fresh iPhone transfer was unavailable during qualification.
+For acceptance, AirDrop a new STL to the MacBook, then observe the gateway job
+and Print Bay gallery without inserting, retrying or advancing a job. Check
+source SHA, linked alternatives, effective settings, warnings and previews.
+An earlier job remains in `archived_pending_gallery` with legacy receipts
+that do not confirm gallery linkage; it is not evidence of fresh acceptance.
+
+The calibration source is `61288af05fa4cfd0325a9cc2a96f3acc718a29d37cef5e554358fb037ede1f8c`.
+Its review-ready Precision Bridges G-code is
+`e341a48fa8a88947d04e321dd2a0557b8f5ff8212949a8e6cf4cee7f10df2e8e`.
+The embedded configuration reports 0.08 mm Arachne, 0.4 mm nozzle and no
+generated supports; the profile is Print Bay Precision Bridges V4 with the
+Neptune 2 and Panchroma PLA Matte. The verified profile fingerprint is
+`bf4b971b0a8618983934c806e69eb5a3ddb9166e1b5f842b918ad118e6b201db`.
+The nominal base is 80 × 50 × 2.4 mm, with 0.40 mm engraving, walls of
+0.4/0.6/0.8/1.2 mm, slots of 0.2/0.3/0.4/0.5 mm and 10/20/30° ramps.
+Use Print Bay's calibration measurements form after separately authorized
+physical execution. Record instrument resolution, repeated dimensions,
+lettering, paint fill, fit and photos. Snap features remain exploratory;
+their nominal clearances are not qualified references. No measurements or
+physical print are implied by the stored G-code.
+
+### RA-05: release decision and recovery
+
+The production service and original integrity are healthy. Release acceptance
+remains open for reconciliation convergence, review of blocked historical
+assets, the scheduler correction and fresh unattended ingestion. Physical
+calibration is a separate operator acceptance step. No printer commands were
+sent and PR #64 must remain unmerged until the owner accepts the release.
+
+For a separately authorized deployment, follow
+[the guarded update procedure](../observatory-updates.md). Prepare the exact
+clean commit, verify the backup and candidate image, then approve through the
+release view. The supervisor checks the idle USB state and restores the
+previous Observatory image and private configuration on a failed deployment
+when its safety checks pass. If interrupted, inspect the private plan and
+retained image, configuration hashes and backup before recovery. Do not
+overwrite the live archive or database; restore a backup to a new directory
+for inspection. Keep OctoPrint and all physical controls untouched. After
+deployment, verify the running revision, health, inventory progress and
+fresh intake before requesting release acceptance.
