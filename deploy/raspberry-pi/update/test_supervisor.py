@@ -16,6 +16,13 @@ from unittest.mock import patch
 import supervisor as s
 
 
+class CleaningStageValidation(unittest.TestCase):
+    def test_incomplete_or_unsafe_identity_rejected_before_staging(self):
+        for printer, revision in (("neptune-2", None), ("bad\nkey", "1")):
+            with self.assertRaisesRegex(RuntimeError, "printer ID and machine revision"):
+                s.prepare(Path("/unused"), "a" * 40, printer, revision)
+
+
 class SupervisorTests(unittest.TestCase):
     def test_environment_preserves_unrelated_values_and_replaces_duplicates(self):
         result = s.replace_env("KEEP=private\nFLAG=false\nFLAG=false\n", {"FLAG": "true"})

@@ -184,9 +184,15 @@ for p in r.rglob('*') if p.is_file() and p.suffix in ('.py','.js','.html','.css'
     return None
 
 
-def prepare(root, sha):
+def prepare(root, sha, cleaning_printer_id=None, cleaning_machine_revision=None):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise RuntimeError("A full commit SHA is required")
+    if cleaning_printer_id is not None or cleaning_machine_revision is not None:
+        if not all(
+            isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", v)
+            for v in (cleaning_printer_id, cleaning_machine_revision)
+        ):
+            raise RuntimeError("Both a printer ID and machine revision are required")
     root = root.resolve()
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     if STATE.stat().st_uid != os.getuid() or STATE.stat().st_mode & 0o077:
@@ -230,15 +236,22 @@ def prepare(root, sha):
         for k in ("NEPTUNE_OBSERVATORY_TOKEN", "NEPTUNE_INGESTION_TOKEN", "OCTOPRINT_API_KEY")
     ]:
         raise RuntimeError("Print token must be distinct")
-    staged = replace_env(
-        original.decode(),
-        {
-            "NEPTUNE_HMI_IMPORT_ENABLED": "true",
-            "NEPTUNE_OCTOPRINT_CONTROLS_ENABLED": "true",
-            "NEPTUNE_ORCA_PRINT_ENABLED": "true",
-            "NEPTUNE_ORCA_PRINT_TOKEN": token,
-        },
-    )
+    changes = {
+        "NEPTUNE_HMI_IMPORT_ENABLED": "true",
+        "NEPTUNE_OCTOPRINT_CONTROLS_ENABLED": "true",
+        "NEPTUNE_ORCA_PRINT_ENABLED": "true",
+        "NEPTUNE_ORCA_PRINT_TOKEN": token,
+    }
+    if cleaning_printer_id is not None or cleaning_machine_revision is not None:
+        changes.update(
+            {
+                "NEPTUNE_CLEANING_PRINTER_ID": cleaning_printer_id,
+                "NEPTUNE_CLEANING_MACHINE_REVISION": cleaning_machine_revision,
+                "NEPTUNE_CLEANING_POSITION_QUERY_ENABLED": "true",
+                "NEPTUNE_NOZZLE_CLEANING_ENABLED": "true",
+            }
+        )
+    staged = replace_env(original.decode(), changes)
     private_write(STATE / "candidate.env", staged)
     name = "update-backup-" + secrets.token_hex(8) + ".tar.gz"
     run(
@@ -575,6 +588,8 @@ def main():
     p = sub.add_parser("prepare")
     p.add_argument("root", type=Path)
     p.add_argument("sha")
+    p.add_argument("--cleaning-printer-id")
+    p.add_argument("--cleaning-machine-revision")
     sub.add_parser("serve")
     sub.add_parser("retire")
     supersede = sub.add_parser("supersede")
@@ -582,7 +597,7 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     if args.action == "prepare":
-        prepare(args.root, args.sha)
+        prepare(args.root, args.sha, args.cleaning_printer_id, args.cleaning_machine_revision)
         print("Candidate prepared; approval required")
         return
     if args.action in ("retire", "supersede"):
