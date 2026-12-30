@@ -438,3 +438,10 @@ serial, with bounded retries for temporary failures.
 The candidate gallery was inspected at 1280 × 400 against read-only production
 data in a local browser. The Print Bay cards displayed geometry previews.
 Physical kiosk verification requires a separately approved deployment.
+
+The operator approved `dc44232`. The guarded supervisor verified the running
+revision, health, configuration and idle USB at 03:46:21 UTC. The kiosk still
+had the previous script loaded, so the idle gallery page was refreshed and
+returned to its previous view. The live kiosk then loaded the new script:
+11 of 11 thumbnail cards had decoded images, including 6 outside the viewport.
+OctoPrint remained running. No printer commands were sent.
