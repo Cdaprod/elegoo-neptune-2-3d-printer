@@ -13,7 +13,6 @@ from fastapi import HTTPException
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="geometry-preview")
 _lock = threading.RLock()
 _inflight = {}
-_last_foreground = 0.0
 
 
 class PreviewBusy(RuntimeError):
@@ -43,7 +42,9 @@ def available_memory():
 def background_ready(root):
     """Conservatively yield to interactive work and host resource pressure."""
     with _lock:
-        if _inflight or time.monotonic() - _last_foreground < 5:
+        # Cached kiosk thumbnails arrive continuously. A quiet-period timer
+        # would starve reconciliation even when no renderer is busy.
+        if _inflight:
             return False
     try:
         if shutil.disk_usage(root).free < 512 * 1024**2:
@@ -57,10 +58,7 @@ def background_ready(root):
 
 
 def _submit(key, function, args, background):
-    global _last_foreground
     with _lock:
-        if not background:
-            _last_foreground = time.monotonic()
         if key in _inflight:
             return _inflight[key]
         if len(_inflight) >= 2 or (background and _inflight):

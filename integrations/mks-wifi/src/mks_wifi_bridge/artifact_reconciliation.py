@@ -522,6 +522,7 @@ class Reconciler:
             )
         next_schedule = 0
         while True:
+            worked = False
             try:
                 if await asyncio.to_thread(background_ready, self.archive.root):
                     self.runtime["state"] = "processing"
@@ -529,11 +530,14 @@ class Reconciler:
                         await asyncio.to_thread(self.schedule)
                         self.runtime["last_scheduled_at"] = time.time()
                         next_schedule = time.monotonic() + 300
-                    await asyncio.to_thread(self.step)
+                    worked = await asyncio.to_thread(self.step)
                     self.runtime["state"] = "idle"
                 else:
                     self.runtime["state"] = "deferred_for_resources_or_interactive_preview"
             except (OSError, sqlite3.Error):
                 self.runtime["state"] = "storage_unavailable"
                 logging.getLogger(__name__).exception("Artifact reconciliation unavailable")
-            await asyncio.sleep(30)
+            # Recheck resources between individual jobs. Idle or deferred
+            # workers back off; a populated queue need not wait 30 seconds
+            # after every successful job.
+            await asyncio.sleep(1 if worked else 30)

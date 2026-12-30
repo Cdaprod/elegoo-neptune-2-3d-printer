@@ -207,6 +207,22 @@ def test_preview_single_flight_survives_cancelled_client():
     assert calls == [1]
 
 
+def test_cached_kiosk_requests_do_not_starve_background_work(tmp_path, monkeypatch):
+    import asyncio
+
+    from mks_wifi_bridge import preview_jobs
+
+    monkeypatch.setattr(preview_jobs, "available_memory", lambda: 2 * 1024**3)
+    monkeypatch.setattr(preview_jobs.os, "getloadavg", lambda: (0.1, 0.1, 0.1))
+
+    async def exercise():
+        for _ in range(5):
+            assert await preview_jobs.render(lambda: b"cached", key=("thumbnail", "same"))
+        assert preview_jobs.background_ready(tmp_path)
+
+    asyncio.run(exercise())
+
+
 def test_calibration_observations_require_exact_link_and_preserve_photo(tmp_path, monkeypatch):
     import hashlib
     from io import BytesIO

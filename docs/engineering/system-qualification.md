@@ -269,3 +269,10 @@ file. Observe the gateway and gallery without advancing queues or substituting
 artifacts. Physical coupon measurements require a separately authorized print.
 Review the candidate's deployment receipt and live inventory before declaring
 PQ-01–05 complete.
+
+The live kiosk generates thumbnail requests continuously. The first deployed
+candidate's five-second quiet timer could starve background reconciliation.
+The follow-up removes that timer while retaining the in-flight and resource
+limits, and rechecks resources between individual jobs with a short yield.
+Idle or resource-deferred workers still back off. This is covered by a
+regression exercising repeated cached requests.
