@@ -214,3 +214,7 @@ def test_reconnection_requests_are_scoped_and_compile(monkeypatch):
     assert "'command': 'connect'" in module.CONNECT
     assert "/api/settings" in module.ENABLE_AUTO
     assert "method='POST'" not in module.TELEMETRY
+    overlay = module.mapped_overlay("candidate", "volume")
+    assert overlay.count("OCTOPRINT_USB_AUTO_CONNECT:") == 1
+    assert "OCTOPRINT_USB_AUTO_CONNECT: preserve" in overlay
+    assert "devices: !reset" not in overlay

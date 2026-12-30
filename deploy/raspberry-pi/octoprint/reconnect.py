@@ -109,6 +109,14 @@ def obs_python(code, timeout=30):
     return c.run("docker", "exec", "neptune-observatory", "python3", "-c", code, timeout=timeout)
 
 
+def mapped_overlay(tag, volume):
+    text = c.overlay(tag, volume).replace("    devices: !reset []\n", "")
+    disabled = '      OCTOPRINT_USB_AUTO_CONNECT: "false"\n'
+    if text.count(disabled) != 1:
+        raise ValueError("Unexpected USB auto-connect guard")
+    return text.replace(disabled, "      OCTOPRINT_USB_AUTO_CONNECT: preserve\n")
+
+
 def reconnect(snapshot, revision):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Full candidate revision required")
@@ -178,11 +186,7 @@ def reconnect(snapshot, revision):
     folder = Path(tempfile.mkdtemp(prefix="reconnect-", dir=snapshot))
     mapped, rollback = folder / "mapped.yaml", folder / "rollback.yaml"
     # Retain the existing volume; the original Compose files supply the USB mapping.
-    mapped_text = c.overlay(tag, record["volume"]).replace("    devices: !reset []\n", "")
-    mapped_text = mapped_text.replace(
-        "      OCTOPRINT_MKS_AUTO_CONNECT:",
-        "      OCTOPRINT_USB_AUTO_CONNECT: preserve\n      OCTOPRINT_MKS_AUTO_CONNECT:",
-    )
+    mapped_text = mapped_overlay(tag, record["volume"])
     c.private_write(mapped, mapped_text)
     rollback_volume = "neptune-octoprint-rollback-" + uuid.uuid4().hex
     c.private_write(rollback, c.overlay(record["rollback_tag"], rollback_volume))
