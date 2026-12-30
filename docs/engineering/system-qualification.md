@@ -192,6 +192,19 @@ Evicted caches are regenerated on demand, not continuously. Historical G-code
 without verified source links and old project processing remain review items.
 Deploying this revision requires its own guarded approval.
 
+### Final deployment receipt
+
+The operator approved `a35fa5d319f970129c0832d7bd6de42c3e9bbcb9`.
+The guarded supervisor rechecked preflight at 00:14:21 UTC on December 30,
+2026, and verified the running revision, health, configuration and idle USB at
+00:14:37 UTC. OctoPrint remained running. Rollback assets were retained.
+The authenticated staging queue returned the verified `Precision-Calibration.stl`
+source and Precision Bridges V4 profile for the staged Standard G-code above.
+The actual kiosk displayed that source and mounted the G-code viewer canvas.
+The first preview request returned 503 under contention; a later direct read
+returned 200 and reopening the viewer succeeded. The interactive preview may
+still need a retry while rendering slots are occupied. No printer action was sent.
+
 ## Commissioning and measurement
 
 1. Obtain deployment authorization, then deploy the gateway and Observatory with
