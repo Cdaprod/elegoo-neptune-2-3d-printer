@@ -129,6 +129,27 @@ def terminal_modes(events):
     return position, extrusion
 
 
+def terminal_units(events):
+    """Accept only an acknowledged units command in this connection."""
+    units = pending = None
+    for event in events:
+        text = event.get("text", "")
+        if event.get("direction") == "send":
+            if pending:
+                units = None
+            cmd = text.removeprefix("Send: ").strip().upper()
+            pending = cmd if cmd in ("G20", "G21") else None
+            if cmd in ("M112", "M999"):
+                units = None
+        elif event.get("direction") == "recv" and pending:
+            line = text.removeprefix("Recv: ").strip()
+            if line.lower().startswith(("error:", "!!", "unknown command")):
+                units = pending = None
+            elif re.match(r"^ok(?:\s|$)", line, re.I):
+                units, pending = pending, None
+    return None if pending else units
+
+
 class CleaningService:
     def __init__(self, printer, executor, workflows, db_factory, commissioning_busy):
         self.printer, self.executor, self.workflows = printer, executor, workflows
@@ -417,6 +438,9 @@ class CleaningService:
         async with self.printer.io_lock:
             await self.idle()
             pid = await self.identity()
+            events, _, _ = await self.events()
+            if terminal_units(events) != "G21":
+                raise ValueError("Establish acknowledged G21 millimetre mode before capturing")
             if time.monotonic() - self.last_query < 5:
                 raise ValueError("Wait five seconds before another position query")
             self.last_query = time.monotonic()
@@ -445,7 +469,6 @@ class CleaningService:
             await self.idle()
             _, cursor, epoch = await self.events()
             self.sequence_guard, self.sequence_epoch = cursor, epoch
-            self.samples.clear()
             self.previews.clear()
             self.approved_clearance = None
             try:

@@ -8,6 +8,7 @@ import pytest
 from mks_wifi_bridge.nozzle_cleaning import (
     CleaningService,
     terminal_modes,
+    terminal_units,
     trajectory,
     validate_points,
 )
@@ -59,6 +60,9 @@ def test_modes_require_acknowledged_mm_and_extrusion_commands():
 
     ok = {"direction": "recv", "text": "Recv: ok"}
     events = [send("G21"), ok, send("G90"), ok, send("M82"), ok]
+    assert terminal_units(events) == "G21"
+    assert terminal_units(events + [send("G20")]) is None
+    assert terminal_units(events + [send("G20"), ok]) == "G20"
     assert terminal_modes(events) == ("G90", "M82")
     assert terminal_modes(events[:-1]) == (None, None)
     assert terminal_modes(events + [send("G20"), ok]) == (None, None)

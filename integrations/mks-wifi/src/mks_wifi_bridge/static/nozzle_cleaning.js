@@ -120,8 +120,8 @@ if (panel) {
       } else if (action === 'modes') {
         await api('/modes','POST',{extrusion_mode:$('clean-extrusion-mode').value,
           reference_confirmed:$('clean-reference').checked,confirmation:$('clean-mode-confirm').value});
-        $('clean-mode-confirm').value = ''; form(state.config);
-        message('Modes acknowledged. Read a fresh position before capturing.');
+        $('clean-mode-confirm').value = ''; invalidate();
+        message('Modes acknowledged. Read a fresh position before previewing.');
       } else if (action === 'save') {
         const temp = $('clean-temp').value;
         const result = await api('/config','PUT',{

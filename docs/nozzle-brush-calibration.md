@@ -23,8 +23,9 @@ trusted home and physically verify the brush, clips, cables and the entire path.
    three axes on the current connection. Motor release, coordinate resets and
    reconnects invalidate that evidence. If modal evidence is missing, the
    separately confirmed mode setup sets millimetres, absolute positioning and
-   the operator-selected extrusion mode without moving or heating. This clears
-   unsaved captures. Jog manually and read XYZ at each waypoint. Capture safe
+   the operator-selected extrusion mode without moving or heating. Jog manually
+   and read XYZ at each waypoint. Existing jogs may reset extrusion mode;
+   establish modes again after the final jog if preview requires them. Capture safe
    approach, wipe start, wipe end and safe exit; approach and exit must each
    be at least 2 mm above the highest contact point. Captures are rate limited
    and expire after 30 minutes. A changed connection or reference requires
