@@ -31,6 +31,15 @@ class Archive:
         return db
 
 
+def test_inventory_batches_database_reads(tmp_path):
+    archive = Archive(tmp_path)
+    reconciler = Reconciler(archive)
+    with patch.object(archive, "db", wraps=archive.db) as connections:
+        inventory = reconciler.audit()
+    assert len(inventory) == 4
+    assert connections.call_count == 1
+
+
 def test_inventory_and_idempotent_schedule(tmp_path):
     archive = Archive(tmp_path)
     reconcile = Reconciler(archive)

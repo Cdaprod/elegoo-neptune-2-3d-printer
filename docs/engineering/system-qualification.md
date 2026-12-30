@@ -276,3 +276,25 @@ The follow-up removes that timer while retaining the in-flight and resource
 limits, and rechecks resources between individual jobs with a short yield.
 Idle or resource-deferred workers still back off. This is covered by a
 regression exercising repeated cached requests.
+
+### Live qualification receipt
+
+At 2026-12-30 02:08 UTC, revision `c815e02` was deployed and healthy;
+OctoPrint remained running. A low priority read-only SHA-256 pass verified
+all 259 archived originals. Independent embedded-settings inspection of the
+45 G-code files found 8 matching recorded settings, 34 unverified and 3
+incorrectly classified. The three contained 0.20 mm Classic rather than the
+requested 0.08 mm Arachne; their source already has three newer 0.08 mm
+alternatives. Historical bytes remain intact. A match covers recorded keys,
+not physical print qualification.
+
+The live inventory showed 139 processing, 53 stale and 67 blocked at the
+sample time; it is a changing worker snapshot, not a final completion count.
+The cache used approximately 108 MiB, the archive 417 MiB including cache,
+and retained update state 2.1 GiB. Root storage had 26 GiB free. The
+touchscreen showed the inventory and calibration form at 1280×400. Routine
+requests exposed costly per-asset database connections in inventory reads;
+the follow-up batches these reads and tests the connection count.
+
+The operator was unable to AirDrop during this session. The fresh transfer
+and physical calibration remain pending. No printer commands were sent.

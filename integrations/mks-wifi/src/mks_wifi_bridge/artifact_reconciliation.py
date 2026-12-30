@@ -31,12 +31,15 @@ def applicable(filename):
     return ()
 
 
-def cache_present(archive, sha, kind):
+def cache_present(archive, sha, kind, index=None):
     if kind == "source_integrity":
-        with archive.db() as db:
-            row = db.execute(
-                "SELECT size,mtime_ns FROM artifact_integrity_checks WHERE sha=?", (sha,)
-            ).fetchone()
+        if index is not None:
+            row = index["integrity"].get(sha)
+        else:
+            with archive.db() as db:
+                row = db.execute(
+                    "SELECT size,mtime_ns FROM artifact_integrity_checks WHERE sha=?", (sha,)
+                ).fetchone()
         if not row:
             return False
         try:
@@ -48,12 +51,17 @@ def cache_present(archive, sha, kind):
         except OSError:
             return False
     if kind == "project_refresh":
+        if index is not None:
+            row = index["projects"].get(sha)
+            return bool(row and row["processor"] == PROJECT_VERSION)
         with archive.db() as db:
             row = db.execute(
                 "SELECT processor FROM slicer_projects WHERE sha256=?", (sha,)
             ).fetchone()
             return bool(row and row[0] == PROJECT_VERSION)
     if kind == "slice_settings":
+        if index is not None:
+            return sha in index["settings"]
         with archive.db() as db:
             return bool(
                 db.execute(
@@ -62,6 +70,8 @@ def cache_present(archive, sha, kind):
                 ).fetchone()
             )
     if kind == "model_registration":
+        if index is not None:
+            return sha in index["registered"]
         with archive.db() as db:
             return bool(
                 db.execute(
@@ -202,6 +212,10 @@ class Reconciler:
                     "SELECT sha,result FROM slice_setting_observations WHERE version=?", (VERSION,)
                 )
             }
+            integrity = {
+                r["sha"]: dict(r)
+                for r in db.execute("SELECT sha,size,mtime_ns FROM artifact_integrity_checks")
+            }
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             projects = (
                 {
@@ -241,6 +255,12 @@ class Reconciler:
                 for r in db.execute("""SELECT DISTINCT sha256 FROM artifact_provenance
                 WHERE provider IN ('http','lilbitdrop','native_airdrop','filesystem_watcher')""")
             }
+        index = {
+            "integrity": integrity,
+            "projects": projects,
+            "settings": settings,
+            "registered": registered,
+        }
         items = []
         for row in rows:
             sha, name = row["sha256"], row["filename"]
@@ -268,7 +288,7 @@ class Reconciler:
             for kind in kinds:
                 record = jobs.get((sha, kind), {})
                 entry["derivatives"][kind] = {
-                    "resident": cache_present(self.archive, sha, kind),
+                    "resident": cache_present(self.archive, sha, kind, index),
                     "state": record.get("state", "untracked"),
                     "error": record.get("error"),
                 }
