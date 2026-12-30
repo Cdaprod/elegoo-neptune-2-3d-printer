@@ -14,7 +14,9 @@ from pathlib import Path
 
 from prepare import digest, verify
 
-REVISION = "81b3db4ea5d9a0ff0c04393615af9380a710b4de"
+# Proposed brush commissioning candidate. Applying still requires separate
+# authorization, matching offline qualification, and the disconnected USB guard.
+REVISION = "69305eede4a8f051c5494afb36193697ac03fdb0"
 CONTAINER = "neptune-octoprint"
 REQUIRED = {
     "neptune_terminal",
