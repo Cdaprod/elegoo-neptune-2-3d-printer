@@ -456,6 +456,14 @@
       footer { padding-top: 22px; }
     }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+    #nozzle-cleaning { margin: 12px 0; }
+    #nozzle-cleaning summary { cursor:pointer; font-weight:700; color:var(--cyan, #5ed7e9); }
+    #nozzle-cleaning .cleaning-points, #nozzle-cleaning .cleaning-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); gap:8px; margin:12px 0; }
+    #nozzle-cleaning .cleaning-points div, #nozzle-cleaning .cleaning-settings label { display:grid; gap:5px; }
+    #nozzle-cleaning input[type=number], #nozzle-cleaning select, #clean-confirm { max-width:180px; padding:7px; }
+    #nozzle-cleaning .preview-actions { margin:10px 0; }
+    #nozzle-cleaning button:disabled { opacity:.45; cursor:not-allowed; }
+    #cleaning-message { overflow-wrap:anywhere; }
   </style>
 </head>
 <body>
@@ -576,6 +584,47 @@
 
       <section class="view" id="view-motion" aria-label="Motion telemetry">
         <div class="view-heading"><div><h1>Motion Telemetry</h1><p>Firmware-reported coordinates, operator references, and planned G-code paths are shown as separate signals.</p></div><div class="range" role="group" aria-label="Motion chart time range"><button data-motion-range="5">5m</button><button data-motion-range="15" class="active">15m</button><button data-motion-range="60">1h</button></div></div>
+        <details class="card" id="nozzle-cleaning"><summary>Nozzle Cleaning · brush calibration</summary>
+          <p>Capture firmware coordinates after manually positioning the nozzle. No action below homes or heats the printer.</p>
+          <p id="cleaning-identity">Open to load printer configuration.</p>
+          <details><summary>Establish modal reference if unavailable</summary>
+            <p>Changes only units and coordinate modes. Select the extrusion mode expected by your workflow.</p>
+            <label>Extrusion mode <select id="clean-extrusion-mode"><option value="M82">Absolute · M82</option><option value="M83">Relative · M83</option></select></label>
+            <label>Type SET MODES <input id="clean-mode-confirm" autocomplete="off"></label>
+            <button class="btn" type="button" data-clean="modes">Set G21 / G90 / extrusion mode</button>
+          </details>
+          <div class="preview-actions"><button class="btn" type="button" data-clean="position">Read XYZ · M114</button>
+            <span id="cleaning-position">No position sample</span></div>
+          <div class="cleaning-points">
+            <div><button type="button" data-point="approach">Capture safe approach</button><span data-value="approach">Not captured</span></div>
+            <div><button type="button" data-point="start">Capture wipe start</button><span data-value="start">Not captured</span></div>
+            <div><button type="button" data-point="end">Capture wipe end</button><span data-value="end">Not captured</span></div>
+            <div><button type="button" data-point="exit">Capture safe exit</button><span data-value="exit">Not captured</span></div>
+          </div>
+          <div class="cleaning-settings">
+            <label>Round trips <input id="clean-passes" type="number" min="1" max="5" value="2"></label>
+            <label>Wipe mm/s <input id="clean-wipe" type="number" min="1" max="10" value="5"></label>
+            <label>Travel mm/s <input id="clean-travel" type="number" min="1" max="30" value="15"></label>
+            <label>Required nozzle °C (optional) <input id="clean-temp" type="number" min="150" max="260" placeholder="None"></label>
+          </div>
+          <label><input id="clean-reference" type="checkbox"> I verified all axes are homed and these coordinates use the correct reference.</label>
+          <div class="preview-actions"><button class="btn" type="button" data-clean="save">Save calibration</button>
+            <button class="btn" type="button" data-clean="reload">Reload</button></div>
+          <hr><label>Preview <select id="clean-mode"><option value="clearance">Above brush · reduced speed</option><option value="wipe">Brush contact</option></select></label>
+          <button class="btn" type="button" data-clean="preview">Review trajectory from last XYZ sample</button>
+          <svg id="clean-plot" viewBox="0 0 360 180" role="img" aria-label="Top view of planned XY trajectory" style="width:100%;max-width:460px;background:#0c1c2b"></svg>
+          <pre id="clean-gcode" style="white-space:pre-wrap;max-height:150px;overflow:auto">No trajectory reviewed.</pre>
+          <label><input id="clean-clear" type="checkbox"> I physically verified clearance for the entire displayed path.</label>
+          <label><input id="clean-idle" type="checkbox"> The printer is idle, with no SD print or other command source active.</label>
+          <label><input id="clean-observed" type="checkbox"> I physically observed the completed action and verified its result.</label>
+          <label>Type the selected action <input id="clean-confirm" autocomplete="off" placeholder="CLEARANCE TEST or WIPE"></label>
+          <div class="preview-actions"><button class="btn" type="button" data-clean="start">Start selected action</button>
+            <button class="btn" type="button" data-clean="cancel">Cancel after current move</button>
+            <button class="btn" type="button" data-clean="approve">Confirm clearance test</button>
+            <button class="btn" type="button" data-clean="qualify">Qualify observed wipe</button>
+            <button class="btn" type="button" data-clean="export">View qualified preflight</button></div>
+          <p id="cleaning-message" role="status" aria-live="polite"></p>
+        </details>
         <article class="card motion-status" id="motion-status"><div id="motion-status-text">M114 polling and one-shot queries are disabled until separately authorized. No simulated values are shown.</div><div class="preview-actions" style="margin-top:10px"><button class="btn" id="motion-query-button" type="button" disabled>One-shot M114 query · disabled</button><span class="disabled-note" id="motion-query-note">Read-only position queries require explicit server opt-in and a fresh idle state.</span></div></article>
         <div class="grid motion-axis-grid" style="margin-top:12px">
           <article class="card motion-axis"><small id="motion-x-label">X · mm</small><strong id="motion-x">—</strong></article>
@@ -699,6 +748,9 @@
   <script>
     (() => {
       const $ = (id) => document.getElementById(id);
+      import("/static/nozzle_cleaning.js").catch(() => {
+        $("cleaning-message").textContent = "Nozzle cleaning controls could not be loaded.";
+      });
       let catalogLoading = null;
       const state = { terminal: null, terminalPaused: false, terminalFilter: "all", terminalUpdated: null, snapshot: null, history: [], motion: null, selectedTime: null, diagnostics: null, sd: null, sdUpload: null, selectedSdFile: null, selectedUploadFile: null, catalog: null, pendingMacro: null, pendingCommissioning: false, pendingOriginCard: null, lastPreview: null, operationResults: {}, reopenPreviewAfterArm: false, operatorModeArmed: false, activeOperationId: null, range: 15, feedRange: 5, feedPanMs: 0, feedScrubMs: null, feedDemo: false, feedDemoData: null, feedSession: null, socket: null, retry: 1000, fallback: null, toastTimer: null, printHistory: null, octoprintCapabilities: null };
       let twinModulePromise = null;

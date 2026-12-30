@@ -309,7 +309,15 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
             }
         }
 
-    backend = SimpleNamespace(get=get, base_url="http://octoprint", api_key="test-only")
+    reads = []
+
+    async def read_local_file(name):
+        reads.append(name)
+        return next(data for filename, data in uploads if filename == name)
+
+    backend = SimpleNamespace(
+        get=get, read_local_file=read_local_file, base_url="http://octoprint", api_key="test-only"
+    )
     timeline = MotionTimeline(tmp_path / "bay.sqlite")
     store = FabricationArchive(timeline)
     source = tmp_path / "plate.gcode"
@@ -335,7 +343,8 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
     result = client.post(endpoint, json=confirmation)
     assert result.status_code == 200 and result.json()["print_started"] is False
     assert len(uploads) == 1 and uploads[0][1] == source.read_bytes()
-    assert calls == ["/api/connection", "/api/printerprofiles", "/api/files/local"]
+    assert calls == ["/api/connection", "/api/printerprofiles"]
+    assert reads == [uploads[0][0]]
     assert client.post(endpoint, json=confirmation).status_code == 409
     assert len(uploads) == 1
     foreign = tmp_path / "Neptune-compatible-name.gcode"
@@ -404,8 +413,13 @@ def test_print_start_requires_verified_stage_and_explicit_operator_confirmation(
         calls.append(filename)
         return {"accepted": True}
 
+    async def read_local_file(filename):
+        assert filename == delivered_name
+        return source.read_bytes()
+
     backend = SimpleNamespace(
         get=get,
+        read_local_file=read_local_file,
         start_local_file=start_local_file,
         base_url="http://octoprint",
         api_key="test-only",
@@ -617,8 +631,10 @@ def test_preparation_atomic_resolution(tmp_path, monkeypatch):
     with store.db() as db:
         db.executemany(
             "INSERT INTO artifact_stages(id,sha256,created_at,status) VALUES(?,?,?,?)",
-            [(f"{i:032x}", stage["sha256"], "2099-01-01T00:00:00Z", stage["status"])
-             for i in range(101)],
+            [
+                (f"{i:032x}", stage["sha256"], "2099-01-01T00:00:00Z", stage["status"])
+                for i in range(101)
+            ],
         )
     assert stage["id"] not in {item["id"] for item in store.stages()}
     assert stage["id"] in {item["id"] for item in store.stages(stage["id"])}

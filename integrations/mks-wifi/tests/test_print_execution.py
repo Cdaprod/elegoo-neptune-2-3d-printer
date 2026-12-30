@@ -32,6 +32,7 @@ def rig(tmp_path, monkeypatch):
         monkeypatch.setenv(key, value)
     state = SimpleNamespace(
         files={},
+        payloads={},
         starts=[],
         selects=[],
         job="Operational",
@@ -82,11 +83,16 @@ def rig(tmp_path, monkeypatch):
 
     def upload(_base, _key, name, data):
         state.files[name] = hashlib.sha1(data).hexdigest()
+        state.payloads[name] = data
         return {"status": "imported", "filename": name}
+
+    async def read_local_file(name):
+        return state.payloads[name] if state.hash_ok else b"corrupted download"
 
     monkeypatch.setattr(observatory, "upload_local_gcode", upload)
     backend = SimpleNamespace(
         get=get,
+        read_local_file=read_local_file,
         start_local_file=start,
         select_local_file=select,
         base_url="http://mock",

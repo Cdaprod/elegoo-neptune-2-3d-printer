@@ -22,7 +22,9 @@ def test_new_gateway_jobs_cannot_be_claimed_by_legacy_worker(tmp_path, monkeypat
     sha = gateway.enqueue(db, tmp_path, source, "explicit_operator", "precision-labels", "0.08")
     row = db.execute("SELECT * FROM jobs WHERE sha=?", (sha,)).fetchone()
     assert (row["pipeline_version"], row["state"], row["precision_height"]) == (
-        3, "queued_v3", "0.08"
+        3,
+        "queued_v3",
+        "0.08",
     )
     assert not db.execute(
         "SELECT 1 FROM jobs WHERE state IN ('queued','slicing','delivering','retry')"
@@ -663,8 +665,10 @@ def test_delivery_rejection_classification(tmp_path, monkeypatch, status, perman
     path = tmp_path / "test.gcode"
     path.write_text("G1 X1 E1\n")
     monkeypatch.setattr(delivery.keychain, "get", lambda: "test")
+
     def reject(*args, **kwargs):
         raise ValueError(f"Canonical ingestion rejected transfer (HTTP {status})")
+
     monkeypatch.setattr(delivery, "forward", reject)
     with pytest.raises(ValueError) as error:
         delivery.send(path, "test")

@@ -178,18 +178,16 @@ def test_feature_colors_distinguish_support_bridges_and_solid_infill() -> None:
 
 
 def test_orca_height_annotations_drive_display_bead_height():
-    model = reconstruct(io.StringIO(
-        "G90\nM83\n;HEIGHT:0.08\n;WIDTH:0.38\n"
-        "G0 X0 Y0 Z0.2\nG1 X10 E0.3\n"
-    ))
+    model = reconstruct(
+        io.StringIO("G90\nM83\n;HEIGHT:0.08\n;WIDTH:0.38\nG0 X0 Y0 Z0.2\nG1 X10 E0.3\n")
+    )
     assert model["path_ranges"][0]["height"] == pytest.approx(0.08)
 
 
 def test_marlin_positioning_modes_reset_extruder_override():
-    model = reconstruct(io.StringIO(
-        "G91\nG1 X5 E1\nG1 X5 E1\nG90\nM83\nG1 X15 E1\n"
-        "G90\nG1 X20 E3\nG1 X25 E4\n"
-    ))
+    model = reconstruct(
+        io.StringIO("G91\nG1 X5 E1\nG1 X5 E1\nG90\nM83\nG1 X15 E1\nG90\nG1 X20 E3\nG1 X25 E4\n")
+    )
     assert model["stats"]["extrusion_segments"] == 4
     assert model["bounds"][1][0] == 25
     # The repeated absolute E at X20 is travel after G90 clears M83.
@@ -197,38 +195,40 @@ def test_marlin_positioning_modes_reset_extruder_override():
 
 
 def test_arc_center_modes_and_unsupported_planes_are_disclosed():
-    absolute = reconstruct(io.StringIO(
-        "G90\nM83\nG0 X0 Y0 Z0.2\nG90.1\nG3 X10 Y0 I5 J0 E1\n"
-        "G18\nG2 X20 Z1 I5 K1 E1\n"
-    ))
-    relative = reconstruct(io.StringIO(
-        "G90\nM83\nG0 X0 Y0 Z0.2\nG91.1\nG3 X10 Y0 I5 J0 E1\n"
-    ))
+    absolute = reconstruct(
+        io.StringIO("G90\nM83\nG0 X0 Y0 Z0.2\nG90.1\nG3 X10 Y0 I5 J0 E1\nG18\nG2 X20 Z1 I5 K1 E1\n")
+    )
+    relative = reconstruct(io.StringIO("G90\nM83\nG0 X0 Y0 Z0.2\nG91.1\nG3 X10 Y0 I5 J0 E1\n"))
     assert absolute["stats"]["arcs_represented_as_chords"] == 1
-    assert absolute["segments"][:len(relative["segments"])] == relative["segments"]
+    assert absolute["segments"][: len(relative["segments"])] == relative["segments"]
 
 
 def test_fast_travel_updates_position_without_depositing():
-    model = reconstruct(io.StringIO(
-        "G90\nM83\nG1 X1 Y1 Z0.2 F1800\n"
-        "G1 X2 Y1 E0.1 F1800\n"
-        "G1 X20 Y20 F12000\n"
-        "G1 X21 Y20 E0.1 F1800\n"
-    ))
+    model = reconstruct(
+        io.StringIO(
+            "G90\nM83\nG1 X1 Y1 Z0.2 F1800\n"
+            "G1 X2 Y1 E0.1 F1800\n"
+            "G1 X20 Y20 F12000\n"
+            "G1 X21 Y20 E0.1 F1800\n"
+        )
+    )
     assert [s[:6] for s in model["segments"]] == [
-        [1, 1, 0.2, 2, 1, 0.2], [20, 20, 0.2, 21, 20, 0.2]
+        [1, 1, 0.2, 2, 1, 0.2],
+        [20, 20, 0.2, 21, 20, 0.2],
     ]
 
 
 def test_radius_arcs_width_and_retraction_reset():
-    model = reconstruct(io.StringIO(
-        "G90\nM82\nG92 E0\nG1 X0 Y0 Z0.2\n"
-        ";WIDTH:0.37\nG3 X10 Y0 R5 E1\n"
-        "G1 E0.6\nG92 E0\nG1 X20 Y0 E0.2\n"
-        "G1 X30 Y0 E0.6\n"
-    ))
+    model = reconstruct(
+        io.StringIO(
+            "G90\nM82\nG92 E0\nG1 X0 Y0 Z0.2\n"
+            ";WIDTH:0.37\nG3 X10 Y0 R5 E1\n"
+            "G1 E0.6\nG92 E0\nG1 X20 Y0 E0.2\n"
+            "G1 X30 Y0 E0.6\n"
+        )
+    )
     assert model["stats"]["arcs_represented_as_chords"] == 0
     assert any(abs(s[1]) > 1 for s in model["segments"])
-    assert all(abs(s[6] - .37) < 1e-6 for s in model["segments"])
+    assert all(abs(s[6] - 0.37) < 1e-6 for s in model["segments"])
     # The final move first repays the remaining 0.2 mm of retraction.
     assert any(s[0] >= 24.99 and s[3] == 30 for s in model["segments"])

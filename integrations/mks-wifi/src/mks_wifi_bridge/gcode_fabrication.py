@@ -98,8 +98,10 @@ def radius_center(start, end, radius, clockwise):
         return None
     height = math.sqrt(max(0, radius * radius - chord * chord / 4))
     sign = (-1 if clockwise else 1) * (1 if radius >= 0 else -1)
-    return ((start[0] + end[0]) / 2 - sign * dy * height / chord,
-            (start[1] + end[1]) / 2 + sign * dx * height / chord)
+    return (
+        (start[0] + end[0]) / 2 - sign * dy * height / chord,
+        (start[1] + end[1]) / 2 + sign * dx * height / chord,
+    )
 
 
 def reconstruct(stream: TextIO) -> dict[str, Any]:
@@ -227,8 +229,9 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
         }
         # Feed rates are mm/min and routinely exceed the coordinate bound
         # (e.g. F12000 travel). Skipping such moves invents extrusion spans.
-        if any(not math.isfinite(v) or (axis != "F" and abs(v) > 10000)
-               for axis, v in args.items()):
+        if any(
+            not math.isfinite(v) or (axis != "F" and abs(v) > 10000) for axis, v in args.items()
+        ):
             continue
         if operation == 92:
             flush_path()
@@ -279,7 +282,7 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
                 sweep = (2 * math.pi) * (1 if operation == 3 else -1)
             if radius > 0.00001:
                 # Bound chord sagitta to 0.02 mm where the segment budget permits.
-                step_angle = 2 * math.acos(max(-1, min(1, 1 - .02 / radius)))
+                step_angle = 2 * math.acos(max(-1, min(1, 1 - 0.02 / radius)))
                 steps = max(2, min(300, math.ceil(abs(sweep) / max(step_angle, 1e-6))))
                 for n in range(1, steps):
                     fraction = n / steps

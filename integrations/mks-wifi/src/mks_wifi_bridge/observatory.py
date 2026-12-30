@@ -1030,7 +1030,8 @@ def create_app(
                 rows = db.execute(
                     "SELECT s.delivered_filename,a.filename FROM artifact_stages s "
                     "JOIN fabrication_artifacts a ON a.sha256=s.sha256 "
-                    f"WHERE s.delivered_filename IN ({placeholders})", staged_names,
+                    f"WHERE s.delivered_filename IN ({placeholders})",
+                    staged_names,
                 ).fetchall()
                 labels = {row[0]: row[1] for row in rows}
                 for session in sessions:
@@ -1237,6 +1238,21 @@ def create_app(
                 status_code=423,
                 detail="Machine controls are locked. Arm an authorized control session first.",
             )
+
+    from .nozzle_cleaning import cleaning_router
+
+    app.include_router(
+        cleaning_router(
+            printer,
+            command_executor,
+            workflows,
+            fabrication_archive.db,
+            require_auth,
+            require_control_token,
+            require_control_auth,
+            lambda: app.state.cooldown_in_progress,
+        )
+    )
 
     async def require_commissioning_auth(request: Request) -> None:
         await require_auth(request)
@@ -1842,7 +1858,11 @@ def create_app(
                     stored = await printer.backend.read_local_file(delivered_filename)
                     await asyncio.to_thread(
                         fabrication_archive.record_verified_delivery,
-                        stage_id, row["sha256"], delivered_filename, payload, stored,
+                        stage_id,
+                        row["sha256"],
+                        delivered_filename,
+                        payload,
+                        stored,
                     )
                 except (ValueError, KeyError, TypeError, OctoPrintError):
                     with fabrication_archive.db() as db:
@@ -1899,7 +1919,11 @@ def create_app(
                 stored = await printer.backend.read_local_file(filename)
                 digest = await asyncio.to_thread(
                     fabrication_archive.record_verified_delivery,
-                    stage_id, row["sha256"], filename, original, stored,
+                    stage_id,
+                    row["sha256"],
+                    filename,
+                    original,
+                    stored,
                 )
                 return {"stage_id": stage_id, "execution_sha256": digest, "print_started": False}
             except (OSError, ValueError, TypeError, OctoPrintError) as exc:
@@ -2006,14 +2030,17 @@ def create_app(
                 with fabrication_archive.db() as db:
                     copy = db.execute(
                         "SELECT source_sha256,execution_sha256 FROM stage_delivery_copies "
-                        "WHERE stage_id=?", (stage_id,),
+                        "WHERE stage_id=?",
+                        (stage_id,),
                     ).fetchone()
                 execution_sha = row["sha256"]
                 if copy:
                     if copy["source_sha256"] != row["sha256"]:
                         raise ValueError("Delivery source identity changed")
                     execution_sha = copy["execution_sha256"]
-                execution_path = await asyncio.to_thread(fabrication_archive.verified, execution_sha)
+                execution_path = await asyncio.to_thread(
+                    fabrication_archive.verified, execution_sha
+                )
                 with execution_path.open("rb") as stream:
                     expected = hashlib.file_digest(stream, "sha256").hexdigest()
                 stored = await printer.backend.read_local_file(filename)

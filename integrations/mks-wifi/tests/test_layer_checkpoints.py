@@ -350,6 +350,7 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
     monkeypatch.setattr(module, "upload_local_gcode", upload)
     backend = SimpleNamespace(
         get=get,
+        read_local_file=lambda name: async_result(original if name == original_name else b""),
         inspection_status=lambda: async_result(host),
         inspection_command=inspection_command,
         start_local_file=lambda name: async_result(starts.append(name) or {"accepted": True}),
@@ -402,8 +403,12 @@ def test_inspection_capability_requires_explicit_native_interlock():
 
     from mks_wifi_bridge.layer_checkpoints import install
 
-    host = {"host_adapter": True, "automatic_parking": True,
-            "parking_commissioned": True, "motherboard_sd": False}
+    host = {
+        "host_adapter": True,
+        "automatic_parking": True,
+        "parking_commissioned": True,
+        "motherboard_sd": False,
+    }
 
     class Backend:
         async def get(self, _endpoint):

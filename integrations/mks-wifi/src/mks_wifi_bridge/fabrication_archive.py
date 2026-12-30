@@ -421,8 +421,10 @@ class FabricationArchive:
         digest = hashlib.sha256(stored).hexdigest()
         if digest != source_sha:
             submission = ArtifactSubmission(
-                f"{stage_id}-{digest[:16]}.gcode", "observatory_octoprint_execution",
-                f"neptune://stage/{stage_id}", expected_sha256=digest,
+                f"{stage_id}-{digest[:16]}.gcode",
+                "observatory_octoprint_execution",
+                f"neptune://stage/{stage_id}",
+                expected_sha256=digest,
             )
             if FabricationIngestion(self).submit(submission, BytesIO(stored)) != digest:
                 raise ValueError("Stored execution artifact identity changed")
