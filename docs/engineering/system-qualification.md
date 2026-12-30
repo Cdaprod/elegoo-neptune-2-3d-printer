@@ -298,3 +298,15 @@ the follow-up batches these reads and tests the connection count.
 
 The operator was unable to AirDrop during this session. The fresh transfer
 and physical calibration remain pending. No printer commands were sent.
+
+The operator approved `879f940`; the guarded deployment completed and the
+running Observatory image reported that exact revision and healthy status.
+OctoPrint remained running. The two live inventory pages returned 259 unique
+assets in 0.17 s and 0.14 s, and the kiosk displayed the qualification dialog
+at 128×400. At that snapshot the classifications were 139 processing, 53 stale,
+67 blocked, 0 complete and 0 incomplete; these are not final worker results.
+Preview cache eviction is expected. Three toolpaths contained no deposited
+filament and one exceeded the display budget; their originals remain intact.
+Release acceptance still requires the worker to settle, review of blocked
+assets, a fresh unattended iPhone transfer and operator-controlled physical
+calibration. No printer commands were sent.
