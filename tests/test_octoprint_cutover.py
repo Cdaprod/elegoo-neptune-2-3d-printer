@@ -218,3 +218,9 @@ def test_reconnection_requests_are_scoped_and_compile(monkeypatch):
     assert overlay.count("OCTOPRINT_USB_AUTO_CONNECT:") == 1
     assert "OCTOPRINT_USB_AUTO_CONNECT: preserve" in overlay
     assert "devices: !reset" not in overlay
+    record = {"candidate_image": "new", "rollback_image": "old"}
+    receipt = {"status": "deployed", "revision": "rev", **record}
+    assert module.matches_cutover(record, "new", receipt, True, "rev")
+    assert not module.matches_cutover(record, "new", receipt, False, "rev")
+    assert not module.matches_cutover(record, "new", receipt, True, "other")
+    assert not module.matches_cutover(record, "new", {**receipt, "rollback_image": "other"}, True, "rev")

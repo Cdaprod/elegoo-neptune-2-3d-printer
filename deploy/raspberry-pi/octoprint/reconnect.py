@@ -117,6 +117,16 @@ def mapped_overlay(tag, volume):
     return text.replace(disabled, "      OCTOPRINT_USB_AUTO_CONNECT: preserve\n")
 
 
+def matches_cutover(record, live_image, receipt, same_snapshot, revision):
+    return (
+        same_snapshot
+        and live_image == record["candidate_image"] == receipt.get("candidate_image")
+        and receipt.get("status") == "deployed"
+        and receipt.get("revision") == revision
+        and receipt.get("rollback_image") == record["rollback_image"]
+    )
+
+
 def reconnect(snapshot, revision):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Full candidate revision required")
@@ -138,7 +148,7 @@ def reconnect(snapshot, revision):
         raise ValueError("Matching offline qualification required")
     live = c.inspect(c.CONTAINER)
     if (
-        live["Image"] != record["original_image"]
+        live["Image"] not in (record["original_image"], record["candidate_image"])
         or live["HostConfig"].get("Devices")
         or not c.disconnected(c.read_observatory())
     ):
@@ -170,6 +180,10 @@ def reconnect(snapshot, revision):
     prior = json.loads((previous.parent / "deployment.json").read_text())
     if prior.get("status") != "deployed" or prior.get("candidate_image") != live["Image"]:
         raise ValueError("Prior deployment receipt mismatch")
+    if live["Image"] != record["original_image"] and not matches_cutover(
+        record, live["Image"], prior, previous.parent.parent == snapshot, revision
+    ):
+        raise ValueError("Live candidate does not match this snapshot's guarded cutover")
     if not (previous.parent / "usb-ready.yaml").is_file():
         raise ValueError("USB staging receipt missing")
     files = files[:-1]
