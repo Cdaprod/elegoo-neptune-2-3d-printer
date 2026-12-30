@@ -1054,9 +1054,31 @@ class FabricationArchive:
             from .gateway_provenance import warnings_for_metadata
 
             for row in rows:
-                row["gateway_warnings"] = warnings_for_metadata(
-                    json.loads(row.pop("gateway_metadata"))
-                )
+                metadata = json.loads(row.pop("gateway_metadata"))
+                row["gateway_warnings"] = warnings_for_metadata(metadata)
+                row["gateway_sources"] = []
+                for claim in metadata.get("gateway_slice_claims", []):
+                    source = claim.get("source_sha256")
+                    if not source:
+                        continue
+                    linked = db.execute(
+                        "SELECT 1 FROM artifact_relationships r "
+                        "JOIN artifact_provenance p ON p.sha256=r.child_sha256 "
+                        "JOIN artifact_custody c ON c.sha256=p.sha256 "
+                        "WHERE r.parent_sha256=? AND r.child_sha256=? "
+                        "AND r.relationship='derived_from' AND p.provider='filesystem_watcher' "
+                        "AND p.source_uri=? AND c.archived=1 LIMIT 1",
+                        (row["sha256"], source, "printbay-gateway:source:" + source),
+                    ).fetchone()
+                    if linked:
+                        row["gateway_sources"].append(
+                            {
+                                "sha256": source,
+                                "filename": claim["original_filename"],
+                                "process": claim["profiles"]["process"],
+                                "profile_sha256": claim["profile_sha256"],
+                            }
+                        )
             return rows
 
     def stage_artifact(

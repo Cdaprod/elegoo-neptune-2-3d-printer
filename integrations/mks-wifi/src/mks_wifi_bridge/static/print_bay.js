@@ -924,8 +924,10 @@ function renderArchiveStages(data,capabilities){
    // The server constructs the submission key after validating the exact package/executable relationship.
    const match=/^orca:([0-9a-f]{64}):([0-9a-f]{64})$/.exec(selected.slicer_submission_key||'');
    const packageSha=selected.package_sha||(match&&match[2]===selected.sha256&&match[1]!==selected.sha256?match[1]:null);
-   selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16)+(selected.plate_id?' · Plate '+selected.plate_id:''):'Source 3MF relationship unverified';
-   selectedProvenance.title=packageSha||'No verified source package for this submission';
+   const gatewaySources=selected.gateway_sources||[];
+   selectedProvenance.textContent=packageSha?'Exact submitted 3MF · '+packageSha.slice(0,16)+(selected.plate_id?' · Plate '+selected.plate_id:''):
+    gatewaySources.length?'Gateway source · '+gatewaySources.map(s=>s.filename+' · '+s.process).join(' / '):'Source relationship unverified';
+   selectedProvenance.title=packageSha||gatewaySources.map(s=>s.sha256+' · '+s.profile_sha256).join('\n')||'No verified source for this submission';
    const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect exact G-code in 3D';inspect.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(selected.sha256,selected.filename)).catch(e=>message(e.message));selectedActions.append(inspect);
   }
   // Keep the selected job's review actions available even when its queue page changes.

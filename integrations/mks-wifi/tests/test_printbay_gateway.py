@@ -357,6 +357,17 @@ def test_gateway_archive_and_candidate_link(tmp_path, monkeypatch):
         assert jobs[0]["profiles"]["machine"] == "Neptune Observatory"
         assert "printbay-gateway:" not in str(jobs)
         assert not client.get("/api/printbay/jobs?q=missing").json()["items"]
+        stage = client.post(f"/api/fabrication/artifacts/{code_sha}/stage")
+        assert stage.status_code == 200
+        staged = client.get("/api/fabrication/staging/queue").json()["items"][0]
+        assert staged["gateway_sources"] == [
+            {
+                "sha256": source_sha,
+                "filename": "part.stl",
+                "process": "Balanced",
+                "profile_sha256": "a" * 64,
+            }
+        ]
         warning_manifest = dict(manifest, warnings=["Floating regions require review"])
         warning = client.post(
             endpoint + "part.gcode",
