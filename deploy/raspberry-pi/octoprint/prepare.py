@@ -89,6 +89,23 @@ def verify(path):
                     raise ValueError("Snapshot checksum mismatch")
 
 
+def rollback_volume_matches(manifest, record, volume, image_id):
+    """Accept a restored volume only with the matching guarded rollback receipt."""
+    if record.get("volume") == volume:
+        return True
+    for receipt in manifest.parent.glob("deployment-*/deployment.json"):
+        state = json.loads(receipt.read_text())
+        if (
+            state.get("status") == "rolled_back"
+            and state.get("revision") == record.get("revision")
+            and state.get("candidate_image") == record.get("candidate_image")
+            and state.get("rollback_image") == image_id == record.get("rollback_image")
+            and state.get("rollback_volume") == volume
+        ):
+            return True
+    return False
+
+
 def snapshot_image(running, tag):
     config = running["Config"]
     if config.get("Entrypoint") != ["/init"] or config.get("Cmd") or config.get("User"):
@@ -160,7 +177,7 @@ def prepare(revision, reuse_rollback_image=None, reuse_rollback_tag=None):
                     prior.get("rollback_tag") == rollback
                     and prior.get("rollback_image") == reuse_rollback_image
                     and prior.get("original_image") == running["Image"]
-                    and prior.get("volume") == volume
+                    and rollback_volume_matches(manifest, prior, volume, running["Image"])
                 ):
                     archive = manifest.parent / "octoprint.tar.gz"
                     if digest(archive) != prior["backup_sha256"]:

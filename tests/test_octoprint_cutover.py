@@ -182,6 +182,27 @@ def test_cutover_requires_offline_and_removes_usb_mapping(monkeypatch):
     compile(probe.PROBE_PLUGIN, "probe-plugin", "exec")
 
 
+def test_restored_volume_requires_matching_rollback_receipt(tmp_path):
+    import json
+
+    directory = ROOT / "deploy/raspberry-pi/octoprint"
+    spec = importlib.util.spec_from_file_location("prepare", directory / "prepare.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    record = {"revision": "rev", "volume": "original", "candidate_image": "new", "rollback_image": "old"}
+    manifest = tmp_path / "manifest.json"
+    folder = tmp_path / "deployment-test"
+    folder.mkdir()
+    receipt = folder / "deployment.json"
+    state = {"status": "rolled_back", "revision": "rev", "candidate_image": "new",
+             "rollback_image": "old", "rollback_volume": "restored"}
+    receipt.write_text(json.dumps(state))
+    assert module.rollback_volume_matches(manifest, record, "restored", "old")
+    assert not module.rollback_volume_matches(manifest, record, "restored", "other")
+    receipt.write_text(json.dumps({**state, "status": "deployment_failed"}))
+    assert not module.rollback_volume_matches(manifest, record, "restored", "old")
+
+
 def test_reconnection_requests_are_scoped_and_compile(monkeypatch):
     directory = ROOT / "deploy/raspberry-pi/octoprint"
     monkeypatch.syspath_prepend(str(directory))
