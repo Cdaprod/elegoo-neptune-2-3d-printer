@@ -753,14 +753,18 @@
     </main>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <dialog id="card-detail-dialog" aria-labelledby="card-detail-title"><header class="card-detail-header"><div><small>CONTROL DETAILS</small><h2 id="card-detail-title"></h2></div><button class="btn" type="button" id="card-detail-close">Close</button></header><div id="card-detail-content"></div></dialog>
   <dialog id="jog-feed-keypad" aria-labelledby="jog-feed-title"><header><strong id="jog-feed-title">Jog feedrate · mm/min</strong><button type="button" data-key="cancel">Cancel</button></header><output id="jog-feed-draft" aria-live="polite"></output><div id="jog-feed-range" role="status"></div><div class="keypad-grid"></div></dialog>
   <dialog id="travel-limit-dialog" aria-labelledby="travel-limit-title"><form id="travel-limit-form">
-    <h2 id="travel-limit-title">Y service travel limit</h2>
-    <p>Printing remains limited to 220 mm. The factory reference lists 235 mm travel. Values above 235 mm exceed that reference and require independent verification of installed firmware and physical clearance.</p>
-    <label>Maximum Y for motion (mm) <select id="travel-limit-value"></select></label>
-    <label><input type="checkbox" id="travel-firmware-verified"> I verified the installed firmware permits this Y limit.</label>
-    <label><input type="checkbox" id="travel-clearance-verified"> I verified unobstructed physical travel to this limit, including the brush and clips.</label>
-    <p id="travel-limit-status" role="status"></p>
+    <div class="travel-limit-explanation"><h2 id="travel-limit-title">Y service travel limit</h2>
+      <p>The motion limit is separate from the print area. Default: 220 mm. Factory reference: 235 mm. Verify firmware and physical clearance before extending it.</p>
+      <details><summary>How the limit works</summary><p>Jog requests stop at the configured software limit. Saving does not move the printer or change firmware endstops. The configurable ceiling is not a verified travel limit.</p></details>
+    </div>
+    <div class="travel-limit-fields"><label>Maximum Y for motion (mm) <select id="travel-limit-value"></select></label>
+      <div id="travel-limit-checks"><label><input type="checkbox" id="travel-firmware-verified"> I verified the installed firmware permits this Y limit.</label>
+      <label><input type="checkbox" id="travel-clearance-verified"> I verified unobstructed physical travel, including the brush and clips.</label></div>
+      <p id="travel-limit-status" role="status"></p>
+    </div>
     <div class="dialog-actions"><button class="btn" type="button" id="travel-limit-cancel">Cancel</button><button class="btn primary" type="submit" id="travel-limit-save">Save limit only</button></div>
   </form></dialog>
   <dialog id="auth-dialog"><form id="auth-form"><h2>Local access token</h2><p>This dashboard is in LAN mode. Enter the token configured on the Mac to open a temporary local session.</p><label for="auth-token">Access token</label><input id="auth-token" type="password" autocomplete="current-password" required><p id="auth-feedback" role="alert" aria-live="polite"></p><div class="dialog-actions"><button class="btn" type="submit">Connect dashboard</button></div></form></dialog>
@@ -928,7 +932,7 @@
         if (button.dataset.view === "history") loadPrintHistory();
         if (button.dataset.view === "console") loadCommandAudit();
         if (button.dataset.view === "machine") { loadCatalog(); loadOctoprintCapabilities(); }
-        if (button.dataset.view === "motion") loadMotion();
+        if (button.dataset.view === "motion") { loadMotion(); loadCatalog(); }
         if (button.dataset.view === "sdcard") loadSdCard();
         if (button.dataset.view === "digital-twin") loadDigitalTwin();
         if (button.dataset.view === "overview") maybeLoadTwinPreview();
@@ -1103,7 +1107,7 @@
         } catch (error) { showToast(error.message); }
       });
       async function runFixedAction(macro,parameters,originCard=null,commissioning=false){
-        const button=originCard?.querySelector('button');if(button)button.disabled=true;
+        const button=originCard?.querySelector('.operation-primary, .axis-direction')||originCard?.querySelector('.btn');if(button)button.disabled=true;
         try{
           const operation=await api('/api/control/execute',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({macro_id:macro.id,parameters,confirmation:macro.name,mode:commissioning?'commissioning':'operator'})});
@@ -1688,9 +1692,20 @@
         return `<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><defs><linearGradient id="${id}" x1="95%" y1="0%" x2="10%" y2="95%"><stop offset="0" stop-color="#75dcff" stop-opacity=".95"/><stop offset=".45" stop-color="#4bb5df" stop-opacity=".62"/><stop offset="1" stop-color="#22637d" stop-opacity="0"/></linearGradient></defs><path d="${paths[kind]}" fill="none" stroke="url(#${id})" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
       }
       // Preferences are UI values only; they never dispatch a machine action.
+      function paintTravelLimit(data){
+        document.querySelectorAll('[data-y-travel-limit]').forEach(button=>{
+          button.textContent=`Y limit · ${data.y_max_mm} mm`;
+          button.title='Review the configured Y motion limit';
+        });
+      }
+      async function refreshTravelLimit(){
+        try{paintTravelLimit(await api('/api/control/travel-limits'));}
+        catch{document.querySelectorAll('[data-y-travel-limit]').forEach(button=>{button.textContent='Configure Y limit';});}
+      }
       async function openTravelLimit(){
         try{
           const data=await api('/api/control/travel-limits');
+          paintTravelLimit(data);
           const select=$('travel-limit-value');select.replaceChildren();
           for(let n=data.print_y_max_mm;n<=data.configurable_ceiling_y_mm;n++)select.add(new Option(String(n),String(n)));
           if(![...select.options].some(o=>Number(o.value)===data.y_max_mm))select.add(new Option(String(data.y_max_mm),String(data.y_max_mm)));
@@ -1698,6 +1713,7 @@
           $('travel-firmware-verified').checked=false;$('travel-clearance-verified').checked=false;
           $('travel-limit-status').textContent=data.configurable?'Saving changes the motion bound only; it sends no printer commands.':'Printer ID and machine revision must be configured first.';
           const update=()=>{const extended=Number(select.value)>data.print_y_max_mm;
+            $('travel-limit-checks').hidden=!extended;
             $('travel-limit-save').disabled=!data.configurable||(extended&&(!$('travel-firmware-verified').checked||!$('travel-clearance-verified').checked));};
           for(const el of [select,$('travel-firmware-verified'),$('travel-clearance-verified')])el.onchange=update;
           update();$('travel-limit-dialog').showModal();
@@ -1709,7 +1725,7 @@
           const result=await api('/api/control/travel-limits',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
             y_max_mm:Number($('travel-limit-value').value),firmware_limit_verified:$('travel-firmware-verified').checked,
             clearance_verified:$('travel-clearance-verified').checked})});
-          $('travel-limit-dialog').close();showToast(`Y motion limit saved: ${result.y_max_mm} mm. No movement sent.`);
+          paintTravelLimit(result);$('travel-limit-dialog').close();showToast(`Y motion limit saved: ${result.y_max_mm} mm. No movement sent.`);
         }catch(error){$('travel-limit-status').textContent=error.message;}
       };
       const jogPreferences = (()=>{
@@ -1770,7 +1786,7 @@
         const jogs = items.filter(item=>/^jog_[xyz]_(positive|negative)$/.test(item.id));
         if (jogs.length) {
           const settings=document.createElement('article');settings.className='card jog-settings';
-          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<button class="btn" type="button" data-jog-feed></button></label><button class="btn" type="button" data-travel-limit>Y service travel limit</button><p data-jog-z-note hidden>Z requires at most 10 mm and 120 mm/min. Adjust the settings to enable Z.</p><p>Each direction is a separate action. Runtime bounds and home references remain required.</p>';
+          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<button class="btn" type="button" data-jog-feed></button></label><button class="btn" type="button" data-jog-details>Jog settings details</button><p data-jog-z-note hidden>Z needs ≤10 mm and ≤120 mm/min.</p>';
           const xy=jogs.filter(m=>/^jog_[xy]_/.test(m.id));
           const options=xy.map(m=>m.parameters.find(p=>p.name==='distance_mm').options.map(Number).map(Math.abs));
           const distances=options[0].filter(value=>options.every(list=>list.includes(value)));
@@ -1781,11 +1797,15 @@
           if(jogPreferences.feed<min||jogPreferences.feed>max)jogPreferences.feed=Math.max(min,Math.min(max,120));
           distance.onchange=()=>{jogPreferences.distance=Number(distance.value);updateJogSettings();};
           feed.onclick=()=>openJogFeedPad(min,max);
-          settings.querySelector('[data-travel-limit]').onclick=openTravelLimit;
+          settings.querySelector('[data-jog-details]').onclick=()=>showInformationSheet('Jog settings',[
+            'The increment and feedrate are retained between jogs. Each direction is a separate action and requires a valid home reference.',
+            'Z accepts at most 10 mm and 120 mm/min. Y travel is configured from the Y axis card. A jog is shortened at the configured software limit.'
+          ]);
           for(const axis of ['x','y','z']) {
             const pair=['negative','positive'].map(direction=>items.find(m=>m.id===`jog_${axis}_${direction}`));if(pair.some(m=>!m))continue;
             const card=document.createElement('article');card.className='card operation-card axis-controller';card.dataset.axis=axis;
-            card.innerHTML=`<div class="operation-head"><strong>${axis.toUpperCase()} AXIS</strong><span title="Position not measured">Position —</span></div><div class="axis-art">${operationGlyph('jog_'+axis)}</div><h3>Jog ${axis.toUpperCase()}</h3><div class="axis-directions"></div><div class="axis-previews"></div>`;
+            card.innerHTML=`<div class="operation-head"><strong>${axis.toUpperCase()} AXIS</strong>${axis==='y'?'<button type="button" class="btn axis-limit-button" data-y-travel-limit>Configure Y limit</button>':'<span title="Position not measured">Position —</span>'}</div><div class="axis-art">${operationGlyph('jog_'+axis)}</div><h3>Jog ${axis.toUpperCase()}</h3><div class="axis-directions"></div><div class="axis-previews"></div>`;
+            if(axis==='y')card.querySelector('[data-y-travel-limit]').onclick=openTravelLimit;
             for(const [index,macro] of pair.entries()){
               grouped.add(macro.id);const button=document.createElement('button');button.type='button';button.className='btn axis-direction';button.dataset.macroId=macro.id;button.textContent=axis.toUpperCase()+(index?' +':' −');button.disabled=macro.compatibility==='unknown';
               const feedLimit=macro.parameters.find(p=>p.name==='feed_mm_min');
@@ -1797,7 +1817,7 @@
             }
             target.append(card);
           }
-          target.append(settings);updateJogSettings();
+          target.append(settings);updateJogSettings();refreshTravelLimit();
         }
         const paired=[['Filament transport','filament_load','filament_unload'],['Part cooling','set_fan_speed','fan_off'],['Temperature targets','set_nozzle_temperature','set_bed_temperature']];
         for(const [label,...ids] of paired){const members=ids.map(id=>items.find(m=>m.id===id));if(members.some(m=>!m))continue;
@@ -1827,6 +1847,30 @@
         target.addEventListener('scroll',()=>target.style.setProperty('--scroll-progress',`${100*(target.scrollLeft+target.clientWidth)/target.scrollWidth}%`),{passive:true});
       }
       // Shared appliance tile; desktop cards and execution handlers stay intact.
+      function showInformationSheet(label, paragraphs){
+        $('card-detail-title').textContent=label;
+        const content=$('card-detail-content');content.replaceChildren();
+        for(const text of paragraphs){const p=document.createElement('p');p.textContent=text;content.append(p);}
+        $('card-detail-dialog').showModal();
+      }
+      function showCardDetails(card, label) {
+        const content=$('card-detail-content');content.replaceChildren();
+        $('card-detail-title').textContent=label;
+        const add=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;content.append(el);};
+        const description=card.querySelector(':scope > p:not(.disabled-note)');
+        if(description)add('p',description.textContent);
+        const status=card.querySelector('.operation-head .tag');
+        if(status)add('p','Status: '+(status.title||status.textContent));
+        const note=card.querySelector(':scope > .disabled-note');
+        if(note)add('p',note.textContent);
+        const steps=card.querySelector('.operation-steps');
+        if(steps){
+          const copy=steps.cloneNode(true);copy.open=true;
+          content.append(copy);
+        }
+        $('card-detail-dialog').showModal();
+      }
+      $('card-detail-close').onclick=()=>$('card-detail-dialog').close();
       function applyOperationTile(card, label, icon, category) {
         if (!document.body.classList.contains('hmi-operations')) return;
         card.classList.add('action-tile');
@@ -1852,6 +1896,9 @@
         }
         const status = head.querySelector('.tag');
         if (status) { status.classList.add('operation-state-dot'); status.dataset.state = card.dataset.readiness || 'available'; status.title = status.textContent; status.setAttribute('aria-label', status.textContent); }
+        const details=document.createElement('button');details.type='button';details.className='card-detail-button';
+        details.textContent='Details';details.setAttribute('aria-label',`Details for ${label}`);
+        details.onclick=()=>showCardDetails(card,label);head.append(details);
         const secondary = card.querySelector('.operation-preview');
         if (secondary) secondary.classList.add('operation-secondary');
       }

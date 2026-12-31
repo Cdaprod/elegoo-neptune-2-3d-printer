@@ -205,3 +205,45 @@ body.hmi-operations :is(.jog-settings,.setpoint-controller) :is(input,select):fo
 /* Contain swipe gestures at the iframe viewport as well as its scroll lanes. */
 html:has(>body.hmi-operations),body.hmi-operations,body.hmi-operations main{overscroll-behavior:none}
 body.hmi-operations :is(.catalog-grid,#view-motion,#view-history,#view-sdcard){overscroll-behavior-x:none}
+
+/* Touch detail sheets keep explanations out of the fixed height action lane. */
+.card-detail-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.card-detail-header small{color:var(--muted);letter-spacing:.12em;font-size:10px}
+.card-detail-header h2{margin:3px 0 8px}
+#card-detail-dialog{width:min(520px,calc(100vw - 20px));max-height:calc(100dvh - 12px);overflow:auto}
+#card-detail-content{overflow-wrap:anywhere;line-height:1.5}
+#card-detail-content .operation-steps{display:block;padding:8px 0}
+.card-detail-button{border:1px solid #426880;border-radius:7px;background:#10283a;color:#bce7fa;cursor:pointer}
+body.hmi-operations .action-tile .operation-head{align-items:center;gap:5px;padding:3px 8px}
+body.hmi-operations .operation-card.action-tile{grid-template-rows:40px minmax(0,1fr) 44px}
+body.hmi-operations .card-detail-button{min-height:34px;min-width:64px;font-size:12px;padding:4px 8px;margin-left:auto}
+body.hmi-operations .action-tile .operation-head .operation-state-dot{margin-left:auto}
+body.hmi-operations .action-tile .card-detail-button{margin-left:0}
+
+/* Keep the Y limit beside the Y jog controls; allow overflowing settings to be reached. */
+body.hmi-operations .axis-controller .operation-head{align-items:center;gap:4px;min-height:34px}
+body.hmi-operations .axis-controller .axis-limit-button{width:auto;min-height:34px;height:auto;margin:0;padding:4px 7px;font-size:11px;white-space:normal;line-height:14px}
+body.hmi-operations #view-motion.active{overflow-y:auto;touch-action:pan-x pan-y}
+body.hmi-operations #view-motion .card,body.hmi-operations .jog-settings{overflow-y:auto;touch-action:pan-x pan-y}
+body.hmi-operations #view-motion .card>*{flex-shrink:0}
+body.hmi-operations #view-motion #motion-jog-controls .axis-controller{overflow:hidden}
+body.hmi-operations .jog-settings{gap:8px}
+body.hmi-operations .jog-settings p{line-height:1.4;overflow-wrap:anywhere}
+
+body.hmi-operations #travel-limit-dialog{width:min(740px,calc(100vw - 20px));padding:14px 18px}
+body.hmi-operations #travel-limit-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 22px}
+body.hmi-operations #travel-limit-form :is(p,details){margin:4px 0;font-size:12px;line-height:1.4}
+body.hmi-operations #travel-limit-form summary{cursor:pointer;color:#9bdcf7;padding:5px 0}
+body.hmi-operations #travel-limit-form label{margin:3px 0 6px;line-height:1.4}
+body.hmi-operations #travel-limit-form select{display:block;width:100%;margin-top:4px;background:#112a3d;color:#e3f4ff;border:1px solid #355a73;border-radius:8px}
+body.hmi-operations #travel-limit-checks label{display:flex;align-items:flex-start;gap:8px;padding:4px 0;min-height:32px}
+body.hmi-operations #travel-limit-checks input{width:22px;height:22px;min-height:22px;padding:0;margin:0;flex:none;accent-color:#48bde4}
+body.hmi-operations #travel-limit-checks[hidden]{display:none}
+body.hmi-operations #travel-limit-form .dialog-actions{grid-column:1/-1;position:static;margin:0;padding:4px 0 0;gap:6px;border-top:1px solid #35546a}
+@media(max-width:550px){body.hmi-operations #travel-limit-form{grid-template-columns:1fr}body.hmi-operations #travel-limit-form .dialog-actions{position:sticky;bottom:0}}
+@media(max-height:260px){
+  body.hmi-operations .operation-card:is(.axis-controller,.paired-controller){gap:4px;padding:6px}
+  body.hmi-operations .axis-controller h3{font-size:22px}
+  body.hmi-operations .operation-card .axis-direction{height:44px;min-height:44px;font-size:22px}
+  body.hmi-operations .operation-card .axis-preview{height:34px;min-height:34px;font-size:11px}
+}

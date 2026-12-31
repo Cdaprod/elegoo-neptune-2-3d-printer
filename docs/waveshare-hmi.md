@@ -60,7 +60,7 @@ uses the tracked position estimate; it does not verify physical endstop contact.
 
 The default Y motion limit is 220 mm. The archived factory configuration lists
 235 mm of Y travel, which is not proof of the installed firmware limit or
-clearance. Under Motion → Manual positioning → Y service travel limit, an
+clearance. Under Motion → Y axis → Y limit, an
 operator may save a verified limit between 220 and 240 mm. The 240 mm UI ceiling
 is not a verified travel limit; values above 235 mm exceed the factory reference.
 Confirm both the installed firmware limit and clear physical travel, including the brush and
@@ -68,6 +68,11 @@ clips, before saving an extended limit. Saving sends no printer command.
 The limit is bound to the configured printer ID and machine revision; changing
 either resets it to 220 mm. Update the machine revision and reverify after
 changes to firmware or mechanics. The printable area remains 220 mm.
+
+The Y card displays the saved motion limit. Select it to review the setting;
+the extension requires separate firmware and clearance confirmations. Use
+Details on action cards or Jog settings details for explanations without
+scrolling within a tile. The Motion lane scrolls horizontally to other cards.
 
 Calibration files must already be sliced in OrcaSlicer. Choosing an SD file does not
 inspect its contents or stop an ordinary file after one layer. No calibration file
