@@ -48,6 +48,13 @@ Normal home/jog positions are explicitly queued/planned estimates, not measureme
 normal controls do not wait for manual observation. Motor release invalidates home
 references. Optional commissioning observations remain separate.
 
+Motion remembers the selected increment and feedrate on the kiosk. Tap the
+feedrate value to edit it with the touchscreen number pad; Apply only changes
+the setting. XY permits 25, 50 and 100 mm increments and up to 1200 mm/min.
+Z remains limited to 10 mm and 120 mm/min; its buttons are disabled when the
+selected values exceed those limits. Home references and software travel
+boundaries still apply. The feedrate is a requested speed, not measured speed.
+
 Calibration files must already be sliced in OrcaSlicer. Choosing an SD file does not
 inspect its contents or stop an ordinary file after one layer. No calibration file
 is generated or sliced by this workflow.

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {plateSelection,matchingSources,fetchPlateInventory} from '/static/fabrication_plate_state.js';
 import {closePlateViewer} from '/static/fabrication_plate_viewer.js';
 import {preparationState} from '/static/print_bay_state.js';
+import {fillIntegerKeys, editIntegerDraft} from '/static/number_keypad.js';
 import {OrbitControls} from '/static/vendor/OrbitControls.js';
 const $ = id => document.getElementById(id);
 const text = (tag, value) => {const e=document.createElement(tag);e.textContent=value;return e;};
@@ -646,6 +647,7 @@ function paintLayerPad(){
 }
 function closeLayerPad(){if(layerPad.open)layerPad.close();}
 if(hmiMode){
+ fillIntegerKeys(layerPad.querySelector('.keypad-grid'));
  layerField.type='text';layerField.readOnly=true;layerField.inputMode='none';layerField.setAttribute('role','button');layerField.setAttribute('aria-haspopup','dialog');
  layerField.addEventListener('click',()=>{
   if(layerField.disabled||layerField.hidden||layerPad.open)return;
@@ -659,12 +661,7 @@ if(hmiMode){
    paintLayerPad();if(layerPad.querySelector('[data-key="apply"]').disabled)return;
    layerField.value=String(Number(layerDraft));closeLayerPad();layerField.dispatchEvent(new Event('change',{bubbles:true}));return;
   }
-  if(layerDraftFresh&&/^\d$/.test(key))layerDraft='';
-  layerDraftFresh=false;
-  if(key==='clear')layerDraft='';
-  else if(key==='backspace')layerDraft=layerDraft.slice(0,-1);
-  else if(key==='minus'||key==='plus')layerDraft=String(Math.max(1,Math.min(layerPadMaximum()||999999,Number(layerDraft||0)+(key==='plus'?1:-1))));
-  else if(/^\d$/.test(key))layerDraft=(layerDraft+key).replace(/^0+(?=\d)/,'').slice(0,Math.max(1,String(layerPadMaximum()||999999).length));
+  ({draft:layerDraft,fresh:layerDraftFresh}=editIntegerDraft(layerDraft,layerDraftFresh,key,1,layerPadMaximum()||999999));
   paintLayerPad();
  });
  layerPad.addEventListener('cancel',event=>{event.preventDefault();closeLayerPad();});
