@@ -1099,6 +1099,9 @@
           const operation=await api('/api/control/execute',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({macro_id:macro.id,parameters,confirmation:macro.name,mode:commissioning?'commissioning':'operator'})});
           state.activeOperationId=operation.id;operation._originCard=originCard;
+          if(operation.soft_stop){const stop=operation.soft_stop;showToast(stop.effective_delta_mm===0
+            ? `${stop.axis.toUpperCase()} already at software limit ${stop.boundary_mm} mm; no move sent.`
+            : `${stop.axis.toUpperCase()} jog shortened to ${Math.abs(stop.effective_delta_mm)} mm at software limit ${stop.boundary_mm} mm.`);}
           renderOperation(operation);pollOperation(operation.id);
         }catch(error){showToast(error.message);}finally{if(button)button.disabled=false;}
       }
@@ -1118,14 +1121,14 @@
         const manualWorkflow = macro.id === "filament_change_guided";
         $("execute-title").textContent = `${macro.name} · final check`;
         $("execute-description").textContent = `${commissioning ? "Optional supervised verification" : "Guarded operation"} · ${commands.length} fixed command(s). One confirmation sends this sequence; responses and telemetry are retained in Console action history.`;
-        $("execute-commands").textContent = commands.length ? commands.join("\n") : "No printer command. This is an operator-guided workflow.";
+        $("execute-commands").textContent = commands.length ? commands.join("\n") : preview.soft_stop ? "Already at software limit; no movement will be sent." : "No printer command. This is an operator-guided workflow.";
         const reviewItems = [...(preview.workflow || []), ...(preview.requirements || [])];
         $("execute-requirements").hidden=!commissioning;
         $("execute-requirements").innerHTML = reviewItems.map((item) => `<li>${esc(item)}</li>`).join("");
         const ready = Boolean(preview.execution_enabled && state.snapshot && !state.snapshot.stale && state.snapshot.connection?.connected && operationStateMatches(macro));
         const armed = Boolean(state.operatorModeArmed);
         $("execute-readiness").textContent = ready
-          ? "Ready to run."
+          ? (preview.soft_stop ? "Jog shortened to the software limit." : "Ready to run.")
           : preview.execution_notice || preview.readiness?.reason || (armed ? "Waiting for fresh telemetry or the printer state required by this action." : "Unlock controls first; this preview has not sent anything.");
         $("confirm-execute").disabled = !ready;
         $("confirm-execute").textContent = ready ? (manualWorkflow ? "Open guided steps" : "Run action") : "Not ready to run";
@@ -1144,7 +1147,7 @@
         state.operationResults[operation.macro_id] = operation;
         const card = [...document.querySelectorAll(".operation-card[data-macro-id]")].find((item) => item.dataset.macroId === operation.macro_id);
         const status=card?.querySelector('.operation-head .tag');
-        if(status){status.textContent=({queued:'Queued',running:'Sending',transport_acknowledged:'Accepted',failed:'Failed',outcome_unknown:'Unknown',cancelled_before_next_command:'Cancelled'}[operation.state]||operation.state);status.title=operation.error||'Transport acceptance does not establish physical completion';}
+        if(status){status.textContent=({queued:'Queued',running:'Sending',transport_acknowledged:'Accepted',soft_stop:'At soft stop',failed:'Failed',outcome_unknown:'Unknown',cancelled_before_next_command:'Cancelled'}[operation.state]||operation.state);status.title=operation.error||'Transport acceptance does not establish physical completion';}
         if(status){status.setAttribute('aria-label',status.textContent);status.dataset.state=operation.state;}
         const history=$('operation-history');if(!history||!operation.id)return;
         let host=document.getElementById('operation-log-'+operation.id);
@@ -1164,7 +1167,7 @@
           : "Command details available below";
         const commandText = commands.map(esc).join("\n");
         const results = commandResults.map((result) => `<div><strong>${esc(result.command)}</strong> · ${esc(result.state.replaceAll("_", " "))}${result.acknowledgment ? ` · ${esc(result.acknowledgment)}` : ""}${result.error ? ` · ${esc(result.error)}` : ""}</div>`).join("");
-        const evidence = operation.physical_completion_confirmed
+        const evidence = operation.state === "soft_stop" ? "Already at software limit; no command sent" : operation.physical_completion_confirmed
           ? "Physical result observed"
           : operation.state === "transport_acknowledged"
             ? (commandResults.some(r=>r.acknowledgment_source==='octoprint_queue')
@@ -1198,7 +1201,7 @@
           renderOperation(operation);
           if (["queued", "running"].includes(operation.state)) {
             setTimeout(() => pollOperation(operationId), 1000);
-          } else if (!operation.telemetry_after && (state.operationPollCount || 0) < 12) {
+          } else if (operation.state !== "soft_stop" && !operation.telemetry_after && (state.operationPollCount || 0) < 12) {
             state.operationPollCount = (state.operationPollCount || 0) + 1;
             setTimeout(() => pollOperation(operationId), 1000);
           } else {

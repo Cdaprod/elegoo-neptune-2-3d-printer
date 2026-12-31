@@ -3554,6 +3554,9 @@ def create_app(
                 payload.parameters,
                 retreat_from_home=payload.retreat_from_home,
             )
+            preview = command_executor.limit_jog_preview(
+                payload.macro_id, payload.parameters, preview
+            )
             commissioning = payload.mode == "commissioning" or payload.commissioning
             readiness = command_executor.operation_readiness(
                 preview["commands"], payload.macro_id, commissioning=commissioning
@@ -3569,11 +3572,18 @@ def create_app(
                     ready = False
                     state_error = str(exc)
             preview["execution_enabled"] = ready
-            preview["execution_notice"] = (
-                "This sequence may be submitted only when all server safety gates pass."
-                if preview["execution_enabled"]
-                else state_error or readiness["reason"]
-            )
+            if preview.get("soft_stop") and not preview["commands"]:
+                preview["execution_notice"] = (
+                    "Already at the software boundary; no movement will be sent."
+                )
+            elif ready and preview.get("soft_stop"):
+                preview["execution_notice"] = "Jog shortened to the software boundary."
+            elif ready:
+                preview["execution_notice"] = (
+                    "This sequence may be submitted only when all server safety gates pass."
+                )
+            else:
+                preview["execution_notice"] = state_error or readiness["reason"]
             preview["readiness"] = readiness
             preview["commissioning"] = commissioning
             preview["mode"] = "commissioning" if commissioning else "operator"

@@ -516,15 +516,78 @@ def test_axis_jog_requires_operator_confirmed_home_and_tracks_only_confirmed_ste
         assert executor.axis_positions_mm["x"] == 0.0
         assert executor.axis_positions_mm["x"] == 0.0
 
-        with pytest.raises(ExecutionBlocked, match="outside the conservative"):
-            await executor.start(
+        stopped = await executor.start(
+            preview_service=preview,
+            macro_id="jog_x_negative",
+            parameters={"distance_mm": "-0.1", "feed_mm_min": 300},
+            confirmation="Jog X Negative",
+            snapshot=snapshot(),
+            io_lock=lock,
+        )
+        assert stopped["state"] == "soft_stop"
+        assert stopped["commands"] == []
+        assert stopped["soft_stop"]["effective_delta_mm"] == 0
+
+    asyncio.run(run())
+
+
+def test_jogs_clip_at_both_software_boundaries_without_sending_zero_moves() -> None:
+    async def run() -> None:
+        transport = FakeTransport()
+        transport.release.set()
+        executor = verified_executor(
+            enabled=True,
+            verified_commands=frozenset({"G90", "G91", "G1"}),
+            verified_macros=frozenset({"jog_y_positive", "jog_y_negative"}),
+            transport_factory=lambda: transport,
+        )
+        executor.homed_axes.add("y")
+        executor.axis_positions_mm["y"] = 215.0
+        preview = DryRunCommandService()
+        lock = asyncio.Lock()
+
+        requested = {"distance_mm": "100", "feed_mm_min": 900}
+        limited = executor.limit_jog_preview(
+            "jog_y_positive", requested, preview.preview("jog_y_positive", requested)
+        )
+        assert limited["commands"] == ["G91", "G1 Y5 F900", "G90"]
+        assert limited["command_count"] == 3
+
+        async def jog(distance: str, direction: str) -> dict[str, Any]:
+            return await executor.start(
                 preview_service=preview,
-                macro_id="jog_x_negative",
-                parameters={"distance_mm": "-0.1", "feed_mm_min": 300},
-                confirmation="Jog X Negative",
+                macro_id=f"jog_y_{direction}",
+                parameters={"distance_mm": distance, "feed_mm_min": 900},
+                confirmation=f"Jog Y {direction.title()}",
                 snapshot=snapshot(),
                 io_lock=lock,
             )
+
+        result = await jog("100", "positive")
+        await executor._tasks[result["id"]]
+        assert transport.commands == ["G91", "G1 Y5 F900", "G90"]
+        assert result["soft_stop"]["boundary_mm"] == 220
+        assert result["planned_distance_mm"] == 5
+        assert executor.axis_positions_mm["y"] == 220
+        assert (await jog("100", "positive"))["state"] == "soft_stop"
+        assert len(transport.commands) == 3
+
+        executor.axis_positions_mm["y"] = 0.3
+        result = await jog("-1", "negative")
+        await executor._tasks[result["id"]]
+        assert transport.commands[-3:] == ["G91", "G1 Y-0.3 F900", "G90"]
+        assert executor.axis_positions_mm["y"] == 0
+        assert (await jog("-1", "negative"))["commands"] == []
+        assert len(transport.commands) == 6
+
+        executor.homed_axes.discard("y")
+        with pytest.raises(ExecutionBlocked, match="Home the axis first"):
+            await jog("-1", "negative")
+        executor.homed_axes.add("y")
+        executor.axis_positions_mm["y"] = 221
+        with pytest.raises(ExecutionBlocked, match="outside its limits"):
+            await jog("-1", "negative")
+        assert len(transport.commands) == 6
 
     asyncio.run(run())
 

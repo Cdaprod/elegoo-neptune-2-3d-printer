@@ -54,6 +54,9 @@ the setting. XY permits 25, 50 and 100 mm increments and up to 1200 mm/min.
 Z remains limited to 10 mm and 120 mm/min; its buttons are disabled when the
 selected values exceed those limits. Home references and software travel
 boundaries still apply. The feedrate is a requested speed, not measured speed.
+When a jog would cross a software boundary, the gateway shortens it to the
+remaining estimated travel. At the boundary it sends no movement. The limit
+uses the tracked position estimate; it does not verify physical endstop contact.
 
 Calibration files must already be sliced in OrcaSlicer. Choosing an SD file does not
 inspect its contents or stop an ordinary file after one layer. No calibration file

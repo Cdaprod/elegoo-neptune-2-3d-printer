@@ -15,6 +15,7 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -236,6 +237,7 @@ class Operation:
     command_dispatched: bool = False
     last_dispatched_at: str | None = None
     parameters: dict[str, Any] = field(default_factory=dict)
+    soft_stop: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -281,6 +283,7 @@ class Operation:
             "operator_observation": self.operator_observation,
             "commissioning": self.commissioning,
             "parameters": self.parameters,
+            "soft_stop": self.soft_stop,
             "telemetry_before": self.telemetry_before,
             "telemetry_after": self.telemetry_after,
             "telemetry_observation": (
@@ -652,6 +655,46 @@ class CommandExecutor:
             ],
         }
 
+    def limit_jog_preview(
+        self, macro_id: str, parameters: dict[str, Any], preview: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Shorten a validated fixed jog to the current estimated travel boundary."""
+        if not re.fullmatch(r"jog_[xyz]_(positive|negative)", macro_id):
+            return preview
+        axis = macro_id.split("_")[1]
+        current = self.axis_positions_mm[axis]
+        limit = Decimal(str(self.axis_limits_mm[axis]))
+        if axis not in self.homed_axes or current is None:
+            return preview
+        position = Decimal(str(round(current, 6)))
+        if not Decimal(0) <= position <= limit:
+            return preview  # The execution guard rejects an invalid reference.
+        step = Decimal(str(parameters["distance_mm"]))
+        target = position + step
+        bounded = max(Decimal(0), min(limit, target))
+        if bounded == target:
+            return preview
+        effective = bounded - position
+        commands = preview["commands"]
+        # The input is the validated fixed macro, never caller-supplied G-code.
+        match = re.fullmatch(r"G1 [XYZ][-\d.]+ F([\d.]+)", commands[1])
+        if not match:
+            raise ExecutionBlocked("Unexpected fixed jog command format.")
+        limited = ["G91", f"G1 {axis.upper()}{effective.normalize():f} F{match.group(1)}", "G90"]
+        if not effective:
+            limited = []
+        return {
+            **preview,
+            "commands": limited,
+            "command_count": len(limited),
+            "soft_stop": {
+                "axis": axis,
+                "requested_delta_mm": float(step),
+                "effective_delta_mm": float(effective),
+                "boundary_mm": float(bounded),
+            },
+        }
+
     def can_run_commands(
         self, commands: list[str], macro_id: str | None = None, *, commissioning: bool = False
     ) -> bool:
@@ -921,7 +964,9 @@ class CommandExecutor:
             state = snapshot.get("telemetry") or {}
             if macro_id in DANCE_MACRO_IDS:
                 _require_dance_cool_telemetry(state)
+            preview = self.limit_jog_preview(macro_id, parameters, preview)
             commands = preview["commands"]
+            soft_stop = preview.get("soft_stop")
             used = {_command_family(command) for command in commands}
             unavailable_commands = used - KNOWN_COMMANDS
             if unavailable_commands:
@@ -976,8 +1021,14 @@ class CommandExecutor:
                         f"{axis.upper()} jogging requires a recent home command or an "
                         "operator-reported home reference. Home the axis first."
                     )
-                step = float(parameters["distance_mm"])
-                proposed_position = current + step
+                if not 0 <= current <= self.axis_limits_mm[axis]:
+                    raise ExecutionBlocked(
+                        f"{axis.upper()} position reference is outside its limits."
+                    )
+                step = float(
+                    soft_stop["effective_delta_mm"] if soft_stop else parameters["distance_mm"]
+                )
+                proposed_position = round(current + step, 6)
                 planned_axis = axis
                 planned_start = current
                 planned_distance = abs(step)
@@ -996,17 +1047,17 @@ class CommandExecutor:
                         f"Jog would place {axis.upper()} outside the conservative "
                         f"0..{self.axis_limits_mm[axis]:g} mm software boundary."
                     )
-                observed_axes = [axis]
+                observed_axes = [axis] if commands else []
             operation = Operation(
                 id=str(uuid.uuid4()),
                 macro_id=macro_id,
-                state="queued",
+                state="queued" if commands else "soft_stop",
                 created_at=datetime.now(UTC).isoformat(),
                 updated_at=datetime.now(UTC).isoformat(),
                 commands=commands,
                 telemetry_before=state,
                 observed_axes=observed_axes,
-                observation_required=commissioning,
+                observation_required=commissioning and bool(commands),
                 commissioning=commissioning,
                 mode="commissioning" if commissioning else "operator",
                 parameters=dict(parameters),
@@ -1015,7 +1066,13 @@ class CommandExecutor:
                 planned_start_position_mm=planned_start,
                 planned_distance_mm=planned_distance,
                 estimated_duration_seconds=estimated_duration,
+                soft_stop=soft_stop,
             )
+            if not commands:
+                self.operations.append(operation)
+                self._persist_operation(operation)
+                self._active_lock.release()
+                return operation.as_dict()
             if commissioning:
                 try:
                     self.capability_registry.begin(macro_id, operation.id, commands)

@@ -42,9 +42,11 @@ class ApplianceTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 a.discover_touch(d,'0000','0000')
 
-    def test_fullscreen_sequence_preserved(self):
+    def test_private_kiosk_bootstrap_preserved(self):
         s = (ROOT/'deploy/raspberry-pi/kiosk/authenticated.py').read_text()
-        for value in ['--disable-features=OverscrollHistoryNavigation','--disable-pinch','no_viewport=True','ignore_default_args=["--enable-automation"]','Browser.getWindowForTarget','Browser.setWindowBounds','"windowState": "fullscreen"','/hmi']:
+        for value in ['--disable-features=OverscrollHistoryNavigation','--disable-pinch',
+                      '--kiosk','--remote-debugging-pipe','Target.attachToTarget',
+                      'Network.setCookie','Page.navigate','/hmi']:
             self.assertIn(value,s)
 
 
