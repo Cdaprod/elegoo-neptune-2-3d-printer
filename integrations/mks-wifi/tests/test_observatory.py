@@ -235,6 +235,46 @@ def test_external_homing_reference_api_is_authenticated_and_sends_no_command() -
         )
 
 
+def test_y_service_limit_requires_verification_and_persists_by_machine(
+    tmp_path, monkeypatch
+) -> None:
+    path = tmp_path / "travel-limits.json"
+    monkeypatch.setenv("NEPTUNE_TRAVEL_LIMITS_PATH", str(path))
+    monkeypatch.setenv("NEPTUNE_CLEANING_PRINTER_ID", "test-printer")
+    monkeypatch.setenv("NEPTUNE_CLEANING_MACHINE_REVISION", "test-revision")
+    executor = CommandExecutor()
+    headers = {"Authorization": "Bearer dashboard-secret"}
+    app = create_app(
+        make_service(interval=30),
+        bind_host="0.0.0.0",
+        auth_token="dashboard-secret",
+        executor=executor,
+    )
+    with TestClient(app) as client:
+        wait_for_success(app.state.printer)
+        endpoint = "/api/control/travel-limits"
+        assert client.get(endpoint, headers=headers).json()["y_max_mm"] == 220
+        assert client.post(endpoint, json={"y_max_mm": 238}).status_code == 401
+        assert client.post(endpoint, headers=headers, json={"y_max_mm": 238}).status_code == 422
+        verified = {"y_max_mm": 238, "firmware_limit_verified": True, "clearance_verified": True}
+        assert (
+            client.post(endpoint, headers=headers, json={**verified, "y_max_mm": 241}).status_code
+            == 422
+        )
+        response = client.post(endpoint, headers=headers, json=verified)
+        assert response.status_code == 200
+        assert response.json()["y_max_mm"] == 238
+        assert executor.axis_limits_mm["y"] == 238
+        assert not executor.operations
+        executor.axis_positions_mm["y"] = 237
+        assert client.post(endpoint, headers=headers, json={"y_max_mm": 220}).status_code == 409
+    from mks_wifi_bridge.travel_limits import TravelLimitStore
+
+    assert TravelLimitStore(path, "test-printer", "test-revision").load() == 238
+    assert TravelLimitStore(path, "other-printer", "test-revision").load() == 220
+    assert TravelLimitStore(path, "test-printer", "other-revision").load() == 220
+
+
 def test_one_shot_motion_query_is_disabled_by_default_without_transport_call() -> None:
     calls = 0
 

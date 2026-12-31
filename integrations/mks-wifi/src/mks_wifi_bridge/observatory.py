@@ -60,6 +60,7 @@ from .octoprint_local_import import (
 from .preview_jobs import render as render_preview
 from .protocol import READ_ONLY_COMMANDS, telemetry_payload
 from .robin_sd_read import SdReadError, capability_for_device, validate_sd_name
+from .travel_limits import FACTORY_Y_MAX, MAX_CONFIGURABLE_Y, PRINT_Y_MAX, TravelLimitStore
 from .workflows import GuidedWorkflowManager, WorkflowError
 
 MAX_HISTORY = 1800
@@ -235,6 +236,14 @@ class ControlArmRequest(BaseModel):
     attended: bool = False
     no_competing_clients: bool = False
     power_switch_reachable: bool = False
+
+
+class TravelLimitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    y_max_mm: float = Field(ge=PRINT_Y_MAX, le=MAX_CONFIGURABLE_Y, allow_inf_nan=False)
+    firmware_limit_verified: bool = False
+    clearance_verified: bool = False
 
 
 class WorkflowStartRequest(BaseModel):
@@ -870,6 +879,15 @@ def create_app(
         command_executor.enabled = control_enabled
         command_executor.backend_name = "octoprint"
         command_executor.transport_factory = lambda: OctoPrintCommandTransport(printer.backend)
+    travel_path = os.getenv("NEPTUNE_TRAVEL_LIMITS_PATH") or (
+        "/data/travel-limits.json" if os.path.isdir("/data") else ""
+    )
+    travel_limits = TravelLimitStore(
+        Path(travel_path) if travel_path else None,
+        os.getenv("NEPTUNE_CLEANING_PRINTER_ID", ""),
+        os.getenv("NEPTUNE_CLEANING_MACHINE_REVISION", ""),
+    )
+    command_executor.axis_limits_mm["y"] = travel_limits.load()
     capability_registry_runtime = command_executor.capability_registry
     # Availability is configuration, not permission to actuate. Startup sends nothing.
     command_executor.operator_mode_armed = command_executor.control_configured
@@ -3352,6 +3370,58 @@ def create_app(
             "latest_telemetry": printer.status_payload(),
             "workflows": workflows.payload(),
         }
+
+    def travel_limit_status() -> dict[str, Any]:
+        return {
+            "y_max_mm": command_executor.axis_limits_mm["y"],
+            "print_y_max_mm": PRINT_Y_MAX,
+            "factory_reference_y_max_mm": FACTORY_Y_MAX,
+            "configurable_ceiling_y_mm": MAX_CONFIGURABLE_Y,
+            "configurable": travel_limits.available,
+        }
+
+    @app.get("/api/control/travel-limits", dependencies=[Depends(require_auth)])
+    async def get_travel_limits() -> dict[str, Any]:
+        return travel_limit_status()
+
+    @app.post("/api/control/travel-limits", dependencies=[Depends(require_auth)])
+    async def set_travel_limits(payload: TravelLimitRequest, request: Request) -> dict[str, Any]:
+        await require_control_token(request)
+        if not travel_limits.available:
+            raise HTTPException(
+                status_code=409, detail="Configure the printer ID and machine revision first."
+            )
+        if payload.y_max_mm > PRINT_Y_MAX and not (
+            payload.firmware_limit_verified and payload.clearance_verified
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Confirm the installed firmware limit and unobstructed physical clearance.",
+            )
+        if (
+            command_executor.active_id is not None
+            or command_executor._active_lock.locked()
+            or printer.io_lock.locked()
+            or workflows.active is not None
+            or app.state.cooldown_in_progress
+        ):
+            raise HTTPException(status_code=409, detail="A printer operation is active.")
+        try:
+            _require_fresh_state(printer.status_payload(), "idle")
+        except ExecutionBlocked as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        current = command_executor.axis_positions_mm["y"]
+        if current is not None and current > payload.y_max_mm:
+            raise HTTPException(
+                status_code=409, detail="The tracked Y position exceeds this limit."
+            )
+        try:
+            travel_limits.save(payload.y_max_mm)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail="Could not save travel limits.") from exc
+        command_executor.axis_limits_mm["y"] = payload.y_max_mm
+        commands.record_event("travel_limits", "operator_verified_y_limit")
+        return travel_limit_status()
 
     @app.post("/api/control/workflows", status_code=201, dependencies=[Depends(require_auth)])
     async def start_workflow(payload: WorkflowStartRequest, request: Request) -> dict[str, Any]:

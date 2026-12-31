@@ -754,6 +754,15 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <dialog id="jog-feed-keypad" aria-labelledby="jog-feed-title"><header><strong id="jog-feed-title">Jog feedrate · mm/min</strong><button type="button" data-key="cancel">Cancel</button></header><output id="jog-feed-draft" aria-live="polite"></output><div id="jog-feed-range" role="status"></div><div class="keypad-grid"></div></dialog>
+  <dialog id="travel-limit-dialog" aria-labelledby="travel-limit-title"><form id="travel-limit-form">
+    <h2 id="travel-limit-title">Y service travel limit</h2>
+    <p>Printing remains limited to 220 mm. The factory reference lists 235 mm travel. Values above 235 mm exceed that reference and require independent verification of installed firmware and physical clearance.</p>
+    <label>Maximum Y for motion (mm) <select id="travel-limit-value"></select></label>
+    <label><input type="checkbox" id="travel-firmware-verified"> I verified the installed firmware permits this Y limit.</label>
+    <label><input type="checkbox" id="travel-clearance-verified"> I verified unobstructed physical travel to this limit, including the brush and clips.</label>
+    <p id="travel-limit-status" role="status"></p>
+    <div class="dialog-actions"><button class="btn" type="button" id="travel-limit-cancel">Cancel</button><button class="btn primary" type="submit" id="travel-limit-save">Save limit only</button></div>
+  </form></dialog>
   <dialog id="auth-dialog"><form id="auth-form"><h2>Local access token</h2><p>This dashboard is in LAN mode. Enter the token configured on the Mac to open a temporary local session.</p><label for="auth-token">Access token</label><input id="auth-token" type="password" autocomplete="current-password" required><p id="auth-feedback" role="alert" aria-live="polite"></p><div class="dialog-actions"><button class="btn" type="submit">Connect dashboard</button></div></form></dialog>
   <dialog id="operation-instructions"><h2 id="operation-instructions-title"></h2><div id="operation-instructions-content"></div><form method="dialog" class="dialog-actions"><button class="btn">Close instructions</button></form></dialog>
   <dialog id="macro-dialog"><form id="macro-form"><h2 id="macro-dialog-title">Review operation</h2><p id="macro-dialog-description"></p><div id="macro-parameters" class="preview-form"></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-macro">Cancel</button><button class="btn" type="submit">Review exact commands</button></div></form></dialog>
@@ -1679,6 +1688,30 @@
         return `<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><defs><linearGradient id="${id}" x1="95%" y1="0%" x2="10%" y2="95%"><stop offset="0" stop-color="#75dcff" stop-opacity=".95"/><stop offset=".45" stop-color="#4bb5df" stop-opacity=".62"/><stop offset="1" stop-color="#22637d" stop-opacity="0"/></linearGradient></defs><path d="${paths[kind]}" fill="none" stroke="url(#${id})" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
       }
       // Preferences are UI values only; they never dispatch a machine action.
+      async function openTravelLimit(){
+        try{
+          const data=await api('/api/control/travel-limits');
+          const select=$('travel-limit-value');select.replaceChildren();
+          for(let n=data.print_y_max_mm;n<=data.configurable_ceiling_y_mm;n++)select.add(new Option(String(n),String(n)));
+          if(![...select.options].some(o=>Number(o.value)===data.y_max_mm))select.add(new Option(String(data.y_max_mm),String(data.y_max_mm)));
+          select.value=String(data.y_max_mm);
+          $('travel-firmware-verified').checked=false;$('travel-clearance-verified').checked=false;
+          $('travel-limit-status').textContent=data.configurable?'Saving changes the motion bound only; it sends no printer commands.':'Printer ID and machine revision must be configured first.';
+          const update=()=>{const extended=Number(select.value)>data.print_y_max_mm;
+            $('travel-limit-save').disabled=!data.configurable||(extended&&(!$('travel-firmware-verified').checked||!$('travel-clearance-verified').checked));};
+          for(const el of [select,$('travel-firmware-verified'),$('travel-clearance-verified')])el.onchange=update;
+          update();$('travel-limit-dialog').showModal();
+        }catch(error){showToast(error.message);}
+      }
+      $('travel-limit-cancel').onclick=()=>$('travel-limit-dialog').close();
+      $('travel-limit-form').onsubmit=async event=>{
+        event.preventDefault();try{
+          const result=await api('/api/control/travel-limits',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+            y_max_mm:Number($('travel-limit-value').value),firmware_limit_verified:$('travel-firmware-verified').checked,
+            clearance_verified:$('travel-clearance-verified').checked})});
+          $('travel-limit-dialog').close();showToast(`Y motion limit saved: ${result.y_max_mm} mm. No movement sent.`);
+        }catch(error){$('travel-limit-status').textContent=error.message;}
+      };
       const jogPreferences = (()=>{
         try { const saved=JSON.parse(localStorage.getItem('neptune-jog-settings')||'{}');
           return {distance:Number.isFinite(saved.distance)&&saved.distance>0?saved.distance:1,
@@ -1737,7 +1770,7 @@
         const jogs = items.filter(item=>/^jog_[xyz]_(positive|negative)$/.test(item.id));
         if (jogs.length) {
           const settings=document.createElement('article');settings.className='card jog-settings';
-          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<button class="btn" type="button" data-jog-feed></button></label><p data-jog-z-note hidden>Z requires at most 10 mm and 120 mm/min. Adjust the settings to enable Z.</p><p>Each direction is a separate action. Runtime bounds and home references remain required.</p>';
+          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<button class="btn" type="button" data-jog-feed></button></label><button class="btn" type="button" data-travel-limit>Y service travel limit</button><p data-jog-z-note hidden>Z requires at most 10 mm and 120 mm/min. Adjust the settings to enable Z.</p><p>Each direction is a separate action. Runtime bounds and home references remain required.</p>';
           const xy=jogs.filter(m=>/^jog_[xy]_/.test(m.id));
           const options=xy.map(m=>m.parameters.find(p=>p.name==='distance_mm').options.map(Number).map(Math.abs));
           const distances=options[0].filter(value=>options.every(list=>list.includes(value)));
@@ -1748,6 +1781,7 @@
           if(jogPreferences.feed<min||jogPreferences.feed>max)jogPreferences.feed=Math.max(min,Math.min(max,120));
           distance.onchange=()=>{jogPreferences.distance=Number(distance.value);updateJogSettings();};
           feed.onclick=()=>openJogFeedPad(min,max);
+          settings.querySelector('[data-travel-limit]').onclick=openTravelLimit;
           for(const axis of ['x','y','z']) {
             const pair=['negative','positive'].map(direction=>items.find(m=>m.id===`jog_${axis}_${direction}`));if(pair.some(m=>!m))continue;
             const card=document.createElement('article');card.className='card operation-card axis-controller';card.dataset.axis=axis;
