@@ -903,6 +903,7 @@
         } finally { if (button) button.disabled = false; }
       });
       document.querySelectorAll(".nav button[data-view]").forEach((button) => button.addEventListener("click", () => {
+        document.getElementById('view-motion').classList.remove('cleaning-focus');
         document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b === button));
         document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${button.dataset.view}`));
         if (button.dataset.view === "diagnostics") loadDiagnostics();
@@ -929,6 +930,11 @@
             if(['machine','motion','history','sdcard','console'].includes(event.data.view)){
               document.querySelector('.nav button[data-view="'+event.data.view+'"]').click();
               if(event.data.view==='machine'&&['control','macros','calibration'].includes(event.data.panel))document.querySelector('[data-machine-panel="'+event.data.panel+'"]').click();
+              if(event.data.view==='motion'&&event.data.panel==='nozzle-cleaning'){
+                document.getElementById('view-motion').classList.add('cleaning-focus');
+                document.getElementById('nozzle-cleaning').open=true;
+                parent.postMessage({type:'neptune:operations-view',view:'motion',panel:'nozzle-cleaning'},location.origin);
+              }
             }
           });
         }
