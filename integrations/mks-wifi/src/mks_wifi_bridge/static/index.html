@@ -592,25 +592,53 @@
 
       <section class="view" id="view-motion" aria-label="Motion telemetry">
         <div class="view-heading"><div><h1>Motion Telemetry</h1><p>Firmware-reported coordinates, operator references, and planned G-code paths are shown as separate signals.</p></div><div class="range" role="group" aria-label="Motion chart time range"><button data-motion-range="5">5m</button><button data-motion-range="15" class="active">15m</button><button data-motion-range="60">1h</button></div></div>
+        <div class="motion-workspace-bar" aria-label="Motion workspace">
+          <span class="workspace-label"><span class="workspace-mark" aria-hidden="true">⌖</span><span><small>CONTROLS</small><strong>Motion workspace</strong></span></span>
+          <div class="workspace-tabs" role="group" aria-label="Workspace panel">
+            <button type="button" data-motion-panel="jog" aria-pressed="true">Jog controls</button>
+            <button type="button" data-motion-panel="telemetry" aria-pressed="false">Telemetry</button>
+            <button type="button" data-motion-panel="brush" aria-pressed="false">Brush setup</button>
+          </div>
+          <button type="button" class="workspace-settings" id="open-jog-settings" disabled>Jog settings</button>
+          <button type="button" class="workspace-limit" data-y-travel-limit>Configure Y limit</button>
+        </div>
+        <dialog id="motion-jog-settings-dialog" aria-labelledby="motion-jog-settings-title">
+          <header><h2 id="motion-jog-settings-title">Jog settings</h2><button class="btn" type="button" id="close-jog-settings">Done</button></header>
+          <div id="motion-jog-settings-content"></div>
+        </dialog>
+        <div class="motion-workspace-lane" id="motion-workspace-lane">
         <details class="card" id="nozzle-cleaning"><summary>Nozzle Cleaning · brush calibration</summary>
           <div class="service-limit-panel"><strong>Y motion limit</strong><button type="button" class="btn" data-y-travel-limit>Configure Y limit</button>
             <small>This is the saved software limit, not the brush position. Verify firmware and clearance before extending it.</small></div>
           <p>Capture firmware coordinates after manually positioning the nozzle. No action below homes or heats the printer.</p>
           <p id="cleaning-identity">Open to load printer configuration.</p>
-          <details><summary>Establish modal reference if unavailable</summary>
-            <p>Changes only units and coordinate modes. Select the extrusion mode expected by your workflow.</p>
-            <label>Extrusion mode <select id="clean-extrusion-mode"><option value="M82">Absolute · M82</option><option value="M83">Relative · M83</option></select></label>
-            <label>Type SET MODES <input id="clean-mode-confirm" autocomplete="off"></label>
-            <button class="btn" type="button" data-clean="modes">Set G21 / G90 / extrusion mode</button>
-          </details>
-          <div class="preview-actions"><button class="btn" type="button" data-clean="position">Read XYZ · M114</button>
-            <span id="cleaning-position">No position sample</span></div>
+          <p id="cleaning-message" role="status" aria-live="polite"></p>
+          <div class="brush-step-tabs" role="group" aria-label="Brush setup stages">
+            <button type="button" data-brush-step="capture" aria-pressed="true"><span>01</span> Capture points</button>
+            <button type="button" data-brush-step="settings" aria-pressed="false"><span>02</span> Settings &amp; save</button>
+            <button type="button" data-brush-step="review" aria-pressed="false"><span>03</span> Review &amp; test</button>
+          </div>
+          <div class="brush-workspace-grid">
+          <div class="brush-pane" data-brush-pane="capture">
+          <div class="brush-capture-head"><h3>Capture firmware waypoints</h3>
+            <div class="preview-actions"><button class="btn" type="button" data-clean="position">Read XYZ · M114</button>
+              <span id="cleaning-position">No position sample</span></div></div>
           <div class="cleaning-points">
             <div><button type="button" data-point="approach">Capture safe approach</button><span data-value="approach">Not captured</span></div>
             <div><button type="button" data-point="start">Capture wipe start</button><span data-value="start">Not captured</span></div>
             <div><button type="button" data-point="end">Capture wipe end</button><span data-value="end">Not captured</span></div>
             <div><button type="button" data-point="exit">Capture safe exit</button><span data-value="exit">Not captured</span></div>
           </div>
+          <details><summary>Establish modal reference if unavailable</summary>
+            <p>Changes only units and coordinate modes. Select the extrusion mode expected by your workflow.</p>
+            <label>Extrusion mode <select id="clean-extrusion-mode"><option value="M82">Absolute · M82</option><option value="M83">Relative · M83</option></select></label>
+            <label>Type SET MODES <input id="clean-mode-confirm" autocomplete="off"></label>
+            <button class="btn" type="button" data-clean="modes">Set G21 / G90 / extrusion mode</button>
+          </details>
+          <button class="brush-next" type="button" data-brush-next="settings">Next · Settings &amp; save ›</button>
+          </div>
+          <div class="brush-pane" data-brush-pane="settings">
+          <h3>Cleaning settings</h3>
           <div class="cleaning-settings">
             <label>Round trips <input id="clean-passes" type="number" min="1" max="5" value="2"></label>
             <label>Wipe mm/s <input id="clean-wipe" type="number" min="1" max="10" value="5"></label>
@@ -620,10 +648,16 @@
           <label><input id="clean-reference" type="checkbox"> I verified all axes are homed and these coordinates use the correct reference.</label>
           <div class="preview-actions"><button class="btn" type="button" data-clean="save">Save calibration</button>
             <button class="btn" type="button" data-clean="reload">Reload</button></div>
-          <hr><label>Preview <select id="clean-mode"><option value="clearance">Above brush · reduced speed</option><option value="wipe">Brush contact</option></select></label>
+          <button class="brush-next" type="button" data-brush-next="review">Next · Review &amp; test ›</button>
+          </div>
+          <div class="brush-pane" data-brush-pane="review">
+          <h3>Review &amp; authorize</h3>
+          <div class="brush-review-preview">
+          <label>Preview <select id="clean-mode"><option value="clearance">Above brush · reduced speed</option><option value="wipe">Brush contact</option></select></label>
           <button class="btn" type="button" data-clean="preview">Review trajectory from last XYZ sample</button>
           <svg id="clean-plot" viewBox="0 0 360 180" role="img" aria-label="Top view of planned XY trajectory" style="width:100%;max-width:460px;background:#0c1c2b"></svg>
           <pre id="clean-gcode" style="white-space:pre-wrap;max-height:150px;overflow:auto">No trajectory reviewed.</pre>
+          </div>
           <label><input id="clean-clear" type="checkbox"> I physically verified clearance for the entire displayed path.</label>
           <label><input id="clean-idle" type="checkbox"> The printer is idle, with no SD print or other command source active.</label>
           <label><input id="clean-observed" type="checkbox"> I physically observed the completed action and verified its result.</label>
@@ -633,7 +667,8 @@
             <button class="btn" type="button" data-clean="approve">Confirm clearance test</button>
             <button class="btn" type="button" data-clean="qualify">Qualify observed wipe</button>
             <button class="btn" type="button" data-clean="export">View qualified preflight</button></div>
-          <p id="cleaning-message" role="status" aria-live="polite"></p>
+          </div>
+          </div>
           <dialog id="clean-action-dialog" aria-labelledby="clean-action-title">
             <h2 id="clean-action-title">Confirm cleaning action</h2>
             <p id="clean-action-description"></p>
@@ -667,6 +702,7 @@
             <div class="note">Horizontal axis: time. Vertical axis: commanded or estimated feedrate in mm/min, starting at zero. Firmware state can indicate idle but provides no motor-speed feedback.</div>
           </article>
           <article class="card diag-card"><h2>Data quality</h2><div class="diag-list"><div class="diag-item"><span>Connection</span><strong id="motion-connection">Waiting</strong></div><div class="diag-item"><span>Latest sample age</span><strong id="motion-age">—</strong></div><div class="diag-item"><span>Query / poll latency</span><strong id="motion-latency">—</strong></div><div class="diag-item"><span>Source</span><strong id="motion-source">M114 · read-only</strong></div><div class="diag-item"><span>Position kind</span><strong id="motion-position-kind">Unavailable</strong></div><div class="diag-item"><span>Confidence</span><strong id="motion-confidence">Unavailable</strong></div></div><div class="note">M114 reports the firmware's planned position by default, not measured carriage position. G-code paths are planned, and M27-mapped positions are estimates; neither is physical measurement. Origin changes caused outside this dashboard, including G92 or touchscreen homing, may not be distinguishable from coordinates alone.</div></article>
+        </div>
         </div>
       </section>
 
@@ -934,7 +970,7 @@
         if (button.dataset.view === "history") loadPrintHistory();
         if (button.dataset.view === "console") loadCommandAudit();
         if (button.dataset.view === "machine") { loadCatalog(); loadOctoprintCapabilities(); }
-        if (button.dataset.view === "motion") { loadMotion(); loadCatalog(); }
+        if (button.dataset.view === "motion") { setMotionWorkspace('jog'); loadMotion(); loadCatalog(); }
         if (button.dataset.view === "sdcard") loadSdCard();
         if (button.dataset.view === "digital-twin") loadDigitalTwin();
         if (button.dataset.view === "overview") maybeLoadTwinPreview();
@@ -945,8 +981,37 @@
         }
       }));
       const presentation = new URLSearchParams(location.search);
+      function setMotionWorkspace(panel, notify=false) {
+        const brush=panel==='brush', view=$('view-motion');
+        view.dataset.motionPanel=panel;
+        view.classList.toggle('cleaning-focus',brush);
+        document.querySelectorAll('[data-motion-panel]').forEach(button=>
+          button.setAttribute('aria-pressed',String(button.dataset.motionPanel===panel)));
+        if(brush)$('nozzle-cleaning').open=true;
+        else $('motion-workspace-lane').scrollLeft=0;
+        refreshTravelLimit();
+        if(notify&&parent!==window)parent.postMessage({type:'neptune:operations-view',view:'motion',
+          ...(brush?{panel:'nozzle-cleaning'}:{})},location.origin);
+      }
+      function setBrushStep(step) {
+        const view=$('view-motion');
+        view.dataset.brushStep=step;
+        document.querySelectorAll('[data-brush-step]').forEach(button=>
+          button.setAttribute('aria-pressed',String(button.dataset.brushStep===step)));
+        $('nozzle-cleaning').scrollTop=0;
+      }
       if(presentation.get("presentation")==="hmi-operations") {
         document.body.classList.add("hmi-operations");
+        document.querySelectorAll('[data-motion-panel]').forEach(button=>button.addEventListener('click',()=>
+          setMotionWorkspace(button.dataset.motionPanel,true)));
+        document.querySelectorAll('[data-brush-step],[data-brush-next]').forEach(button=>button.addEventListener('click',()=>
+          setBrushStep(button.dataset.brushStep||button.dataset.brushNext)));
+        setBrushStep('capture');
+        $('open-jog-settings').onclick=()=>$('motion-jog-settings-dialog').showModal();
+        $('close-jog-settings').onclick=()=>$('motion-jog-settings-dialog').close();
+        $('nozzle-cleaning').querySelector('summary').addEventListener('click',event=>{
+          if($('view-motion').classList.contains('cleaning-focus'))event.preventDefault();
+        });
         if(parent!==window){
           document.body.classList.add('embedded-operations');
           window.addEventListener('message',event=>{
@@ -955,8 +1020,7 @@
               document.querySelector('.nav button[data-view="'+event.data.view+'"]').click();
               if(event.data.view==='machine'&&['control','macros','calibration'].includes(event.data.panel))document.querySelector('[data-machine-panel="'+event.data.panel+'"]').click();
               if(event.data.view==='motion'&&event.data.panel==='nozzle-cleaning'){
-                document.getElementById('view-motion').classList.add('cleaning-focus');
-                document.getElementById('nozzle-cleaning').open=true;
+                setMotionWorkspace('brush');
                 parent.postMessage({type:'neptune:operations-view',view:'motion',panel:'nozzle-cleaning'},location.origin);
               }
             }
@@ -1825,7 +1889,8 @@
             }
             target.append(card);
           }
-          target.append(settings);updateJogSettings();refreshTravelLimit();
+          $('motion-jog-settings-content').replaceChildren(settings);
+          $('open-jog-settings').disabled=false;updateJogSettings();refreshTravelLimit();
         }
         const paired=[['Filament transport','filament_load','filament_unload'],['Part cooling','set_fan_speed','fan_off'],['Temperature targets','set_nozzle_temperature','set_bed_temperature']];
         for(const [label,...ids] of paired){const members=ids.map(id=>items.find(m=>m.id===id));if(members.some(m=>!m))continue;
@@ -1963,7 +2028,7 @@
           renderOperationCollection(controls, $("control-cards"));
           if (document.body.classList.contains('hmi-operations')) {
             const positioning=document.createElement('div');positioning.id='motion-jog-controls';positioning.className='catalog-grid';
-            $('view-motion').prepend(positioning);
+            $('motion-workspace-lane').prepend(positioning);
             renderOperationCollection(controls.filter(item=>/^jog_[xyz]_/.test(item.id)),positioning);
           }
           renderOperationCollection(macros, $("macro-cards"));

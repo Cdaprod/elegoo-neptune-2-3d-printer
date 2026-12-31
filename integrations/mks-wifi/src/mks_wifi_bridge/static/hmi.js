@@ -11,6 +11,24 @@
    if(!res.ok){let body=await res.json().catch(()=>({}));const error=new Error(body.detail||"Request failed: "+res.status);error.status=res.status;throw error;}
    return res.json();
  }
+ const loadedRevision=document.querySelector('meta[name="display-revision"]')?.content;
+ if(loadedRevision){
+  const reload=document.createElement('button');
+  reload.id='display-update';reload.type='button';reload.hidden=true;
+  reload.textContent='Display update · Reload';
+  reload.title='Reload the touchscreen interface. Unsaved form entries will be discarded.';
+  reload.onclick=()=>location.reload();
+  document.querySelector('header .topdata a').before(reload);
+  const checkDisplay=async()=>{
+   try{
+    const response=await fetch('/api/hmi/display-revision',{credentials:'same-origin',cache:'no-store'});
+    if(!response.ok)return;
+    const {revision}=await response.json();
+    reload.hidden=!revision||revision===loadedRevision;
+   }catch{/* The normal connection indicator reports service availability. */}
+  };
+  checkDisplay();setInterval(checkDisplay,30000);
+ }
  async function previewApi(path,signal){
   const deadline=performance.now()+45000;
   for(let attempt=0;;attempt++){

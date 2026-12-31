@@ -1295,6 +1295,7 @@ def test_waveshare_hmi_route_uses_same_app_without_control_side_effects() -> Non
         assert 'src="/static/hmi.js"' in page.text
         assert 'src="/print-bay?presentation=hmi"' in page.text
         assert client.get("/hmi/").status_code == 200
+        assert client.get("/api/hmi/display-revision").status_code == 401
         asset = client.get("/static/hmi.js")
         assert asset.status_code == 200 and asset.headers["cache-control"] == "no-cache"
         assert (
@@ -1319,6 +1320,9 @@ def test_waveshare_hmi_route_uses_same_app_without_control_side_effects() -> Non
             headers={"Origin": "http://testserver"},
         )
         assert login.status_code == 200
+        revision = client.get("/api/hmi/display-revision")
+        assert revision.headers["cache-control"] == "no-store"
+        assert f'content="{revision.json()["revision"]}"' in page.text
         assert client.get("/api/printer/status").status_code == 200
 
 

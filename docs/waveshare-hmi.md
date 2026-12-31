@@ -60,7 +60,7 @@ uses the tracked position estimate; it does not verify physical endstop contact.
 
 The default Y motion limit is 220 mm. The archived factory configuration lists
 235 mm of Y travel, which is not proof of the installed firmware limit or
-clearance. Under Motion → Y axis → Y limit, an
+clearance. Under Motion → Y limit in the fixed workspace bar, an
 operator may save a verified limit between 220 and 240 mm. The 240 mm UI ceiling
 is not a verified travel limit; values above 235 mm exceed the factory reference.
 Confirm both the installed firmware limit and clear physical travel, including the brush and
@@ -69,12 +69,14 @@ The limit is bound to the configured printer ID and machine revision; changing
 either resets it to 220 mm. Update the machine revision and reverify after
 changes to firmware or mechanics. The printable area remains 220 mm.
 
-The Y card, Manual positioning, and Nozzle Cleaning each display the saved Y
-motion limit. Select the limit to review the setting; the extension requires
+The fixed Motion workspace bar displays the saved Y motion limit in both Jog
+controls and Brush setup. Select the limit to review the setting; the extension requires
 separate firmware and clearance confirmations. The brush card's limit is not
-the brush position. Use
-Details on action cards or Jog settings details for explanations without
-scrolling within a tile. The Motion lane scrolls horizontally to other cards.
+the brush position. Jog settings opens a separate sheet. Brush setup has
+Capture points, Settings & save, and Review & test stages; the stage selector
+stays visible while the content scrolls. Telemetry opens the chart lane.
+If a new display revision is available, the header offers Display update ·
+Reload. Save any unfinished forms before reloading the display.
 
 Calibration files must already be sliced in OrcaSlicer. Choosing an SD file does not
 inspect its contents or stop an ordinary file after one layer. No calibration file
@@ -93,7 +95,7 @@ Navigation messages are restricted to the same-origin parent and known view name
 
 Machine and Macros use two rows of compact action tiles with a separate optional
 Preview button and a small state badge. Calibration instructions open separately.
-Motion uses horizontal signal/chart panels; history uses horizontal records. SD
+Motion separates jog controls, telemetry and brush setup; history uses horizontal records. SD
 files and Console have bounded data panes, with controls remaining on screen.
 Long log text and file lists scroll inside their panes, not through the entire HMI.
 

@@ -1322,13 +1322,31 @@ def create_app(
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def dashboard() -> HTMLResponse:
         page = files("mks_wifi_bridge").joinpath("static/index.html").read_text(encoding="utf-8")
-        return HTMLResponse(page)
+        return HTMLResponse(page, headers={"Cache-Control": "no-store"})
+
+    # Bind the kiosk document to the assets in this running application image.
+    static_root = files("mks_wifi_bridge").joinpath("static")
+    display_digest = hashlib.sha256()
+    for asset in sorted(static_root.iterdir(), key=lambda item: item.name):
+        if asset.is_file() and asset.name.endswith((".html", ".css", ".js")):
+            display_digest.update(asset.name.encode())
+            display_digest.update(asset.read_bytes())
+    display_revision = display_digest.hexdigest()
+
+    @app.get(
+        "/api/hmi/display-revision", dependencies=[Depends(require_auth)], include_in_schema=False
+    )
+    async def display_revision_status() -> Response:
+        return JSONResponse({"revision": display_revision}, headers={"Cache-Control": "no-store"})
 
     @app.get("/hmi", response_class=HTMLResponse, include_in_schema=False)
     @app.get("/hmi/", response_class=HTMLResponse, include_in_schema=False)
     async def waveshare_hmi() -> HTMLResponse:
         """Serve the independent 1280x400 touch frontend without changing the desktop UI."""
         page = files("mks_wifi_bridge").joinpath("static/hmi.html").read_text(encoding="utf-8")
+        page = page.replace(
+            "</head>", f'<meta name="display-revision" content="{display_revision}">\n</head>'
+        )
         return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/auth/session", include_in_schema=False)
