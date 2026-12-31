@@ -593,6 +593,8 @@
       <section class="view" id="view-motion" aria-label="Motion telemetry">
         <div class="view-heading"><div><h1>Motion Telemetry</h1><p>Firmware-reported coordinates, operator references, and planned G-code paths are shown as separate signals.</p></div><div class="range" role="group" aria-label="Motion chart time range"><button data-motion-range="5">5m</button><button data-motion-range="15" class="active">15m</button><button data-motion-range="60">1h</button></div></div>
         <details class="card" id="nozzle-cleaning"><summary>Nozzle Cleaning · brush calibration</summary>
+          <div class="service-limit-panel"><strong>Y motion limit</strong><button type="button" class="btn" data-y-travel-limit>Configure Y limit</button>
+            <small>This is the saved software limit, not the brush position. Verify firmware and clearance before extending it.</small></div>
           <p>Capture firmware coordinates after manually positioning the nozzle. No action below homes or heats the printer.</p>
           <p id="cleaning-identity">Open to load printer configuration.</p>
           <details><summary>Establish modal reference if unavailable</summary>
@@ -760,7 +762,7 @@
       <p>The motion limit is separate from the print area. Default: 220 mm. Factory reference: 235 mm. Verify firmware and physical clearance before extending it.</p>
       <details><summary>How the limit works</summary><p>Jog requests stop at the configured software limit. Saving does not move the printer or change firmware endstops. The configurable ceiling is not a verified travel limit.</p></details>
     </div>
-    <div class="travel-limit-fields"><label>Maximum Y for motion (mm) <select id="travel-limit-value"></select></label>
+    <div class="travel-limit-fields"><label>Maximum Y for motion · 220–240 mm <select id="travel-limit-value"></select></label>
       <div id="travel-limit-checks"><label><input type="checkbox" id="travel-firmware-verified"> I verified the installed firmware permits this Y limit.</label>
       <label><input type="checkbox" id="travel-clearance-verified"> I verified unobstructed physical travel, including the brush and clips.</label></div>
       <p id="travel-limit-status" role="status"></p>
@@ -1707,7 +1709,10 @@
           const data=await api('/api/control/travel-limits');
           paintTravelLimit(data);
           const select=$('travel-limit-value');select.replaceChildren();
-          for(let n=data.print_y_max_mm;n<=data.configurable_ceiling_y_mm;n++)select.add(new Option(String(n),String(n)));
+          for(let n=data.print_y_max_mm;n<=data.configurable_ceiling_y_mm;n++){
+            const label=n===data.print_y_max_mm?`${n} mm · default`:n===data.factory_reference_y_max_mm?`${n} mm · factory reference`:`${n} mm`;
+            select.add(new Option(label,String(n)));
+          }
           if(![...select.options].some(o=>Number(o.value)===data.y_max_mm))select.add(new Option(String(data.y_max_mm),String(data.y_max_mm)));
           select.value=String(data.y_max_mm);
           $('travel-firmware-verified').checked=false;$('travel-clearance-verified').checked=false;
@@ -1719,6 +1724,8 @@
           update();$('travel-limit-dialog').showModal();
         }catch(error){showToast(error.message);}
       }
+      document.querySelectorAll('[data-y-travel-limit]').forEach(button=>button.onclick=openTravelLimit);
+      $('nozzle-cleaning').addEventListener('toggle',()=>{if($('nozzle-cleaning').open)refreshTravelLimit();});
       $('travel-limit-cancel').onclick=()=>$('travel-limit-dialog').close();
       $('travel-limit-form').onsubmit=async event=>{
         event.preventDefault();try{
@@ -1786,7 +1793,7 @@
         const jogs = items.filter(item=>/^jog_[xyz]_(positive|negative)$/.test(item.id));
         if (jogs.length) {
           const settings=document.createElement('article');settings.className='card jog-settings';
-          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<button class="btn" type="button" data-jog-feed></button></label><button class="btn" type="button" data-jog-details>Jog settings details</button><p data-jog-z-note hidden>Z needs ≤10 mm and ≤120 mm/min.</p>';
+          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<button class="btn" type="button" data-jog-feed></button></label><button class="btn" type="button" data-y-travel-limit>Configure Y limit</button><button class="btn" type="button" data-jog-details>Jog settings details</button><p data-jog-z-note hidden>Z needs ≤10 mm and ≤120 mm/min.</p>';
           const xy=jogs.filter(m=>/^jog_[xy]_/.test(m.id));
           const options=xy.map(m=>m.parameters.find(p=>p.name==='distance_mm').options.map(Number).map(Math.abs));
           const distances=options[0].filter(value=>options.every(list=>list.includes(value)));
@@ -1797,6 +1804,7 @@
           if(jogPreferences.feed<min||jogPreferences.feed>max)jogPreferences.feed=Math.max(min,Math.min(max,120));
           distance.onchange=()=>{jogPreferences.distance=Number(distance.value);updateJogSettings();};
           feed.onclick=()=>openJogFeedPad(min,max);
+          settings.querySelector('[data-y-travel-limit]').onclick=openTravelLimit;
           settings.querySelector('[data-jog-details]').onclick=()=>showInformationSheet('Jog settings',[
             'The increment and feedrate are retained between jogs. Each direction is a separate action and requires a valid home reference.',
             'Z accepts at most 10 mm and 120 mm/min. Y travel is configured from the Y axis card. A jog is shortened at the configured software limit.'

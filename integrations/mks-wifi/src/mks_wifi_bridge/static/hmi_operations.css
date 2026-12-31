@@ -226,6 +226,9 @@ body.hmi-operations .axis-controller .axis-limit-button{width:auto;min-height:34
 body.hmi-operations #view-motion.active{overflow-y:auto;touch-action:pan-x pan-y}
 body.hmi-operations #view-motion .card,body.hmi-operations .jog-settings{overflow-y:auto;touch-action:pan-x pan-y}
 body.hmi-operations #view-motion .card>*{flex-shrink:0}
+body.hmi-operations .service-limit-panel{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;padding:6px 8px;border:1px solid #355a73;border-radius:8px;background:#10283a}
+.service-limit-panel small{display:block;flex-basis:100%;color:var(--muted);line-height:1.4}
+body.hmi-operations .service-limit-panel .btn{width:auto;margin:0;min-height:36px}
 body.hmi-operations #view-motion #motion-jog-controls .axis-controller{overflow:hidden}
 body.hmi-operations .jog-settings{gap:8px}
 body.hmi-operations .jog-settings p{line-height:1.4;overflow-wrap:anywhere}

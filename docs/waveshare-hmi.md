@@ -69,8 +69,10 @@ The limit is bound to the configured printer ID and machine revision; changing
 either resets it to 220 mm. Update the machine revision and reverify after
 changes to firmware or mechanics. The printable area remains 220 mm.
 
-The Y card displays the saved motion limit. Select it to review the setting;
-the extension requires separate firmware and clearance confirmations. Use
+The Y card, Manual positioning, and Nozzle Cleaning each display the saved Y
+motion limit. Select the limit to review the setting; the extension requires
+separate firmware and clearance confirmations. The brush card's limit is not
+the brush position. Use
 Details on action cards or Jog settings details for explanations without
 scrolling within a tile. The Motion lane scrolls horizontally to other cards.
 

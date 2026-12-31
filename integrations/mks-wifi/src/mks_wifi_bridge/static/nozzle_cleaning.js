@@ -21,7 +21,8 @@ if (panel) {
     const active = ['starting','running'].includes(run.status);
     $('cleaning-identity').textContent = state?.unavailable || (state?.printer_id
       ? state.printer_id+' · calibration v'+state.version+' · '+(state.execution_enabled ? 'execution enabled' : 'execution locked')+
-        ' · '+(state.reference_status || 'reference unavailable')+' · '+(state.machine_status || '')+' · limits '+xyz(state.limits)
+        ' · '+(state.reference_status || 'reference unavailable')+' · '+(state.machine_status || '')+
+        (state.limits ? ' · X limit '+state.limits.x+' mm · Z limit '+state.limits.z+' mm' : '')
       : 'Printer unavailable');
     if (run.id) {
       $('cleaning-identity').textContent += ' · last run: '+run.status+
