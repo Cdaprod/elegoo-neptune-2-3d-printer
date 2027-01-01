@@ -114,9 +114,17 @@ def test_bounded_jog_previews_offer_requested_steps_and_validate_feedrates() -> 
         "G90",
     ]
     macro = next(item for item in service.list_macros() if item["id"] == "jog_x_positive")
-    assert macro["parameters"][0]["options"] == ["0.1", "1", "5", "10"]
-    with pytest.raises(PreviewError, match="at most 300"):
-        service.preview("jog_x_positive", {"distance_mm": "10", "feed_mm_min": 301})
+    assert macro["parameters"][0]["options"] == ["0.1", "1", "5", "10", "25", "50", "100"]
+    with pytest.raises(PreviewError, match="at most 1200"):
+        service.preview("jog_x_positive", {"distance_mm": "10", "feed_mm_min": 1201})
+    assert (
+        service.preview("jog_y_positive", {"distance_mm": "100", "feed_mm_min": 1200})["commands"][
+            1
+        ]
+        == "G1 Y100 F1200"
+    )
+    with pytest.raises(PreviewError):
+        service.preview("jog_z_positive", {"distance_mm": "100", "feed_mm_min": 120})
 
 
 def test_sd_print_preview_accepts_only_cached_m20_files() -> None:

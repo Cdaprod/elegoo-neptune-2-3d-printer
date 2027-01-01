@@ -1,0 +1,6 @@
+{
+  "enabled": false,
+  "allow_unverified_peers": false,
+  "radio": "wlan1",
+  "interface": "awdl0"
+}

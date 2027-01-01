@@ -298,13 +298,14 @@ class NeptuneLayerInspectionPlugin(
         }
 
     def on_api_get(self, request):
-        if not Permissions.MONITOR.can():
+        if not Permissions.STATUS.can():
             flask.abort(403)
         parking = self.parking_config()
         return flask.jsonify(
             {
                 "schema_version": 1,
                 "host_adapter": True,
+                "native_resume_interlock_implemented": NATIVE_RESUME_INTERLOCK_IMPLEMENTED,
                 "automatic_parking": parking is not None,
                 "parking_commissioned": parking is not None,
                 "motherboard_sd": False,

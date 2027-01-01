@@ -43,9 +43,9 @@ def test_reconstruction_is_geometry_not_embedded_tft_thumbnail() -> None:
 def test_relative_extrusion_and_retraction_never_draw_travel() -> None:
     text = "G90\nM83\nG1 X5 E1\nG1 X15 E-0.4\nG0 X25 Y25\nG1 X35 E0.3\n"
     model = reconstruct(io.StringIO(text))
-    assert model["stats"]["extrusion_segments"] == 2
+    assert model["stats"]["extrusion_segments"] == 1
     assert model["bounds"][0][0] == 0
-    assert model["bounds"][1][0] == 35
+    assert model["bounds"][1][0] == 5  # unretraction has not restored the debt
     with pytest.raises(ModelPreviewError, match="No deposited"):
         reconstruct(io.StringIO("G90\nG0 X20 Y20\nG1 X35 F1800\n"))
 
@@ -78,7 +78,7 @@ def test_cached_source_is_read_only_and_invalidated_after_change(tmp_path) -> No
     assert list((tmp_path / "cache").glob("*.json"))
 
     with path.open("a") as target:
-        target.write("\nG1 X30 E0.5\n")
+        target.write("\nM83\nG1 X30 E0.5\n")
     changed = preview.geometry("bracket.gcode")
     assert changed["cache_key"] != first["cache_key"]
     assert changed["bounds"][1][0] >= 30
@@ -103,7 +103,7 @@ def test_rejects_traversal_symlinks_and_oversized_input(tmp_path) -> None:
 
 
 def test_unsupported_arc_encoding_is_exposed_not_claimed_exact() -> None:
-    code = "M83\nG1 X0 Y0 Z0.2\nG2 X10 Y0 R5 E0.5\n"
+    code = "M83\nG1 X0 Y0 Z0.2\nG2 X10 Y0 R4 E0.5\n"
     model = reconstruct(io.StringIO(code))
     assert model["stats"]["arcs_represented_as_chords"] == 1
     assert model["stats"]["approximate"] is True
@@ -160,3 +160,75 @@ def test_closed_perimeters_and_travel_gaps_survive_simplification():
         spans = model["segments"][run["start"] : run["start"] + run["count"]]
         assert spans[0][:3] == spans[-1][3:6]
         assert all(a[3:6] == b[:3] for a, b in zip(spans, spans[1:], strict=False))
+
+
+def test_feature_colors_distinguish_support_bridges_and_solid_infill() -> None:
+    from mks_wifi_bridge.gcode_fabrication import _feature
+
+    tags = [
+        "Outer wall",
+        "Sparse infill",
+        "Support",
+        "Internal solid infill",
+        "Bridge",
+        "Support interface",
+        "Overhang wall",
+    ]
+    assert [_feature("TYPE:" + tag, 0) for tag in tags] == list(range(7))
+
+
+def test_orca_height_annotations_drive_display_bead_height():
+    model = reconstruct(
+        io.StringIO("G90\nM83\n;HEIGHT:0.08\n;WIDTH:0.38\nG0 X0 Y0 Z0.2\nG1 X10 E0.3\n")
+    )
+    assert model["path_ranges"][0]["height"] == pytest.approx(0.08)
+
+
+def test_marlin_positioning_modes_reset_extruder_override():
+    model = reconstruct(
+        io.StringIO("G91\nG1 X5 E1\nG1 X5 E1\nG90\nM83\nG1 X15 E1\nG90\nG1 X20 E3\nG1 X25 E4\n")
+    )
+    assert model["stats"]["extrusion_segments"] == 4
+    assert model["bounds"][1][0] == 25
+    # The repeated absolute E at X20 is travel after G90 clears M83.
+    assert not any(s[0] == 15 and s[3] == 20 for s in model["segments"])
+
+
+def test_arc_center_modes_and_unsupported_planes_are_disclosed():
+    absolute = reconstruct(
+        io.StringIO("G90\nM83\nG0 X0 Y0 Z0.2\nG90.1\nG3 X10 Y0 I5 J0 E1\nG18\nG2 X20 Z1 I5 K1 E1\n")
+    )
+    relative = reconstruct(io.StringIO("G90\nM83\nG0 X0 Y0 Z0.2\nG91.1\nG3 X10 Y0 I5 J0 E1\n"))
+    assert absolute["stats"]["arcs_represented_as_chords"] == 1
+    assert absolute["segments"][: len(relative["segments"])] == relative["segments"]
+
+
+def test_fast_travel_updates_position_without_depositing():
+    model = reconstruct(
+        io.StringIO(
+            "G90\nM83\nG1 X1 Y1 Z0.2 F1800\n"
+            "G1 X2 Y1 E0.1 F1800\n"
+            "G1 X20 Y20 F12000\n"
+            "G1 X21 Y20 E0.1 F1800\n"
+        )
+    )
+    assert [s[:6] for s in model["segments"]] == [
+        [1, 1, 0.2, 2, 1, 0.2],
+        [20, 20, 0.2, 21, 20, 0.2],
+    ]
+
+
+def test_radius_arcs_width_and_retraction_reset():
+    model = reconstruct(
+        io.StringIO(
+            "G90\nM82\nG92 E0\nG1 X0 Y0 Z0.2\n"
+            ";WIDTH:0.37\nG3 X10 Y0 R5 E1\n"
+            "G1 E0.6\nG92 E0\nG1 X20 Y0 E0.2\n"
+            "G1 X30 Y0 E0.6\n"
+        )
+    )
+    assert model["stats"]["arcs_represented_as_chords"] == 0
+    assert any(abs(s[1]) > 1 for s in model["segments"])
+    assert all(abs(s[6] - 0.37) < 1e-6 for s in model["segments"])
+    # The final move first repays the remaining 0.2 mm of retraction.
+    assert any(s[0] >= 24.99 and s[3] == 30 for s in model["segments"])

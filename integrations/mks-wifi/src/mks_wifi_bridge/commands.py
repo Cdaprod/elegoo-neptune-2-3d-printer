@@ -251,7 +251,7 @@ def orbital_dance_commands(
 
 
 def _jog_macro(axis: str, direction: str, feed: int) -> Macro:
-    steps = ("0.1", "1", "5", "10")
+    steps = ("0.1", "1", "5", "10") if axis == "z" else ("0.1", "1", "5", "10", "25", "50", "100")
     options = steps if direction == "positive" else tuple("-" + step for step in steps)
     return Macro(
         f"jog_{axis}_{direction}",
@@ -635,7 +635,7 @@ MACROS: tuple[Macro, ...] = (
     ),
     *(
         _jog_macro(axis, direction, feed)
-        for axis, feed in (("x", 300), ("y", 300), ("z", 120))
+        for axis, feed in (("x", 1200), ("y", 1200), ("z", 120))
         for direction in ("positive", "negative")
     ),
     Macro(

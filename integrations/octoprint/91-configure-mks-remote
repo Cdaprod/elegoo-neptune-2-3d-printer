@@ -6,9 +6,9 @@ set -eu
 exec /usr/local/bin/python3 - <<'PY'
 import os
 import re
-import shutil
-import stat
+import importlib.util
 import tempfile
+import stat
 from pathlib import Path
 
 import yaml
@@ -29,38 +29,10 @@ if not 1 <= port <= 65535:
 
 remote = {"host": host, "port": port, "protocol": "socket"}
 selected_port = "/dev/ttyUSB-printer" if transport == "usb" else f"REMOTE:socket://{host}:{port}"
-config_dir = Path(os.environ.get("OCTOPRINT_CONFIG_DIR", "/octoprint"))
+config_dir = Path(os.environ.get("OCTOPRINT_CONFIG_DIR", "/octoprint/octoprint"))
 config_dir.mkdir(parents=True, exist_ok=True)
 config_path = config_dir / "config.yaml"
 
-# Install the packaged, single-file read-only terminal bridge atomically to
-# the persistent user plugin directory before OctoPrint starts.
-for plugin_name in ("neptune_terminal", "neptune_sd_read", "neptune_layer_inspection"):
-    plugin_source = Path("/opt/neptune-plugins") / (plugin_name + ".py")
-    plugin_path = config_dir / "plugins" / (plugin_name + ".py")
-    plugin_path.parent.mkdir(parents=True, exist_ok=True)
-    if not plugin_source.is_file():
-        raise SystemExit("Bundled Neptune terminal plugin is missing")
-    if not plugin_path.is_file() or plugin_path.read_bytes() != plugin_source.read_bytes():
-        reference = (
-            plugin_path.stat()
-            if plugin_path.exists()
-            else config_path.stat()
-            if config_path.exists()
-            else config_dir.stat()
-        )
-        fd, temporary_plugin = tempfile.mkstemp(prefix=".neptune-plugin-", dir=plugin_path.parent)
-        try:
-            os.fchmod(fd, stat.S_IMODE(reference.st_mode) if plugin_path.exists() else 0o644)
-            os.fchown(fd, reference.st_uid, reference.st_gid)
-            with os.fdopen(fd, "wb") as target, plugin_source.open("rb") as source:
-                shutil.copyfileobj(source, target)
-                target.flush()
-                os.fsync(target.fileno())
-            os.replace(temporary_plugin, plugin_path)
-        finally:
-            if os.path.exists(temporary_plugin):
-                os.unlink(temporary_plugin)
 config = yaml.safe_load(config_path.read_text()) if config_path.is_file() else {}
 if config is None:
     config = {}
@@ -88,32 +60,65 @@ if host and not any(
     remotes.append(remote)
     changed = True
 
-serial = config.setdefault("serial", {})
-if not isinstance(serial, dict):
-    raise SystemExit("OctoPrint serial settings are invalid")
-if serial.get("port") in (None, "", "AUTO") or (transport == "usb" and serial.get("port") != selected_port):
-    serial["port"] = selected_port
-    if transport == "usb":
-        serial["baudrate"] = 115200
-        serial["autoconnect"] = False
-    changed = True
-
-# A lightweight in-memory plugin now provides Send/Recv events without disk
-# logging overhead. Preserve any user's existing serial.log preference.
-# Do not forcibly enable serial.log (which can impact print performance).
-
 autoconnect = os.environ.get("OCTOPRINT_MKS_AUTO_CONNECT", "false").lower()
 if autoconnect not in {"true", "false"}:
     raise SystemExit("OCTOPRINT_MKS_AUTO_CONNECT must be true or false")
-if autoconnect == "true":
-    if serial.get("port") != selected_port:
-        raise SystemExit(
-            "Refusing auto-connect: an existing serial port selection differs "
-            "from the configured MKS raw TCP endpoint"
-        )
-    if serial.get("autoconnect") is not True:
-        serial["autoconnect"] = True
+usb_auto = os.environ.get("OCTOPRINT_USB_AUTO_CONNECT", "false").lower()
+if usb_auto not in {"false", "preserve"}:
+    raise SystemExit("OCTOPRINT_USB_AUTO_CONNECT must be false or preserve")
+if transport == "usb" and autoconnect == "true":
+    raise SystemExit("MKS auto-connect is not permitted for USB")
+
+# OctoPrint 2 moved connection preferences out of the legacy serial
+# section. Writing that section on every boot can trigger a migration and
+# overwrite the real preferences, including autoconnect.
+modern = importlib.util.find_spec("octoprint.plugins.serial_connector") is not None
+if modern:
+    connection = config.setdefault("printerConnection", {})
+    if not isinstance(connection, dict):
+        raise SystemExit("OctoPrint printerConnection settings are invalid")
+    preferred = connection.setdefault("preferred", {})
+    if not isinstance(preferred, dict):
+        raise SystemExit("OctoPrint preferred connection is invalid")
+    parameters = preferred.setdefault("parameters", {})
+    if not isinstance(parameters, dict):
+        raise SystemExit("OctoPrint connection parameters are invalid")
+    connector = preferred.get("connector")
+else:
+    connection = config.setdefault("serial", {})
+    if not isinstance(connection, dict):
+        raise SystemExit("OctoPrint serial settings are invalid")
+    parameters = connection
+    connector = None
+
+if connector not in (None, "serial"):
+    raise SystemExit("Refusing to replace a non-serial printer connector")
+preserve_usb_auto = (
+    transport == "usb" and usb_auto == "preserve"
+    and connection.get("autoconnect") is True and parameters.get("port") == selected_port
+)
+if transport == "usb" or parameters.get("port") in (None, "", "AUTO"):
+    if parameters.get("port") != selected_port:
+        parameters["port"] = selected_port
         changed = True
+    if transport == "usb" and parameters.get("baudrate") != 115200:
+        parameters["baudrate"] = 115200
+        changed = True
+if autoconnect == "true" and parameters.get("port") != selected_port:
+    raise SystemExit("Refusing auto-connect: selected port differs from the MKS endpoint")
+enabled = autoconnect == "true" or preserve_usb_auto
+if connection.get("autoconnect") is not enabled:
+    connection["autoconnect"] = enabled
+    changed = True
+
+# A pending OctoPrint 2 migration must not restore legacy auto-connect.
+legacy = config.get("serial")
+if modern and isinstance(legacy, dict):
+    legacy["autoconnect"] = enabled
+    legacy["port"] = parameters.get("port")
+    if "baudrate" in parameters:
+        legacy["baudrate"] = parameters["baudrate"]
+    changed = True
 
 if changed:
     reference = config_path.stat() if config_path.exists() else config_dir.stat()
@@ -132,7 +137,7 @@ if changed:
 
 print(
     "[neptune-plugins] Remote Connection: "
-    f"{transport} transport; selected={serial.get('port') == selected_port}; "
-    f"autoconnect={serial.get('autoconnect') is True}; changed={changed}"
+    f"{transport} transport; selected={parameters.get('port') == selected_port}; "
+    f"autoconnect={connection.get('autoconnect') is True}; changed={changed}"
 )
 PY

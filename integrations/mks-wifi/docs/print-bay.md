@@ -139,3 +139,87 @@ Browser login remains separate from OctoPrint application authorization.
 The workstation must be supervised and the physical power switch accessible.
 Production commissioning and Pi deployment must be verified on the target;
 repository CI validates simulated paths, not physical printer readiness.
+
+## Observatory and Orca print execution
+
+Gallery **Send to Print Bay** creates an incoming preparation or exact G-code
+stage. Select it in Incoming Print Jobs. For a package, choose a registered
+sliced plate in the Build Plates dialog and confirm the plate; Close returns
+without committing. Review & Print occupies the full workspace. Check the
+four physical readiness items and use **Confirm & Start Print**. Optional
+layer inspection is off by default and requires the commissioned OctoPrint
+checkpoint adapter. Its diagnostics run only when enabled.
+
+Both the HMI and native Orca host use the same delivery, verification and
+start authority. OctoPrint owns USB. The service checks the live connection,
+idle telemetry, current rectangular build volume, G-code declaration, canonical
+SHA-256 and OctoPrint file hash. A durable stage claim precedes the single start
+request. Acceptance is not proof of physical movement; use live telemetry and
+observe the first layer. Pause, resume and cancel use the existing guarded
+OctoPrint controls and require fresh matching job identity.
+
+### Native host and authorization
+
+The existing loopback tunnel is `http://127.0.0.1:18000`. Orca's OctoPrint host
+sends multipart `print`, `path`, optional one-based `plateindex`, and `file`.
+Upload archives only. Select requires the print credential and selects the
+verified host file without starting. Upload and Print requires the same
+credential and requests exactly one start. A multi-plate package without a
+unique selected executable is rejected; export one plate or use the HMI
+selector. Direct printing requires a Neptune 2 declaration in the G-code.
+A 201 response after a print request means OctoPrint accepted the start
+request; it does not claim the printer is already printing.
+
+In the Pi's private root `.env`, configure the existing OctoPrint API key and
+operator token, then explicitly enable:
+
+```dotenv
+NEPTUNE_HMI_IMPORT_ENABLED=true
+NEPTUNE_OCTOPRINT_CONTROLS_ENABLED=true
+NEPTUNE_ORCA_PRINT_ENABLED=true
+```
+
+Provision a separate strong `NEPTUNE_ORCA_PRINT_TOKEN` in that private file.
+Use it as the API key in the Neptune Observatory Orca preset only after owner
+approval. Keep `NEPTUNE_INGESTION_TOKEN` separate for archive-only clients.
+Never reuse the operator or OctoPrint key. Disable direct printing by setting
+`NEPTUNE_ORCA_PRINT_ENABLED=false` and recreating Observatory, or revoke by
+rotating the print token. Keep the existing SSH loopback forwarding and network
+restrictions; do not expose this credential over plaintext LAN HTTP.
+
+### Deployment and recovery
+
+Before cutover, use `make commission-pi SSH_HOST=neptune` with the existing
+trusted SSH alias. The read-only report discovers running containers, image IDs,
+revision labels, configured flags and credential presence without printing
+secrets. An unrecorded revision cannot establish the deployed source commit.
+Check the actual Compose project and persistent volume mounts on the Pi.
+Preserve the current image under a rollback tag and back up the existing
+Observatory database and archive consistently using the storage backup
+procedure in [observatory storage](../../../docs/observatory-storage.md).
+Retain the prior private configuration securely.
+
+After owner approval, build the reviewed checkout on the Pi with
+`NEPTUNE_BUILD_REVISION="$(git rev-parse HEAD)" docker compose build neptune-observatory`.
+The owner can then recreate only `neptune-observatory` with the existing
+Compose project and volumes. Verify the revision label, health, flags, live
+USB owner and idle telemetry. Keep OctoPrint and the archive volume intact.
+For rollback, restore the previous image and private configuration and recreate
+only Observatory using the same Compose project; retain the backup until
+acceptance. No physical print is part of deployment.
+
+If a start is pending or its response was lost, inspect the physical printer
+and OctoPrint. With fresh idle telemetry, **Reconcile after inspection** records
+the operator's observation and retires that attempt. It sends no printer
+command. Start a new attempt explicitly only after inspection. Repeating the
+same native request cannot rearm an uncertain or started stage; use the HMI to
+prepare a new attempt when appropriate.
+
+### Qualification
+
+Automated tests use an in-memory OctoPrint substitute and a 1280×400 touch
+viewport. They cover archive-only upload, authorized selection and start,
+multi-plate identity, duplicate and unauthorized requests, busy/disconnected
+telemetry, hash mismatch, unknown outcomes, and optional inspection. Physical
+Waveshare interaction, actual Orca GUI behavior and printer movement require
+owner acceptance after cutover.

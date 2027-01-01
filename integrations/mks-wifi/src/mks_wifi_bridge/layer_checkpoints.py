@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from io import BytesIO
 
 
@@ -132,6 +133,8 @@ def install(app, read_auth, archive, backend=None):
             and host.get("host_adapter") is True
             and host.get("parking_commissioned") is True
             and host.get("automatic_parking") is True
+            and host.get("motherboard_sd") is False
+            and host.get("native_resume_interlock_implemented") is True
         )
         return {
             "schema_version": 1,
@@ -140,14 +143,32 @@ def install(app, read_auth, archive, backend=None):
             "automatic_parking": commissioned,
             "motherboard_sd": False,
             "resume_policy": "operator_only",
-            "reason": None if commissioned else "Host adapter or parking commissioning unavailable",
+            "reason": (
+                None
+                if commissioned
+                else "Host adapter unavailable"
+                if not isinstance(host, dict) or host.get("host_adapter") is not True
+                else "Native resume interlock not implemented"
+                if host.get("native_resume_interlock_implemented") is not True
+                else "Host parking commissioning unavailable"
+            ),
         }
 
+    @lru_cache(maxsize=128)
+    def layer_summary(sha):
+        # Immutable content is verified on the first scan; cache only the summary.
+        with archive.verified(sha).open("rb") as source:
+            result = layer_boundaries(source)
+        return {key: result[key] for key in ("layer_count", "scheme", "final_boundary")}
+
     @app.get("/api/fabrication/artifacts/{sha}/layers", dependencies=[Depends(read_auth)])
-    def metadata(sha: str):
+    def metadata(sha: str, summary: bool = False):
         try:
-            with archive.verified(sha).open("rb") as source:
-                result = layer_boundaries(source)
+            if summary:
+                result = layer_summary(sha)
+            else:
+                with archive.verified(sha).open("rb") as source:
+                    result = layer_boundaries(source)
             return {
                 "schema_version": 1,
                 "sha256": sha,

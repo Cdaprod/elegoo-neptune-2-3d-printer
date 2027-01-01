@@ -58,7 +58,7 @@ body.hmi-operations #operation-history>.operation-inline-status{max-height:none}
 body.embedded-operations .shell{grid-template-rows:minmax(0,1fr)}
 body.embedded-operations .sidebar{display:none}
 body.embedded-operations main{overflow:hidden}
-body.hmi-operations #view-motion.active{display:flex;height:100%;gap:7px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x}
+body.hmi-operations #view-motion.active{display:grid;height:100%;grid-template-rows:48px minmax(0,1fr);gap:6px;overflow:hidden}
 body.hmi-operations #view-motion>.view-heading{display:none}
 body.hmi-operations #view-motion>.motion-layout{display:contents}
 body.hmi-operations #view-motion .card{flex:0 0 400px;min-height:0;height:100%;padding:8px;display:flex;flex-direction:column;overflow:hidden}
@@ -185,9 +185,66 @@ body.hmi-operations #motion-jog-controls{flex:0 0 1101px;grid-auto-columns:270px
 body.hmi-operations #view-motion #motion-jog-controls .card{width:auto;min-width:0;flex:none}
 
 body.hmi-operations .axis-previews{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-/* Motion has an outer horizontal workspace in addition to the controller lane. */
-body.hmi-operations #view-motion{scrollbar-width:none}
-body.hmi-operations #view-motion::-webkit-scrollbar{display:none}
+/* The workspace switcher stays outside the scrolling controller lane. */
+.motion-workspace-bar,.brush-step-tabs,.brush-next{display:none}
+.motion-workspace-lane,.brush-workspace-grid,.brush-pane,.brush-review-preview{display:contents}
+body.hmi-operations .motion-workspace-bar{display:flex;align-items:center;gap:12px;min-width:0;padding:3px 8px;border:1px solid #31536c;border-radius:11px;background:linear-gradient(110deg,#16364a,#102437 65%,#122b3c);box-shadow:inset 0 1px #7ac9ee20}
+body.hmi-operations .workspace-label{display:flex;align-items:center;gap:8px;min-width:0}
+body.hmi-operations .workspace-mark{display:grid;place-items:center;width:34px;height:34px;flex:none;border:1px solid #39718c;border-radius:9px;color:#83ddff;background:#173c51;font-size:23px;line-height:1}
+body.hmi-operations .workspace-label small,body.hmi-operations .workspace-label strong{display:block;white-space:nowrap}
+body.hmi-operations .workspace-label small{font-size:9px;letter-spacing:.13em;color:#85b7d0;font-weight:700}
+body.hmi-operations .workspace-label strong{font-size:15px;line-height:19px;color:#e1f4ff}
+body.hmi-operations .workspace-tabs{display:flex;gap:3px;padding:3px;background:#0b1b29;border:1px solid #29465b;border-radius:9px}
+body.hmi-operations .workspace-tabs button,body.hmi-operations .workspace-limit,body.hmi-operations .workspace-settings{min-height:36px;padding:4px 14px;border-radius:7px;font-size:13px;font-weight:650;white-space:nowrap;cursor:pointer}
+body.hmi-operations .workspace-tabs button{border:1px solid transparent;background:transparent;color:#a9c6d8}
+body.hmi-operations .workspace-tabs button[aria-pressed=true]{background:#185777;border-color:#4595ba;color:#f0fbff;box-shadow:0 1px 3px #0005}
+body.hmi-operations .workspace-limit{margin-left:auto;border:1px solid #477793;background:#17354a;color:#bde9ff}
+body.hmi-operations .workspace-settings{border:1px solid #35566e;background:#102536;color:#bde9ff}
+body.hmi-operations .workspace-settings:disabled{opacity:.5;cursor:wait}
+body.hmi-operations .workspace-limit::after{content:'  ›';font-size:18px;vertical-align:-1px}
+body.hmi-operations #motion-jog-settings-dialog{width:min(620px,calc(100vw - 20px));padding:12px 16px}
+body.hmi-operations #motion-jog-settings-dialog header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+body.hmi-operations #motion-jog-settings-dialog h2{font-size:17px;margin:0}
+body.hmi-operations #motion-jog-settings-dialog .jog-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));height:auto;padding:8px;gap:8px;overflow:visible}
+body.hmi-operations #motion-jog-settings-dialog .jog-settings h3,body.hmi-operations #motion-jog-settings-dialog .jog-settings p{grid-column:1/-1}
+body.hmi-operations #motion-jog-settings-dialog .jog-settings h3{font-size:14px}
+body.hmi-operations #motion-workspace-lane{display:flex;gap:7px;min-height:0;min-width:0;overflow-x:auto;overflow-y:hidden;touch-action:pan-x;scrollbar-width:thin;scrollbar-color:#375d75 transparent}
+body.hmi-operations #motion-workspace-lane>.motion-layout{display:contents}
+body.hmi-operations #motion-workspace-lane>#nozzle-cleaning{display:none}
+body.hmi-operations #view-motion[data-motion-panel=jog] #motion-workspace-lane> :not(#motion-jog-controls){display:none}
+body.hmi-operations #view-motion[data-motion-panel=jog] #motion-jog-controls{flex:0 0 100%;grid-auto-columns:minmax(0,1fr)}
+body.hmi-operations #view-motion[data-motion-panel=telemetry] #motion-jog-controls{display:none}
+body.hmi-operations #view-motion.cleaning-focus #motion-workspace-lane{display:block;overflow:hidden;touch-action:auto}
+body.hmi-operations #view-motion.cleaning-focus #motion-workspace-lane> :not(#nozzle-cleaning){display:none}
+body.hmi-operations #view-motion.cleaning-focus #motion-workspace-lane>#nozzle-cleaning{display:block;width:100%;height:100%;margin:0;padding:10px 12px;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#477793 transparent}
+body.hmi-operations #view-motion.cleaning-focus #nozzle-cleaning>summary{display:inline-block;min-height:22px;padding:1px 0;font-size:15px;cursor:default;color:#b8eaff;list-style:none}
+body.hmi-operations #view-motion.cleaning-focus #nozzle-cleaning>p{margin:4px 0;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+body.hmi-operations #view-motion.cleaning-focus #nozzle-cleaning>p:not(#cleaning-identity):not(#cleaning-message){display:none}
+body.hmi-operations #view-motion.cleaning-focus #cleaning-identity{display:inline;margin-left:10px;color:#9ab9cd}
+body.hmi-operations #view-motion.cleaning-focus #cleaning-message:empty{display:none}
+body.hmi-operations #view-motion.cleaning-focus #nozzle-cleaning .service-limit-panel{display:none}
+body.hmi-operations #view-motion.cleaning-focus .brush-step-tabs{display:flex;gap:5px;position:sticky;top:-10px;z-index:2;padding:6px 0;background:#142537}
+body.hmi-operations .brush-step-tabs button{flex:1;min-height:40px;padding:5px 10px;border:1px solid #35566e;border-radius:8px;background:#102536;color:#b7cfdf;font-size:13px;text-align:left}
+body.hmi-operations .brush-step-tabs button span{font-size:10px;color:#81a9bf;margin-right:5px}
+body.hmi-operations .brush-step-tabs button[aria-pressed=true]{background:#185777;color:#effaff;border-color:#4a9bbe}
+body.hmi-operations #view-motion.cleaning-focus .brush-workspace-grid{display:block;margin-top:6px}
+body.hmi-operations #view-motion.cleaning-focus .brush-pane{display:block;min-width:0;padding:10px;border:1px solid #31536c;border-radius:10px;background:#102536}
+body.hmi-operations #view-motion[data-brush-step=capture] .brush-pane:not([data-brush-pane=capture]),body.hmi-operations #view-motion[data-brush-step=settings] .brush-pane:not([data-brush-pane=settings]),body.hmi-operations #view-motion[data-brush-step=review] .brush-pane:not([data-brush-pane=review]){display:none}
+body.hmi-operations .brush-pane h3{font-size:14px;color:#bceaff;margin:0 0 8px}
+body.hmi-operations .brush-capture-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+body.hmi-operations .brush-capture-head :is(h3,.preview-actions){margin:0}
+body.hmi-operations .brush-capture-head #cleaning-position{font-size:12px;color:#a6c3d5;align-self:center}
+body.hmi-operations .brush-pane :is(button,select){min-height:40px}
+body.hmi-operations .brush-pane .preview-actions{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}
+body.hmi-operations .brush-pane label{line-height:1.45;overflow-wrap:anywhere}
+body.hmi-operations .brush-pane .cleaning-points,body.hmi-operations .brush-pane .cleaning-settings{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+body.hmi-operations .brush-pane .cleaning-points div{min-width:0}
+body.hmi-operations .brush-pane .cleaning-points button{border:1px solid #35566e;border-radius:8px;background:#19394e;color:#d4efff;padding:5px 8px}
+body.hmi-operations .brush-pane .cleaning-points span{color:#aac6d8;font-size:12px;overflow-wrap:anywhere}
+body.hmi-operations .brush-next{display:inline-block;min-height:40px;padding:5px 12px;border:1px solid #4595ba;border-radius:8px;background:#185777;color:#effaff;font-weight:650}
+body.hmi-operations .brush-review-preview{display:grid;grid-template-columns:minmax(160px,1fr) minmax(160px,1fr);align-items:start;gap:6px 12px}
+body.hmi-operations .brush-review-preview svg,body.hmi-operations .brush-review-preview pre{width:100%;min-width:0;margin:0}
+@media(max-width:700px){body.hmi-operations .workspace-label strong{display:none}body.hmi-operations .motion-workspace-bar{gap:5px}body.hmi-operations .workspace-tabs button,body.hmi-operations .workspace-limit{padding:4px 7px;font-size:11px}body.hmi-operations #view-motion.cleaning-focus .brush-workspace-grid{grid-template-columns:1fr}}
 
 /* Appliance inputs use the same navy surfaces as the operation tiles. */
 body.hmi-operations :is(.jog-settings,.setpoint-controller) :is(input,select){color-scheme:dark;background:#112a3d;color:#e3f4ff;border:1px solid #355a73;border-radius:8px;box-shadow:none}
@@ -198,3 +255,51 @@ body.hmi-operations :is(.jog-settings,.setpoint-controller) :is(input,select):fo
 /* Contain swipe gestures at the iframe viewport as well as its scroll lanes. */
 html:has(>body.hmi-operations),body.hmi-operations,body.hmi-operations main{overscroll-behavior:none}
 body.hmi-operations :is(.catalog-grid,#view-motion,#view-history,#view-sdcard){overscroll-behavior-x:none}
+
+/* Touch detail sheets keep explanations out of the fixed height action lane. */
+.card-detail-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.card-detail-header small{color:var(--muted);letter-spacing:.12em;font-size:10px}
+.card-detail-header h2{margin:3px 0 8px}
+#card-detail-dialog{width:min(520px,calc(100vw - 20px));max-height:calc(100dvh - 12px);overflow:auto}
+#card-detail-content{overflow-wrap:anywhere;line-height:1.5}
+#card-detail-content .operation-steps{display:block;padding:8px 0}
+.card-detail-button{border:1px solid #426880;border-radius:7px;background:#10283a;color:#bce7fa;cursor:pointer}
+body.hmi-operations .action-tile .operation-head{align-items:center;gap:5px;padding:3px 8px}
+body.hmi-operations .operation-card.action-tile{grid-template-rows:40px minmax(0,1fr) 44px}
+body.hmi-operations .card-detail-button{min-height:34px;min-width:64px;font-size:12px;padding:4px 8px;margin-left:auto}
+body.hmi-operations .action-tile .operation-head .operation-state-dot{margin-left:auto}
+body.hmi-operations .action-tile .card-detail-button{margin-left:0}
+
+/* Keep the Y limit beside the Y jog controls; allow overflowing settings to be reached. */
+body.hmi-operations .axis-controller .operation-head{align-items:center;gap:4px;min-height:34px}
+body.hmi-operations .axis-controller .axis-limit-button{width:auto;min-height:34px;height:auto;margin:0;padding:4px 7px;font-size:11px;white-space:normal;line-height:14px}
+body.hmi-operations #view-motion.active{overflow:hidden}
+body.hmi-operations #view-motion .card,body.hmi-operations .jog-settings{overflow-y:auto;touch-action:pan-x pan-y}
+body.hmi-operations #view-motion .card>*{flex-shrink:0}
+body.hmi-operations .service-limit-panel{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;padding:6px 8px;border:1px solid #355a73;border-radius:8px;background:#10283a}
+.service-limit-panel small{display:block;flex-basis:100%;color:var(--muted);line-height:1.4}
+body.hmi-operations .service-limit-panel .btn{width:auto;margin:0;min-height:36px}
+body.hmi-operations #view-motion #motion-jog-controls .axis-controller{overflow:hidden}
+body.hmi-operations .jog-settings{gap:8px}
+body.hmi-operations .jog-settings p{line-height:1.4;overflow-wrap:anywhere}
+
+body.hmi-operations #travel-limit-dialog{width:min(740px,calc(100vw - 20px));padding:10px 16px;overflow:hidden}
+body.hmi-operations #travel-limit-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:5px 18px;max-height:calc(100dvh - 36px)}
+body.hmi-operations #travel-limit-form :is(.travel-limit-explanation,.travel-limit-fields){min-height:0;overflow-y:auto;scrollbar-width:thin}
+body.hmi-operations #travel-limit-form :is(p,details){margin:4px 0;font-size:12px;line-height:1.4}
+body.hmi-operations #travel-limit-form summary{cursor:pointer;color:#9bdcf7;padding:5px 0}
+body.hmi-operations #travel-limit-form label{margin:3px 0 6px;line-height:1.4}
+body.hmi-operations #travel-limit-form select{display:block;width:100%;margin-top:4px;background:#112a3d;color:#e3f4ff;border:1px solid #355a73;border-radius:8px}
+body.hmi-operations #travel-limit-checks label{display:flex;align-items:flex-start;gap:8px;padding:4px 0;min-height:32px}
+body.hmi-operations #travel-limit-checks input{width:22px;height:22px;min-height:22px;padding:0;margin:0;flex:none;accent-color:#48bde4}
+body.hmi-operations #travel-limit-form .travel-override-option{display:flex;align-items:flex-start;gap:8px;padding:6px 0;color:#ffd18a}
+body.hmi-operations .travel-override-option input{width:22px;height:22px;min-height:22px;padding:0;margin:0;flex:none;accent-color:#e5a74d}
+body.hmi-operations #travel-limit-checks[hidden]{display:none}
+body.hmi-operations #travel-limit-form .dialog-actions{grid-column:1/-1;position:static;margin:0;padding:4px 0 0;gap:6px;border-top:1px solid #35546a}
+@media(max-width:550px){body.hmi-operations #travel-limit-form{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr) auto}body.hmi-operations #travel-limit-form .travel-limit-explanation{max-height:80px}}
+@media(max-height:260px){
+  body.hmi-operations .operation-card:is(.axis-controller,.paired-controller){gap:4px;padding:6px}
+  body.hmi-operations .axis-controller h3{font-size:22px}
+  body.hmi-operations .operation-card .axis-direction{height:44px;min-height:44px;font-size:22px}
+  body.hmi-operations .operation-card .axis-preview{height:34px;min-height:34px;font-size:11px}
+}

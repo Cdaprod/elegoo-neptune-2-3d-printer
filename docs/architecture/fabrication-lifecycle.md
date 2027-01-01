@@ -501,18 +501,14 @@ to 127.0.0.1. Reach it only through verified SSH forwarding; never publish the d
 port on a LAN interface. Existing fullscreen dimensions and kiosk authentication
 are unchanged. With the option unset, no remote-debugging port is opened.
 
-## Archive-only OrcaSlicer print-host protocol
+## OrcaSlicer print-host protocol
 
-`GET /api/version` and multipart `POST /api/files/local` implement the subset of
-OctoPrint's host protocol used by OrcaSlicer for upload. Configure a separate
-`NEPTUNE_INGESTION_TOKEN`; send it as `X-Api-Key`. An unset token disables intake.
-The scoped credential cannot authorize telemetry/history or printer control.
-Submissions use canonical ingestion with Orca provenance, SHA-256 deduplication and
-an optional `X-Content-SHA256` assertion. Upload does not select, stage, deliver or
-start a print; explicit `select=true` or `print=true` is rejected. Preserve the MKS
-host profile as a fallback. Use a verified SSH forward to the Pi loopback service,
-not an unauthenticated LAN listener. Production host configuration and transport
-acceptance are recorded separately in private commissioning evidence.
+The native host uses the archive-only ingestion credential for ordinary uploads.
+A separate owner-enabled print credential permits explicit Select and Upload
+and Print requests through the shared OctoPrint execution authority. Exact
+plate identity, current profile, idle telemetry, delivery hash and durable
+start claims are checked before dispatch. Uncertain starts are never retried.
+See the [deployment and recovery guide](../../integrations/mks-wifi/docs/print-bay.md#observatory-and-orca-print-execution).
 
 Existing 3MFs and G-code do not need to be sliced again to create previews. Original
 3MF meshes generate body/plate derivatives; original G-code generates deposited

@@ -1,0 +1,22 @@
+[Unit]
+Description=Neptune dedicated AWDL transport (manual maintenance only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/libexec/neptune-airdrop/radio_guard.py --supervise
+Restart=no
+RuntimeMaxSec=300
+TimeoutStopSec=15
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+# Install only after verifying the root-owned binary and guard. Never enable
+# automatically. Starting OWL changes the dedicated radio and needs approval.

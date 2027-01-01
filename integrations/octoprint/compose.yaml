@@ -11,11 +11,14 @@ services:
     volumes:
       - octoprint-data:/octoprint
     environment:
+      S6_KEEP_ENV: "1"
       ENABLE_MJPG_STREAMER: "false"
       OCTOPRINT_TRANSPORT: ${OCTOPRINT_TRANSPORT:-wifi}
       OCTOPRINT_MKS_WIFI_HOST: ${OCTOPRINT_MKS_WIFI_HOST:-}
       OCTOPRINT_MKS_WIFI_PORT: ${OCTOPRINT_MKS_WIFI_PORT:-8080}
       OCTOPRINT_MKS_AUTO_CONNECT: ${OCTOPRINT_MKS_AUTO_CONNECT:-false}
+      OCTOPRINT_USB_AUTO_CONNECT: ${OCTOPRINT_USB_AUTO_CONNECT:-false}
+      OCTOPRINT_SERIAL_LOG_ENABLED: ${OCTOPRINT_SERIAL_LOG_ENABLED:-true}
     logging:
       driver: json-file
       options:

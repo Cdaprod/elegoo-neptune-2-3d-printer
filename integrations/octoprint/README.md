@@ -46,6 +46,16 @@ Select `/dev/ttyUSB-printer` in OctoPrint's Connection panel. USB passthrough is
 
 ## Persistence, touchscreen and safety
 
+The image's `92-configure-serial-log` startup hook enables OctoPrint's
+`serial.log` by default in the active `/octoprint/octoprint/config.yaml`.
+It uses `plugins.serial_connector.log` on OctoPrint 2 and the legacy
+`serial.log` setting on older versions. Set
+`OCTOPRINT_SERIAL_LOG_ENABLED=false` in the root `.env` to disable it on
+the next start. The hook preserves other settings and never connects to the
+printer. OctoPrint rotates the log; recording full communication may reduce
+performance. The setting is applied at container startup, including when
+using an existing volume.
+
 The `octoprint-data` named volume retains configuration, printer profiles, uploads, and plugin settings. The plugin's Python package is installed in the image on every rebuild. Do not use `docker compose down -v` unless you intend to delete this data. Back up the volume before major upgrades. Raspberry Pi touchscreen clients can access OctoPrint over the LAN in a browser kiosk; no printer USB connection is needed at the display if OctoPrint runs elsewhere.
 
 Do not expose port 5001 to the public internet. The existing Marlin firmware and original printer display remain intact. Network and USB connection modes are **alternatives**, not two simultaneous connections.
@@ -81,3 +91,22 @@ The custom image bundles and installs [Themeify](https://github.com/birkbjo/Octo
 ### Startup plugin recovery
 
 The image builds a local wheelhouse under `/opt/octoprint-plugin-wheels`. The s6 initialization script `/etc/cont-init.d/90-install-octoprint-plugins` installs Remote Connection 0.1.1 and Themeify 1.2.2 using `--no-index`, then verifies both `octoprint.plugin` entry points. This addresses the observed case where packages existed in the built image but were absent in the running container. No plugin download is needed at container startup; installation is idempotent and preserves the `/octoprint` configuration volume. If the startup check fails, inspect `docker compose logs octoprint` for `[neptune-plugins]` lines. Verify with `docker exec neptune-octoprint python3 -m pip list | grep -Ei 'themeify|remote'`. The initialization fix still requires validation on the MacBook.
+# Waveshare review evidence — December 28
+
+The operator supplied ten ordered photos. They show the G-code inspector,
+toolpath legend and view controls, separate gallery variant cards, a single-layer
+view, the incoming queue, the exact Snug executable review, and preflight checks.
+The final photo shows inspection selected with “Host adapter unavailable” and
+the start button disabled. The photos do not show a print starting. The private
+ordered evidence and hashes are retained locally; do not publish the photos.
+
+Read-only production investigation found OctoPrint 2.0.2 returned HTTP 500 for
+the inspection endpoint: `Permissions.MONITOR` is absent in this version.
+The source now uses `Permissions.STATUS` for read access in the inspection,
+terminal and SD plugins. Control permissions remain separate. The installed
+plugin must be rebuilt and qualified before this fix is live.
+
+Scheduled parking remains disabled: the native resume interlock is deliberately
+unimplemented and machine-specific parking is uncommissioned. A successful
+status response does not authorize or commission motion. Observatory requires
+an explicit positive interlock signal before accepting inspection requests.

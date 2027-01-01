@@ -20,9 +20,9 @@ route and the native API share the scoped authorization and submission helpers.
   Identical provenance retries update last_seen; distinct sources preserve
   distinct receipts. This is not an event-per-transfer audit log.
 - OrcaSlicer POST /api/files/local and GET /api/version remain compatible.
-  Native Print intent creates a pending, content-addressed stage but never
-  selects, delivers or starts a physical print. The scoped ingestion credential
-  never gains operator privileges.
+  Upload archives the original. Select and Print require the separate
+  owner-enabled Orca print credential. The ingestion credential never gains
+  operator privileges.
 
 Use a distinct strong ingestion token (not the operator token). The scope
 permits submission and lookup, not operator history, model mutations or printer
@@ -33,9 +33,10 @@ registration, which is not granted by the ingestion scope.
 
 Remote admission: G-code/GCO/GC/G, 3MF, STL, OBJ, STEP/STP, FCStd; 50 MiB.
 Signature/container checks are not geometry validation or print-safety checks.
-STL and G-code have existing preview implementations. OBJ, STEP and FCStd
-are archive-only. 3MF originals are archived; body and plate processing remains
-the existing explicit Mac publication workflow. No auto slicing or execution.
+STL and OBJ have bounded surface previews; FCStd may display its embedded thumbnail.
+STEP/STP expose header metadata without a CAD preview. Unsliced originals register
+provisional model candidates; unsliced 3MF bodies use the existing package
+processor. Sliced packages retain the Orca workflow. No auto slicing or execution.
 
 ## LilBitDrop
 
@@ -57,8 +58,11 @@ The iOS bridge still needs a trusted HTTPS gateway. Native AirDrop is separate.
 
 ## Registry and UI handoff
 
-The receipt reports canonical_archive=verified, processing=not_confirmed
-and gallery=not_confirmed. These intentionally do not promise processing.
+The receipt reports canonical_archive=verified. For supported unsliced models,
+model_processing or project_processing reports the actual registration result.
+gallery=models_registered is returned only for completed registrations. A failure
+keeps the original archived and reports the processing failure; retrying the same
+bytes is safe. Other submissions can report not_confirmed.
 Use existing registry/preview APIs and source observations to present
 actual availability. Do not infer ownership, authorship, revision equivalence,
 engineering dates or print history from a receipt. Display ingestion dates as
@@ -75,14 +79,16 @@ credentials for registration. This does not expand the scope of the ingestion ke
 Use a separate **Neptune Observatory** preset inheriting the existing Neptune 2
 preset. Host type is **Octo/Klipper (OctoPrint)**; host is
 `http://127.0.0.1:18000`, device UI is `http://127.0.0.1:18000/hmi`, and the API
-key is the private scoped ingestion credential. Set the printer option `use_3mf`
+key is either the private scoped ingestion credential for Upload only, or the
+separately provisioned Orca print credential for Upload and Print. Set the printer option `use_3mf`
 to true so Orca sends a sliced `.gcode.3mf`, including original mesh bodies,
 plate arrangements, settings and `Metadata/plate_N.gcode`. Existing MKS,
 filament and process presets are retained. Use OrcaSlicer's existing **Print** split button (not Export). Observatory
-accepts its native print intent as **queue this job**, not as machine execution.
-An exact sliced plate is ingested, registered and idempotently staged for the
-operator in Print Bay. Selection intent is acknowledged but never selects a
-physical OctoPrint file; operator confirmation still gates delivery and start.
+sends multipart `print`, `path`, optional `plateindex` and `file`.
+An authorized Print archives the exact file, resolves one executable, verifies
+delivery and requests one start through the same authority as Observatory.
+Select requests selection without printing. The HTTP response reports request
+acceptance, not physical completion. See [print execution](../../integrations/mks-wifi/docs/print-bay.md#observatory-and-orca-print-execution).
 
 The Mac LaunchAgent `com.cdaprod.neptune-orca-tunnel` runs at login, reconnects
 on SSH failure, and forwards only IPv4 loopback port 18000 to Pi loopback port
@@ -106,3 +112,42 @@ Plain G-code still works and receives toolpath previews, but cannot supply missi
 source geometry. Native design documents are not magically recovered from meshes:
 publish FCStd/STEP/CadQuery sources through the existing model publication workflow
 when available. Source provenance does not establish design authorship.
+
+## Unsliced model library
+
+Archive STL, OBJ, STEP/STP, FCStd or unsliced 3MF using the Observatory
+**Archive model** button or the scoped ingestion API. The Model library lists
+candidate observations. Select a model and download the verified original,
+then open that file in OrcaSlicer and slice it there. An unsliced file cannot
+be sent to Print Bay as executable G-code. STEP/STP and FCStd are source CAD
+documents; import support depends on the slicer and installed CAD software.
+Export a mesh from the original CAD application when needed.
+
+For originals archived before this integration, use **Register archived models**.
+Each confirmed batch examines up to ten unassigned transport originals.
+Repeat while the status says more are available. Failed originals remain in
+custody; a later scan can retry them. Existing representations and explicit
+publication workflows are left alone.
+
+Registration uses the original SHA-256 for idempotency, creates no approved
+authority, and does not infer equivalence between different files. 3MF body
+and plate geometry is derived with the existing bounded processor. Packages
+containing G-code remain on the explicit sliced-project workflow. OBJ previews
+triangulate faces for display and ignore material references. STEP headers and
+FreeCAD document metadata are read without executing CAD code. A missing
+thumbnail or unsupported surface does not prevent original retrieval.
+
+The iOS bridge and native AirDrop spool adapter both forward to this same
+scoped endpoint. Their provenance remains distinct. See
+[the transport boundary](../integrations/ios-share-sheet.md) for hardware limits.
+
+### Qualification
+
+On the Pi, read-only checks found both LilBitDrop user services active and
+the deployed ingestion capabilities advertised all six model extensions with
+archive-only authority. The new registration changes were qualified in an
+isolated Observatory, not deployed to production. Tests cover original
+hashes, candidate deduplication, supported previews, backfill authorization,
+and iOS/native adapter receipts against a real local API. The 1280×400
+Chromium check exercises upload, preview, original download and backfill.
+Native AirDrop discovery and transfer remain unverified.

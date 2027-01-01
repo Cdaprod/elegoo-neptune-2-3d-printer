@@ -13,6 +13,27 @@ from mks_wifi_bridge.observatory import PrinterService, create_app
 from mks_wifi_bridge.octoprint_backend import OctoPrintBackend, OctoPrintError
 
 
+def test_terminal_evidence_read_is_bounded_and_preserves_reference(monkeypatch):
+    backend = OctoPrintBackend("http://octoprint:80", "test-secret")
+    calls = []
+
+    def read(path):
+        calls.append(path)
+        return {"connection_epoch": "c", "reference_epoch": "r", "homed_axes_acknowledged": ["x"]}
+
+    monkeypatch.setattr(backend, "_get_sync", read)
+    result = asyncio.run(backend.get("/api/plugin/neptune_terminal?limit=500"))
+    assert result["reference_epoch"] == "r"
+    for path in (
+        "/api/plugin/neptune_terminal?limit=501",
+        "/api/plugin/neptune_terminal?limit=0",
+        "/api/plugin/neptune_terminal?limit=1&other=1",
+    ):
+        with pytest.raises(ValueError, match="Unrecognized"):
+            asyncio.run(backend.get(path))
+    assert calls == ["/api/plugin/neptune_terminal?limit=500"]
+
+
 class StubBackend(OctoPrintBackend):
     def __init__(self) -> None:
         super().__init__("http://octoprint:80", "test-secret")
@@ -644,3 +665,11 @@ def test_inspection_controls_require_exact_attended_local_job(
         )
         assert response.status_code == 200
         assert operations == ["pause", "resume"]
+        response = client.post(
+            "/api/octoprint/control",
+            json={**payload, "operation": "cancel", "confirmation": "CONFIRM CANCEL"},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        assert response.json()["verified_complete"] is False
+        assert operations == ["pause", "resume", "cancel"]

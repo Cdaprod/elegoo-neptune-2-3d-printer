@@ -174,9 +174,34 @@ def test_ios_receiver_forwards_to_real_canonical_http_api(tmp_path, monkeypatch)
             assert result["status"] == "archived"
             assert result["sha256"] == hashlib.sha256(raw).hexdigest()
             assert result["artifact_kind"] == "manufacturing_geometry"
-            assert result["gallery"] == "not_confirmed"
+            assert result["gallery"] == "models_registered"
             assert result["transport"] == "ios-share"
             assert not result["printing"]
+            native_path = Path(__file__).parents[3] / "integrations/native-airdrop/submit.py"
+            spec = importlib.util.spec_from_file_location("native_submit", native_path)
+            native = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(native)
+            spool = tmp_path / "spool"
+            spool.mkdir(mode=0o700)
+            (spool / "mesh.obj").write_bytes(raw)
+            token_file = tmp_path / "ingestion-token"
+            token_file.write_text(token)
+            token_file.chmod(0o600)
+            air = native.submit(spool, "mesh.obj", token_file, port)
+            assert air["sha256"] == result["sha256"]
+            assert air["receipt_id"] != result["receipt_id"]
+            native_lookup = Request(
+                f"http://127.0.0.1:{port}/api/fabrication/ingestion/receipts/" + air["receipt_id"],
+                headers={"X-Api-Key": token},
+            )
+            with urlopen(native_lookup, timeout=10) as response:
+                native_receipt = json.load(response)
+            assert (
+                native_receipt["model_processing"]["model_id"]
+                == result["model_processing"]["model_id"]
+            )
+            assert native_receipt["gallery"] == "models_registered"
+            assert not native_receipt["printer_command_sent"]
             assert not list(handoff.completed.iterdir())
             assert not list(handoff.partial.iterdir())
             lookup = Request(

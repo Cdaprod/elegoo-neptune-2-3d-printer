@@ -309,7 +309,15 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
             }
         }
 
-    backend = SimpleNamespace(get=get, base_url="http://octoprint", api_key="test-only")
+    reads = []
+
+    async def read_local_file(name):
+        reads.append(name)
+        return next(data for filename, data in uploads if filename == name)
+
+    backend = SimpleNamespace(
+        get=get, read_local_file=read_local_file, base_url="http://octoprint", api_key="test-only"
+    )
     timeline = MotionTimeline(tmp_path / "bay.sqlite")
     store = FabricationArchive(timeline)
     source = tmp_path / "plate.gcode"
@@ -335,7 +343,8 @@ def test_print_bay_archive_delivery_is_confirmed_profile_checked_and_receive_onl
     result = client.post(endpoint, json=confirmation)
     assert result.status_code == 200 and result.json()["print_started"] is False
     assert len(uploads) == 1 and uploads[0][1] == source.read_bytes()
-    assert calls == ["/api/connection", "/api/printerprofiles", "/api/files/local"]
+    assert calls == ["/api/connection", "/api/printerprofiles"]
+    assert reads == [uploads[0][0]]
     assert client.post(endpoint, json=confirmation).status_code == 409
     assert len(uploads) == 1
     foreign = tmp_path / "Neptune-compatible-name.gcode"
@@ -374,6 +383,21 @@ def test_print_start_requires_verified_stage_and_explicit_operator_confirmation(
             return {"current": {"state": "Operational", "port": "/dev/ttyUSB-printer"}}
         if endpoint == "/api/job":
             return {"state": "Operational"}
+        if endpoint == "/api/printerprofiles":
+            return {
+                "profiles": {
+                    "neptune": {
+                        "current": True,
+                        "volume": {
+                            "origin": "lowerleft",
+                            "formFactor": "rectangular",
+                            "width": 220,
+                            "depth": 220,
+                            "height": 250,
+                        },
+                    }
+                }
+            }
         if endpoint == "/api/files/local":
             return {
                 "files": [
@@ -389,8 +413,13 @@ def test_print_start_requires_verified_stage_and_explicit_operator_confirmation(
         calls.append(filename)
         return {"accepted": True}
 
+    async def read_local_file(filename):
+        assert filename == delivered_name
+        return source.read_bytes()
+
     backend = SimpleNamespace(
         get=get,
+        read_local_file=read_local_file,
         start_local_file=start_local_file,
         base_url="http://octoprint",
         api_key="test-only",
@@ -487,3 +516,125 @@ def test_external_history_import_is_idempotent_and_does_not_guess_artifact(tmp_p
     assert rows[0]["state"] == "failed"
     store.import_execution_history([{**record, "id": "octoprint-43", "started_at": "unknown"}])
     assert len(store.collection("history")["items"]) == 2
+
+
+def test_native_sd_snapshot_does_not_invent_plate_from_filename(tmp_path):
+    store = archive(tmp_path)
+    source = tmp_path / "plate-2.gcode"
+    source.write_text("G90\\nG1 X10")
+    sha = store.ingest(source)
+    with store.db() as db:
+        db.execute(
+            "INSERT INTO print_sessions VALUES(?,?,?,?,?,?,?,?)",
+            ("sd", source.name, "2026-01-01", None, "unknown", None, None, "observed"),
+        )
+    store.link_execution("sd", sha, "native_sd_verified_snapshot", "native_sd")
+    assert store.execution_detail("sd")["plate_sources"] == []
+    assert store.stage_again("sd")["physical_execution"] is False
+
+
+def test_preparation_atomic_resolution(tmp_path, monkeypatch):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from mks_wifi_bridge.fabrication_ingestion import ArtifactSubmission, FabricationIngestion
+
+    store = archive(tmp_path)
+    package = tmp_path / "part.3mf"
+    package.write_bytes(b"package fixture")
+    sha = FabricationIngestion(store).submit_path(
+        package,
+        ArtifactSubmission(package.name, "local", str(package), artifact_kind="slicer_project"),
+    )
+    executables = {}
+    for plate in ("1", "2"):
+        source = tmp_path / ("plate_" + plate + ".gcode")
+        source.write_text("G90\nG1 X" + plate + " E1\n")
+        executable = store.ingest(source)
+        executables[plate] = executable
+        with store.db() as db:
+            db.execute(
+                "UPDATE fabrication_artifacts SET metadata=? WHERE sha256=?",
+                (
+                    json.dumps(
+                        {
+                            "slicer_package_sources": [
+                                {
+                                    "source_sha256": sha,
+                                    "plate": plate,
+                                    "member": "Metadata/plate_" + plate + ".gcode",
+                                }
+                            ]
+                        }
+                    ),
+                    executable,
+                ),
+            )
+            db.execute(
+                "INSERT INTO artifact_relationships VALUES(?,?,?)",
+                (executable, sha, "derived_from"),
+            )
+    first = store.prepare_package(sha)
+    assert first["physical_execution"] is False
+    before = store.package_preparations()
+    assert store.prepare_package(sha) == first
+    assert store.package_preparations() == before
+    assert len(before) == 1
+    assert not store.stages()
+    store = FabricationArchive(store.timeline)
+    assert store.package_preparations() == before
+    with pytest.raises(ValueError, match="no unique archived executable"):
+        store.resolve_preparation(sha, "3")
+    assert store.package_preparations() == before
+    assert not store.stages()
+    original = store._stage_slicer_submission
+
+    def fail_after_stage(*args):
+        original(*args)
+        raise ValueError("injected failure")
+
+    monkeypatch.setattr(store, "_stage_slicer_submission", fail_after_stage)
+    with pytest.raises(ValueError, match="injected failure"):
+        store.resolve_preparation(sha, "1")
+    assert len(store.package_preparations()) == 1
+    assert not store.stages()
+    monkeypatch.setattr(store, "_stage_slicer_submission", original)
+    barrier = Barrier(2)
+
+    def resolve(plate):
+        barrier.wait(timeout=5)
+        try:
+            return store.resolve_preparation(sha, plate)
+        except ValueError as exc:
+            assert "no longer exists" in str(exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(resolve, ("1", "2")))
+    winners = [result for result in results if result is not None]
+    assert len(winners) == 1
+    assert winners[0]["physical_execution"] is False
+    assert len(store.stages()) == 1
+    assert store.stages()[0]["id"] == winners[0]["id"]
+    assert not store.package_preparations()
+    stage = store.stages()[0]
+    assert stage["package_sha"] == sha
+    assert stage["plate_id"] in executables
+    assert stage["sha256"] == executables[stage["plate_id"]]
+    assert stage["member"] == "Metadata/plate_" + stage["plate_id"] + ".gcode"
+    assert stage["status"] == "staged_requires_compatibility_confirmation"
+    with pytest.raises(ValueError, match="no longer exists"):
+        store.resolve_preparation(sha, stage["plate_id"])
+    assert len(store.stages()) == 1
+    # A reused older stage must remain addressable beyond the recent queue limit.
+    with store.db() as db:
+        db.executemany(
+            "INSERT INTO artifact_stages(id,sha256,created_at,status) VALUES(?,?,?,?)",
+            [
+                (f"{i:032x}", stage["sha256"], "2099-01-01T00:00:00Z", stage["status"])
+                for i in range(101)
+            ],
+        )
+    assert stage["id"] not in {item["id"] for item in store.stages()}
+    assert stage["id"] in {item["id"] for item in store.stages(stage["id"])}

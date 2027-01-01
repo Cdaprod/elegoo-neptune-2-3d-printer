@@ -103,3 +103,44 @@ plugins:
 ### Wide appliance presentation refinement
 
 The existing cards, masked artwork, gradients and three Print Bay workspaces are retained. HMI-only near-black neutral surfaces use cyan for selection/navigation, vivid orange for service and inspection, green for start/resume and red for failures. Existing desktop styling is unchanged. The pause options popover uses the available width for service and checkpoint columns, with 44px action targets. Incoming jobs, archived executables and CAD plates use explicit page navigation rather than scrolling, preserving the selected job review and limiting displayed CAD previews. Browser geometry assertions cover the shorter 1280×240 fixture as well as the 1280×400 parent HMI. These are presentation changes only; physical commissioning remains locked.
+
+## Multi-plate preflight integration (PR #64)
+
+The dedicated full-width review is bound to the exact resolved executable, not
+package geometry or the selected filename alone. Layer metadata and inspection
+capability reads each have a ten-second deadline. Failed or invalid responses
+inhibit inspection-enabled start; Retry inspection diagnostics repeats only
+read operations and retains the current review and readiness acknowledgments.
+A stale response from another review cannot authorize this stage. A single-layer
+artifact defaults to uninterrupted printing. An operator may explicitly disable
+inspection for an ordinary print, subject to all remaining readiness and server
+control gates. Queue refresh failure inhibits start independently of inspection.
+The native resume release blocker and physical commissioning requirements above
+remain unchanged. Browser fixtures are simulated and not commissioning evidence.
+
+### Print Bay operator flow and pause notice
+
+Review & Print opens the build-plate selector. A standalone G-code file is
+shown as one executable, without inferring a source plate number. A recorded
+source relationship must match the exact executable before it is used.
+Review selected G-code opens the full width preflight; it sends no printer
+command. The four readiness checks and current execution capabilities still
+gate Confirm & Start Print.
+
+Inspection diagnostics request a compact layer summary and retain a bounded
+cache by verified artifact hash. If the host cannot honor inspection, the
+review explains the blocker and offers **Use uninterrupted print**. This
+explicitly clears the inspection choice; it does not start a print.
+
+Fresh telemetry for a verified paused local job opens a small notice in Print
+Bay. Elsewhere the HMI shows a Print paused button that opens the notice.
+Resume requires an explicit attendance and clear-travel acknowledgment;
+cancellation has a separate confirmation. Both use the existing exact-job
+control path and recheck telemetry. Closing the notice does not resume.
+A request with an uncertain outcome is not automatically retried.
+
+The OctoPrint image installs bundled Neptune plugins into the active
+`/octoprint/octoprint/plugins` directory at startup. The layer plugin's
+native resume interlock and machine-specific commissioning still gate
+scheduled inspection and parking. Installing the plugin alone does not
+commission the printer or authorize motion.

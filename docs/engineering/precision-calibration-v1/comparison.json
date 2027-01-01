@@ -1,0 +1,72 @@
+{
+  "source_sha256": "61288af05fa4cfd0325a9cc2a96f3acc718a29d37cef5e554358fb037ede1f8c",
+  "gcode_sha256": "22748e0387b101c33da72999cb96e539e18b3f07e51d8d38e7fa7fbe5d4665cb",
+  "layer_z": 2.36,
+  "native_layer_moves": 7812,
+  "display_layer_spans": 6261,
+  "renderer_version": "filament-v8-marlin-modes",
+  "display_stats": {
+    "extrusion_segments": 84459,
+    "rendered_segments": 72339,
+    "sampling_stride": 1,
+    "simplification": "connected_rdp_v1",
+    "max_deviation_mm": 0.036000000000000004,
+    "deposition_runs": 11026,
+    "original_toolpath": "immutable_canonical_gcode",
+    "arcs_represented_as_chords": 0,
+    "source_lines": 123610,
+    "approximate": true
+  },
+  "sampled_layer_distances": {
+    "native_to_display": {
+      "p99_mm": 0.029166225626897534,
+      "max_mm": 0.03696546107519283
+    },
+    "display_to_native": {
+      "p99_mm": 0.02851931500380864,
+      "max_mm": 0.03619380797232697
+    }
+  },
+  "estimated_xy_alignment_mm": [
+    77.5,
+    92.5
+  ],
+  "cavity_raster_estimates": {
+    "F01": {
+      "orca": {
+        "cavity_open_fraction": 0.9825388026607539,
+        "material_covered_fraction": 0.9710917915622167
+      },
+      "display": {
+        "cavity_open_fraction": 0.9825388026607539,
+        "material_covered_fraction": 0.9709317830284282
+      }
+    },
+    "AC-L1": {
+      "orca": {
+        "cavity_open_fraction": 0.9775324423784622,
+        "material_covered_fraction": 0.9657767268268693
+      },
+      "display": {
+        "cavity_open_fraction": 0.9765640131706372,
+        "material_covered_fraction": 0.9648066182959775
+      }
+    },
+    "SIG8": {
+      "orca": {
+        "cavity_open_fraction": 0.9720123626373627,
+        "material_covered_fraction": 0.9627544391511477
+      },
+      "display": {
+        "cavity_open_fraction": 0.9720123626373627,
+        "material_covered_fraction": 0.9622401472498917
+      }
+    }
+  },
+  "native_layer_extrusion_mm": 8820.372274745429,
+  "native_layer_filament_mm": 128.24649000000005,
+  "filament_diameter_mm": 1.75,
+  "native_layer_volume_mm3": 308.4689579812684,
+  "display_layer_volume_estimate_mm3": 324.83836227365975,
+  "note": "Lettering overlay aligns base centers; paths are centerlines, not bead footprints. Sampled distances are approximate."
+}

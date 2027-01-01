@@ -321,7 +321,7 @@ function setup(containerId, compact) {
 }
 
 function schedule(instance) {
-  if (!instance.visible || document.hidden || instance.raf) return;
+  if (plateModalOpen || !instance.visible || document.hidden || instance.raf) return;
   instance.raf = requestAnimationFrame((time) => render(instance, time));
 }
 
@@ -548,6 +548,39 @@ function liveProgress() {
   return { percent: progress, state, currentFile };
 }
 
+let livePlateRequest=null,livePlateKey='',livePlateChecked=0;
+async function refreshLivePlate(){
+  const id=data?.timeline?.active_session?.id;
+  const key=mode==='live'&&!data?.stale&&id?String(id):'';
+  let panel=el('twin-live-plate');
+  const anchor=el('twin-recording-status');
+  if(!panel&&anchor){panel=document.createElement('div');panel.id='twin-live-plate';anchor.after(panel);}
+  if(!panel)return;
+  if(key!==livePlateKey){livePlateRequest?.abort();livePlateRequest=null;livePlateKey=key;livePlateChecked=0;panel.replaceChildren();}
+  if(!key||document.hidden||livePlateRequest||Date.now()-livePlateChecked<10000)return;
+  const request=new AbortController();livePlateRequest=request;livePlateChecked=Date.now();
+  try{
+    const response=await fetch('/api/fabrication/executions/'+encodeURIComponent(key)+'/detail',{credentials:'same-origin',signal:request.signal});
+    if(!response.ok)return;
+    const detail=await response.json();
+    if(request.signal.aborted||key!==livePlateKey||mode!=='live'||String(data?.timeline?.active_session?.id)!==key)return;
+    panel.replaceChildren();
+    for(const source of detail.plate_sources||[]){
+      const button=document.createElement('button');button.type='button';button.textContent='Inspect live source plate '+source.plate_id;
+      button.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(source.source_sha256,button.textContent));
+      panel.append(button);
+    }
+  }catch(error){if(!request.signal.aborted)panel.textContent='Plate provenance unavailable';}
+  finally{if(livePlateRequest===request)livePlateRequest=null;}
+}
+let plateModalOpen=false;
+window.addEventListener('neptune:plate-viewer',event=>{
+  plateModalOpen=event.detail.open;
+  for(const instance of instances){
+    if(plateModalOpen&&instance.raf){cancelAnimationFrame(instance.raf);instance.raf=0;}
+    if(!plateModalOpen)schedule(instance);
+  }
+});
 function updateLive() {
   if (!data || mode !== "live") return;
   const serverPath = data.timeline?.reconstruction;
@@ -719,7 +752,7 @@ function bindControls() {
     applyHistoryProgress();
   });
   el("twin-history-speed")?.addEventListener("change", (event) => { speed = Number(event.target.value) || 1; });
-  el("twin-history-select")?.addEventListener("change", () => { historyPlayback = null; updateHistoryAvailability(); });
+  el("twin-history-select")?.addEventListener("change", () => { historyPlayback = null; el("twin-history-plate")?.replaceChildren(); updateHistoryAvailability(); });
   el("twin-history-time")?.addEventListener("input", (event) => {
     playing = false;
     historyOffsetMs = Number(event.target.value) || 0;
@@ -829,7 +862,21 @@ async function loadHistorySession() {
     session.samples = (session.telemetry || []).filter((sample)=>Number.isFinite(sample.progress)).map((sample)=>({observed_at:sample.observed_at,progress_percent:sample.progress}));
     session.retained_from_at = session.samples[0]?.observed_at || session.started_at;
     if (!session.samples.length) throw new Error("This session has no usable MKS progress samples.");
+    if(select.value!==id)return;
+    const detail = await fetch('/api/fabrication/executions/'+encodeURIComponent(id)+'/detail',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).catch(()=>null);
+    if(select.value!==id)return;
     historyPlayback = session;
+    let platePanel=el('twin-history-plate');
+    if(!platePanel&&note){platePanel=document.createElement('div');platePanel.id='twin-history-plate';note.after(platePanel);}
+    if(platePanel){
+      platePanel.replaceChildren();
+      for(const source of detail?.plate_sources||[]){
+        const button=document.createElement('button');button.type='button';
+        button.textContent='Inspect recorded plate '+source.plate_id;
+        button.onclick=()=>import('/static/fabrication_plate_viewer.js').then(m=>m.openPlateViewer(source.source_sha256,button.textContent)).catch(error=>{if(note)note.textContent=error.message;});
+        platePanel.append(button);
+      }
+    }
     if (!program || normalizedName(program.filename) !== normalizedName(session.file_name)) {
       if (note) note.textContent = `Select the matching G-code file “${session.file_name}” in Offline G-code Simulation first. It is used only to reconstruct a planned path and is never sent to the printer.`;
       return;
@@ -896,6 +943,7 @@ export function updateTelemetry(snapshot) {
   if (sessionStatus) sessionStatus.textContent = data.timeline?.active_session
     ? `Server recording · ${data.timeline.active_session.filename || "active print"}`
     : printActive ? "Server recording · MKS file/progress association pending" : "Server recorder ready · shared poller";
+  refreshLivePlate();
   updateLive();
   for (const instance of instances) schedule(instance);
   if (mode === "history" && historyPlayback && program) updateProgramFrame(instances.find((instance) => !instance.compact), 0);

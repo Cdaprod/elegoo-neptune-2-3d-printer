@@ -235,6 +235,59 @@ def test_external_homing_reference_api_is_authenticated_and_sends_no_command() -
         )
 
 
+def test_y_service_limit_requires_verification_and_persists_by_machine(
+    tmp_path, monkeypatch
+) -> None:
+    path = tmp_path / "travel-limits.json"
+    monkeypatch.setenv("NEPTUNE_TRAVEL_LIMITS_PATH", str(path))
+    monkeypatch.setenv("NEPTUNE_CLEANING_PRINTER_ID", "test-printer")
+    monkeypatch.setenv("NEPTUNE_CLEANING_MACHINE_REVISION", "test-revision")
+    executor = CommandExecutor()
+    headers = {"Authorization": "Bearer dashboard-secret"}
+    app = create_app(
+        make_service(interval=30),
+        bind_host="0.0.0.0",
+        auth_token="dashboard-secret",
+        executor=executor,
+    )
+    with TestClient(app) as client:
+        wait_for_success(app.state.printer)
+        endpoint = "/api/control/travel-limits"
+        assert client.get(endpoint, headers=headers).json()["y_max_mm"] == 220
+        assert client.post(endpoint, json={"y_max_mm": 238}).status_code == 401
+        assert client.post(endpoint, headers=headers, json={"y_max_mm": 238}).status_code == 422
+        verified = {"y_max_mm": 238, "firmware_limit_verified": True, "clearance_verified": True}
+        assert (
+            client.post(endpoint, headers=headers, json={**verified, "y_max_mm": 241}).status_code
+            == 422
+        )
+        override = {**verified, "y_max_mm": 260, "extended_override_confirmed": True}
+        assert (
+            client.post(endpoint, headers=headers, json={**override, "y_max_mm": 261}).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                endpoint, headers=headers, json={**override, "clearance_verified": False}
+            ).status_code
+            == 422
+        )
+        assert client.post(endpoint, headers=headers, json=override).json()["y_max_mm"] == 260
+        from mks_wifi_bridge.travel_limits import TravelLimitStore
+
+        assert TravelLimitStore(path, "test-printer", "test-revision").load() == 260
+        response = client.post(endpoint, headers=headers, json=verified)
+        assert response.status_code == 200
+        assert response.json()["y_max_mm"] == 238
+        assert executor.axis_limits_mm["y"] == 238
+        assert not executor.operations
+        executor.axis_positions_mm["y"] = 237
+        assert client.post(endpoint, headers=headers, json={"y_max_mm": 220}).status_code == 409
+    assert TravelLimitStore(path, "test-printer", "test-revision").load() == 238
+    assert TravelLimitStore(path, "other-printer", "test-revision").load() == 220
+    assert TravelLimitStore(path, "test-printer", "other-revision").load() == 220
+
+
 def test_one_shot_motion_query_is_disabled_by_default_without_transport_call() -> None:
     calls = 0
 
@@ -1255,6 +1308,7 @@ def test_waveshare_hmi_route_uses_same_app_without_control_side_effects() -> Non
         assert 'src="/static/hmi.js"' in page.text
         assert 'src="/print-bay?presentation=hmi"' in page.text
         assert client.get("/hmi/").status_code == 200
+        assert client.get("/api/hmi/display-revision").status_code == 401
         asset = client.get("/static/hmi.js")
         assert asset.status_code == 200 and asset.headers["cache-control"] == "no-cache"
         assert (
@@ -1279,6 +1333,9 @@ def test_waveshare_hmi_route_uses_same_app_without_control_side_effects() -> Non
             headers={"Origin": "http://testserver"},
         )
         assert login.status_code == 200
+        revision = client.get("/api/hmi/display-revision")
+        assert revision.headers["cache-control"] == "no-store"
+        assert f'content="{revision.json()["revision"]}"' in page.text
         assert client.get("/api/printer/status").status_code == 200
 
 

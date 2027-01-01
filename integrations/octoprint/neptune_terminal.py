@@ -9,6 +9,7 @@ from collections import deque
 from datetime import datetime, timezone
 from threading import Lock
 import re
+import uuid
 
 import flask
 import octoprint.plugin
@@ -21,13 +22,33 @@ _REDACT = re.compile(
 )
 
 
-class NeptuneTerminalPlugin(octoprint.plugin.SimpleApiPlugin):
+class NeptuneTerminalPlugin(octoprint.plugin.SimpleApiPlugin, octoprint.plugin.EventHandlerPlugin):
     """In-memory serial console; no file I/O or socket I/O in comm hooks."""
 
     def __init__(self):
         self._events = deque(maxlen=500)
         self._sequence = 0
         self._lock = Lock()
+        self._connection_epoch = None
+        self._reference_epoch = None
+        self._homed_axes = set()
+        self._pending_home = set()
+
+    def on_event(self, event, payload):
+        # Invalidate mode evidence across reconnects; never issue commands here.
+        from octoprint.events import Events
+
+        if event in (Events.CONNECTING, Events.DISCONNECTING, Events.DISCONNECTED,
+                     Events.ERROR, Events.CONNECTED, Events.PRINTER_RESET, Events.POWER_OFF, Events.E_STOP):
+            with self._lock:
+                self._events.clear()
+                if event in (Events.CONNECTING, Events.DISCONNECTING, Events.DISCONNECTED, Events.ERROR):
+                    self._connection_epoch = None
+                elif event == Events.CONNECTED:
+                    self._connection_epoch = uuid.uuid4().hex
+                self._reference_epoch = uuid.uuid4().hex if self._connection_epoch else None
+                self._homed_axes.clear()
+                self._pending_home.clear()
 
     def is_api_protected(self):
         return True
@@ -47,6 +68,32 @@ class NeptuneTerminalPlugin(octoprint.plugin.SimpleApiPlugin):
         if not message:
             return
         with self._lock:
+            if direction == 'send':
+                # Only a completed G28 in this connection supplies homing evidence.
+                self._pending_home.clear()
+                if re.match(r'^(?:G28|G92|M18|M84|M112|M999)(?:\s|$)', message, re.I):
+                    self._reference_epoch = uuid.uuid4().hex
+                    if not re.match(r'^G28(?:\s|$)', message, re.I):
+                        self._homed_axes.clear()
+                home = re.match(r'^G28(?:\s+(.*))?$', message, re.I)
+                if home:
+                    args = home.group(1)
+                    axes = set('xyz') if not args else {
+                        m.group(1).lower() for m in re.finditer(
+                            r'(?:^|\s)([XYZ])(?:[-+]?\d+(?:\.\d+)?)?(?=\s|$)', args, re.I
+                        )
+                    }
+                    if not axes:
+                        self._homed_axes.clear()
+                    else:
+                        self._homed_axes.difference_update(axes)
+                    self._pending_home.update(axes)
+            elif self._pending_home:
+                if re.match(r'^ok(?:\s|$)', message, re.I):
+                    self._homed_axes.update(self._pending_home)
+                    self._pending_home.clear()
+                elif message.lower().startswith(('error:', '!!', 'unknown command')):
+                    self._pending_home.clear()
             self._sequence += 1
             self._events.append(
                 {
@@ -75,7 +122,7 @@ class NeptuneTerminalPlugin(octoprint.plugin.SimpleApiPlugin):
         return line
 
     def on_api_get(self, request):
-        if not Permissions.MONITOR.can():
+        if not Permissions.STATUS.can():
             flask.abort(403)
         try:
             limit = int(request.args.get("limit", "250"))
@@ -86,6 +133,9 @@ class NeptuneTerminalPlugin(octoprint.plugin.SimpleApiPlugin):
         with self._lock:
             latest = list(self._events)[-limit:]
             sequence = self._sequence
+            epoch = self._connection_epoch
+            reference_epoch = self._reference_epoch
+            homed_axes = sorted(self._homed_axes)
         return flask.jsonify(
             {
                 "status": "available",
@@ -93,6 +143,9 @@ class NeptuneTerminalPlugin(octoprint.plugin.SimpleApiPlugin):
                 "events": latest,
                 "limit": limit,
                 "latest_sequence": sequence,
+                "connection_epoch": epoch,
+                "reference_epoch": reference_epoch,
+                "homed_axes_acknowledged": homed_axes,
                 "note": (
                     "Captured directly from OctoPrint's send/receive hooks "
                     "since the Neptune Terminal plugin was loaded. "

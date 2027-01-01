@@ -13,6 +13,38 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 
+def obj_surface(data):
+    """Read polygon faces for display; ignore materials and external references."""
+    vertices, triangles = [], []
+    try:
+        for line in data.decode("utf-8-sig").splitlines():
+            fields = line.split("#", 1)[0].split()
+            if not fields:
+                continue
+            if fields[0] == "v":
+                if len(fields) < 4 or len(vertices) >= 450000:
+                    raise ValueError("Invalid or excessive OBJ vertices")
+                vertices.append(tuple(float(v) for v in fields[1:4]))
+            elif fields[0] == "f":
+                if not 4 <= len(fields) <= 257:
+                    raise ValueError("Unsupported OBJ face")
+                indices = []
+                for field in fields[1:]:
+                    index = int(field.split("/", 1)[0])
+                    index = index - 1 if index > 0 else len(vertices) + index if index < 0 else -1
+                    if not 0 <= index < len(vertices):
+                        raise ValueError("Invalid OBJ vertex index")
+                    indices.append(index)
+                if len(triangles) // 9 + len(indices) - 2 > 150000:
+                    raise ValueError("OBJ display budget exceeded")
+                for i in range(1, len(indices) - 1):
+                    for index in (indices[0], indices[i], indices[i + 1]):
+                        triangles.extend(vertices[index])
+    except (UnicodeError, OverflowError) as error:
+        raise ValueError("Invalid OBJ surface") from error
+    return triangles
+
+
 class EngineeringPreview:
     def __init__(self, archive):
         self.archive = archive
@@ -67,8 +99,8 @@ class EngineeringPreview:
                     (sha,),
                 )
             ]
-        if row is None or not row[0].lower().endswith(".stl"):
-            raise ValueError("Native display extraction currently supports STL surfaces")
+        if row is None or not row[0].lower().endswith((".stl", ".obj")):
+            raise ValueError("Native surface display supports STL and OBJ")
         data = None
         for value in sources:
             path = Path(value)
@@ -90,7 +122,10 @@ class EngineeringPreview:
             except OSError as error:
                 raise ValueError("Fingerprint-matching source STL is unavailable") from error
         triangles = []
-        if len(data) >= 84 and 84 + 50 * int.from_bytes(data[80:84], "little") == len(data):
+        if row[0].lower().endswith(".obj"):
+            triangles = obj_surface(data)
+            count = len(triangles) // 9
+        elif len(data) >= 84 and 84 + 50 * int.from_bytes(data[80:84], "little") == len(data):
             count = int.from_bytes(data[80:84], "little")
             if count > 150000:
                 raise ValueError("STL display budget exceeded; preprocess on the build node")
@@ -116,7 +151,9 @@ class EngineeringPreview:
             [max(triangles[axis::3]) for axis in range(3)],
         ]
         result = {
-            "source": "original_stl_surface",
+            "source": "original_obj_surface"
+            if row[0].lower().endswith(".obj")
+            else "original_stl_surface",
             "artifact_sha256": sha,
             "bounds": bounds,
             "surface_vertices": triangles,
@@ -137,6 +174,17 @@ class EngineeringPreview:
         return result
 
     def thumbnail(self, sha):
+        with self.archive.db() as db:
+            row = db.execute(
+                "SELECT filename FROM fabrication_artifacts WHERE sha256=?", (sha,)
+            ).fetchone()
+        if row and row[0].lower().endswith(".fcstd"):
+            from .model_intake import embedded_thumbnail
+
+            try:
+                return embedded_thumbnail(self.archive, sha)
+            except KeyError as error:
+                raise ValueError("No embedded FreeCAD thumbnail") from error
         cached = self.cache / ("stl-surface-v2-" + sha + ".png")
         if cached.is_file():
             return cached.read_bytes()

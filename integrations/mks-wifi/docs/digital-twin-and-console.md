@@ -105,9 +105,10 @@ Observatory reads `GET /api/plugin/neptune_terminal?limit=250` using its
 existing OctoPrint API key and MONITOR permission. If an older OctoPrint image
 lacks this plugin, it falls back to the existing bounded, authenticated
 `serial.log` download; an empty fallback is marked **unavailable** rather
-than misleadingly claiming a synchronized terminal. The root deployment no
-longer forces serial.log on (a possible performance cost); an existing user's
-serial.log setting is preserved. Printer communication before the live plugin
+than misleadingly claiming a synchronized terminal. The OctoPrint startup
+hook enables serial.log by default. Set `OCTOPRINT_SERIAL_LOG_ENABLED=false`
+to opt out if full communication logging affects performance. Printer
+communication before the live plugin
 started cannot be reconstructed from its memory.
 
 The dashboard remains authenticated via

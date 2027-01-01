@@ -199,7 +199,17 @@ def test_authenticated_api_transfer_to_geometry(tmp_path, monkeypatch):
         if request.headers.get("origin") != "http://testserver":
             raise HTTPException(403)
 
-    native_sd_api.install(app, auth, write_auth, SimpleNamespace(backend=object()))
+    printer = SimpleNamespace(
+        backend=object(),
+        io_lock=asyncio.Lock(),
+        status_payload=lambda: {
+            "stale": False,
+            "connection": {"connected": True},
+            "data_age_seconds": 0,
+            "telemetry": {"connection_transport": "usb", "printer_state": {"value": "idle"}},
+        },
+    )
+    native_sd_api.install(app, auth, write_auth, printer)
     with TestClient(app) as client:
         assert client.get("/api/native-sd").status_code == 401
         client.headers.update({"authorization": "Bearer fixture"})
@@ -208,7 +218,24 @@ def test_authenticated_api_transfer_to_geometry(tmp_path, monkeypatch):
             == 403
         )
         client.headers.update({"origin": "http://testserver"})
+        assert client.get("/api/native-sd").json()["status"] == "not_requested"
+        assert firmware.history == []
+        assert client.post("/api/native-sd/refresh", json={}).status_code == 422
+        assert firmware.history == []
+        response = client.post(
+            "/api/native-sd/refresh",
+            json={
+                "confirmation": "REFRESH NATIVE SD",
+                "attended": True,
+                "printer_idle_confirmed": True,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["entries"][0]["name"] == "PART.GCO"
+        sent = list(firmware.history)
+        assert sent
         assert client.get("/api/native-sd").json()["entries"][0]["name"] == "PART.GCO"
+        assert firmware.history == sent
         assert (
             client.post("/api/native-sd/transfers", json={"filename": "../A.GCO"}).status_code
             == 409
@@ -267,7 +294,7 @@ def test_octoprint_plugin_uses_owner_and_rejects_unsafe_states(monkeypatch):
     permissions = types.ModuleType("octoprint.access.permissions")
     allowed = {"monitor": True, "control": True}
     permissions.Permissions = types.SimpleNamespace(
-        MONITOR=types.SimpleNamespace(can=lambda: allowed["monitor"]),
+        STATUS=types.SimpleNamespace(can=lambda: allowed["monitor"]),
         CONTROL=types.SimpleNamespace(can=lambda: allowed["control"]),
     )
     flask = types.ModuleType("flask")

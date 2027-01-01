@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "qualification": "isolated_cli_not_deployed",
+  "source_sha256": "61288af05fa4cfd0325a9cc2a96f3acc718a29d37cef5e554358fb037ede1f8c",
+  "orca_version": "2.5.0-rc",
+  "requested_family": "precision-labels",
+  "requested_layer_height": "0.08",
+  "candidates": [
+    {
+      "candidate": "standard",
+      "gcode_sha256": "22748e0387b101c33da72999cb96e539e18b3f07e51d8d38e7fa7fbe5d4665cb",
+      "profile_files_sha256": {
+        "machine": "571a64f19b06e1d142ab0a6f65310a51defc4eaba9c95e63cd47473dadbf9b38",
+        "process": "56e01f8c60517bc84cb4b0cc85f26659f5568ebf12d2c529172f8295502ea697",
+        "filament": "10debea27884a2c22429c04848e526ee15b70345975cc482dbbc9d6b649c7758"
+      },
+      "effective": {
+        "layer_height": "0.08",
+        "wall_generator": "arachne",
+        "outer_wall_line_width": "0.38",
+        "outer_wall_speed": "20",
+        "small_perimeter_speed": "18",
+        "enable_support": "0",
+        "support_type": "normal(auto)",
+        "support_style": "default",
+        "support_on_build_plate_only": "0",
+        "support_top_z_distance": "0.2",
+        "support_bottom_z_distance": "0.2",
+        "support_object_xy_distance": "0.35",
+        "support_interface_top_layers": "2",
+        "support_interface_bottom_layers": "2"
+      },
+      "print_time": "2h 11m 15s",
+      "filament_grams": "11.40",
+      "support": {
+        "layer_count": 0,
+        "interface_layer_count": 0,
+        "min_z": null,
+        "max_z": null,
+        "volume_mm3": 0,
+        "coverage": "projected_review_required"
+      }
+    },
+    {
+      "candidate": "tree",
+      "gcode_sha256": "a3b9b981fffc872d14dd62d86aade801636b462c284bfc873c22154d993680c0",
+      "profile_files_sha256": {
+        "machine": "571a64f19b06e1d142ab0a6f65310a51defc4eaba9c95e63cd47473dadbf9b38",
+        "process": "829bf28b91925c16573d4e17415c4e7cfc8bc10b7518461b3a2b9fab491c9106",
+        "filament": "10debea27884a2c22429c04848e526ee15b70345975cc482dbbc9d6b649c7758"
+      },
+      "effective": {
+        "layer_height": "0.08",
+        "wall_generator": "arachne",
+        "outer_wall_line_width": "0.38",
+        "outer_wall_speed": "20",
+        "small_perimeter_speed": "18",
+        "enable_support": "1",
+        "support_type": "tree(auto)",
+        "support_style": "default",
+        "support_on_build_plate_only": "0",
+        "support_top_z_distance": "0.2",
+        "support_bottom_z_distance": "0.2",
+        "support_object_xy_distance": "0.35",
+        "support_interface_top_layers": "2",
+        "support_interface_bottom_layers": "2"
+      },
+      "print_time": "2h 11m 15s",
+      "filament_grams": "11.40",
+      "support": {
+        "layer_count": 0,
+        "interface_layer_count": 0,
+        "min_z": null,
+        "max_z": null,
+        "volume_mm3": 0,
+        "coverage": "projected_review_required"
+      }
+    },
+    {
+      "candidate": "snug",
+      "gcode_sha256": "06192f6770ae10803a0308a28af51d47ef079a6253dd25e3040b77f8fdbb8e49",
+      "profile_files_sha256": {
+        "machine": "571a64f19b06e1d142ab0a6f65310a51defc4eaba9c95e63cd47473dadbf9b38",
+        "process": "034a75e9920162c58287a735f465dd0c63391180124d9c4ad5ca986272d78b81",
+        "filament": "10debea27884a2c22429c04848e526ee15b70345975cc482dbbc9d6b649c7758"
+      },
+      "effective": {
+        "layer_height": "0.08",
+        "wall_generator": "arachne",
+        "outer_wall_line_width": "0.38",
+        "outer_wall_speed": "20",
+        "small_perimeter_speed": "18",
+        "enable_support": "1",
+        "support_type": "normal(auto)",
+        "support_style": "snug",
+        "support_on_build_plate_only": "0",
+        "support_top_z_distance": "0.2",
+        "support_bottom_z_distance": "0.2",
+        "support_object_xy_distance": "0.35",
+        "support_interface_top_layers": "2",
+        "support_interface_bottom_layers": "2"
+      },
+      "print_time": "2h 11m 15s",
+      "filament_grams": "11.40",
+      "support": {
+        "layer_count": 0,
+        "interface_layer_count": 0,
+        "min_z": null,
+        "max_z": null,
+        "volume_mm3": 0,
+        "coverage": "projected_review_required"
+      }
+    }
+  ]
+}

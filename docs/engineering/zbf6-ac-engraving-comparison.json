@@ -1,0 +1,54 @@
+{
+  "long_control": {
+    "source_sha256": "33e93c4e0ed8c72f2ee5b2919789579a44e10ffeb44bb8b7e75a170fde977410",
+    "gcode_sha256": "30e2de4eb55e149aae0ffbf22d2985d39528f18cdfcfe2d86513d8c519e3f81f",
+    "component": 0,
+    "label_index": 1,
+    "pixel_mm": 0.025,
+    "floor_depth_mm": 0.4,
+    "floor_pixels": 2670,
+    "projected_open_fraction": 0.585,
+    "projected_backing_fraction": 0.998,
+    "status": "review_required",
+    "limits": "Approximate bead footprints; open pixels may also indicate missing surrounding material. Inspect strokes and counters in native preview."
+  },
+  "short_coupon": {
+    "source_sha256": "37d3fad3677df1598535624fcc48446506eac8de4b9516d22d7af2e77915034b",
+    "gcode_sha256": "374430822882e808253d226f5bffc21f86616132c427d7a043e75ef945a8589d",
+    "component": 0,
+    "label_index": 1,
+    "pixel_mm": 0.025,
+    "floor_depth_mm": 0.4,
+    "floor_pixels": 3205,
+    "projected_open_fraction": 0.703,
+    "projected_backing_fraction": 0.995,
+    "status": "review_required",
+    "limits": "Approximate bead footprints; open pixels may also indicate missing surrounding material. Inspect strokes and counters in native preview."
+  },
+  "old_plate": {
+    "source_sha256": "8d402cc6b6afbbdbdf7488901b23e467f2c12efcedcb0f6f336e45b8c0e5946d",
+    "gcode_sha256": "250a05b74e231b8cd71858c4daea1bcb358aba0e084dfef3424820f618b49506",
+    "component": 3,
+    "label_index": 1,
+    "pixel_mm": 0.025,
+    "floor_depth_mm": 0.415,
+    "floor_pixels": 2851,
+    "projected_open_fraction": 0.571,
+    "projected_backing_fraction": 0.908,
+    "status": "review_required",
+    "limits": "Approximate bead footprints; open pixels may also indicate missing surrounding material. Inspect strokes and counters in native preview."
+  },
+  "new_plate": {
+    "source_sha256": "b0064e822a77b3044aa6b3551444e33e8ee218a05f90532e51c96c84f541070a",
+    "gcode_sha256": "ab4f8166d4162d889d1e0f6fc5fe9d4c71d10bec38d63d85f0dc01c15f9d104d",
+    "component": 3,
+    "label_index": 1,
+    "pixel_mm": 0.025,
+    "floor_depth_mm": 0.4,
+    "floor_pixels": 3465,
+    "projected_open_fraction": 0.706,
+    "projected_backing_fraction": 0.993,
+    "status": "review_required",
+    "limits": "Approximate bead footprints; open pixels may also indicate missing surrounding material. Inspect strokes and counters in native preview."
+  }
+}

@@ -86,6 +86,13 @@ def test_original_and_body_registration_is_atomic_idempotent_candidate_only(tmp_
     first = library.register(sha, result)
     second = library.register(sha, result)
     assert first == second and len(registry.library()) == 1
+    with archive.db() as db:
+        db.execute(
+            "UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=?",
+            ("3mf-bodies-v1", json.dumps({**result, "processor": "3mf-bodies-v1"}), sha),
+        )
+    assert library.register(sha, result) == first
+    assert library.detail(sha)["processor"] == result["processor"]
     assert registry.library()[0]["identity_state"] == "candidate"
     manifest = registry.manifest(first["bodies"][0]["revision_id"])
     assert manifest["authorities"] == [] and len(manifest["representations"]) == 2
@@ -108,6 +115,41 @@ def test_cycle_and_unsafe_package_are_rejected(tmp_path):
         package.writestr("../escape.model", "<model/>")
     with pytest.raises(ValueError, match="Unsafe"):
         extract_project(source, tmp_path / "unsafe")
+
+
+def test_registered_project_refresh_preserves_manifest_and_rejects_changed_identity(tmp_path):
+    from mks_wifi_bridge.slicer_library import ingest_sliced_project, refresh_registered_project
+
+    source = tmp_path / "project.3mf"
+    project(source)
+    archive = FabricationArchive(SimpleNamespace(path=str(tmp_path / "registry.sqlite")))
+    ModelRegistry(archive)
+    sha = FabricationIngestion(archive).submit_path(
+        source, ArtifactSubmission(source.name, "orca_slicer", "source", "slicer_project")
+    )
+    assert ingest_sliced_project(archive, sha)["state"] == "complete"
+    library = SlicerLibrary(archive)
+    old = {**library.detail(sha), "processor": "3mf-bodies-v1"}
+    with archive.db() as db:
+        db.execute(
+            "UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=?",
+            (old["processor"], json.dumps(old), sha),
+        )
+    refresh_registered_project(archive, sha)
+    assert library.detail(sha)["processor"] != old["processor"]
+    with archive.db() as db:
+        retained = db.execute(
+            "SELECT manifest FROM slicer_project_manifest_history WHERE sha=?", (sha,)
+        ).fetchone()[0]
+        assert json.loads(retained) == old
+        bad = {**old, "bodies": [{**old["bodies"][0], "sha256": "f" * 64}]}
+        db.execute(
+            "UPDATE slicer_projects SET processor=?,manifest=? WHERE sha256=?",
+            (bad["processor"], json.dumps(bad), sha),
+        )
+    with pytest.raises(ValueError, match="identities changed"):
+        refresh_registered_project(archive, sha)
+    assert library.detail(sha) == bad
 
 
 def test_shared_geometry_keeps_each_projects_configuration_context(tmp_path):
@@ -187,3 +229,58 @@ def test_resliced_same_source_reuses_exact_geometry_revision(tmp_path):
     with archive.db() as db:
         assert db.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM slicer_bodies").fetchone()[0] == 2
+
+
+def test_repeated_object_plate_membership_is_instance_specific():
+    from mks_wifi_bridge.slicer_library import resolve_plate_instances
+
+    build = [{"object_id": "7", "instance": 0}, {"object_id": "7", "instance": 1}]
+    plates = [
+        {"id": "1", "instances": [{"object_id": "7", "instance_id": "0"}]},
+        {"id": "2", "instances": [{"object_id": "7", "instance_id": "1"}]},
+    ]
+    assert [p["build_indices"] for p in resolve_plate_instances(build, plates)] == [[0], [1]]
+    with pytest.raises(ValueError, match="Ambiguous"):
+        resolve_plate_instances(build, [{"id": "1", "instances": [{"object_id": "7"}]}])
+    with pytest.raises(ValueError, match="more than once"):
+        resolve_plate_instances(build, [plates[0], {**plates[0], "id": "3"}])
+
+
+def test_repeated_object_transforms_are_isolated_in_extracted_plate_meshes(tmp_path):
+    from mks_wifi_bridge.manufacturing.orca import stl_mesh
+
+    source = tmp_path / "base.3mf"
+    project(source)
+    with ZipFile(source) as package:
+        entries = {name: package.read(name) for name in package.namelist()}
+    entries["3D/3dmodel.model"] = entries["3D/3dmodel.model"].replace(
+        b'<item objectid="1"/>', b'<item objectid="2" transform="1 0 0 0 1 0 0 0 1 100 0 0"/>'
+    )
+    entries["Metadata/model_settings.config"] = b"""<config>
+      <plate>
+      <metadata key="plater_id" value="1"/>
+      <model_instance>
+      <metadata key="object_id" value="2"/>
+      <metadata key="instance_id" value="0"/>
+      </model_instance>
+      </plate>
+      <plate>
+      <metadata key="plater_id" value="2"/>
+      <model_instance>
+      <metadata key="object_id" value="2"/>
+      <metadata key="instance_id" value="1"/>
+      </model_instance>
+      </plate>
+    </config>"""
+    with ZipFile(source, "w") as package:
+        for name, content in entries.items():
+            package.writestr(name, content)
+    output = tmp_path / "output"
+    result = extract_project(source, output)
+    first, second = result["plates"]
+    assert first["build_indices"] == [0] and second["build_indices"] == [1]
+    a, faces_a = stl_mesh(output / first["geometry_file"])
+    b, faces_b = stl_mesh(output / second["geometry_file"])
+    assert len(faces_a) == len(faces_b) == 1
+    assert set(map(tuple, a)) == {(20.0, 30.0, 0.0), (30.0, 30.0, 0.0), (20.0, 40.0, 0.0)}
+    assert set(map(tuple, b)) == {(120.0, 0.0, 0.0), (130.0, 0.0, 0.0), (120.0, 10.0, 0.0)}

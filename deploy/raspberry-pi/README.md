@@ -114,3 +114,8 @@ Native Robin Nano SD retrieval is documented in [the native SD integration guide
 
 Factory USB observations, exclusive ownership checks and the one-time USB migration
 are documented in [Native Robin SD access](../../docs/native-robin-sd.md). Factory SD file-content retrieval remains unverified; no firmware flashing is part of deployment.
+
+# Candidate updates
+
+See [Observatory candidate updates](../../docs/observatory-updates.md) for the
+authenticated touchscreen approval service and operations dashboard.

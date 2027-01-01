@@ -533,6 +533,31 @@ class ModelRegistry:
                     model["preview"]["metadata"] = json.loads(
                         model["preview"].get("metadata") or "{}"
                     )
+                model["gateway_slices"] = []
+                for row in db.execute(
+                    "SELECT DISTINCT a.sha256,a.metadata,p.revision_id FROM model_revisions r "
+                    "JOIN model_representations p ON p.revision_id=r.id "
+                    "JOIN fabrication_artifacts a ON a.sha256=p.sha256 "
+                    "WHERE r.model_id=? AND p.role='execution_gcode' AND p.active=1 LIMIT 20",
+                    (model["id"],),
+                ):
+                    for claim in json.loads(row["metadata"]).get("gateway_slice_claims", []):
+                        if not db.execute(
+                            "SELECT 1 FROM model_representations WHERE revision_id=? "
+                            "AND sha256=? AND active=1 AND role IN "
+                            "('manufacturing_geometry','slicer_configuration')",
+                            (row["revision_id"], claim["source_sha256"]),
+                        ).fetchone():
+                            continue
+                        model["gateway_slices"].append(
+                            {
+                                "sha256": row["sha256"],
+                                "source_sha256": claim["source_sha256"],
+                                "profiles": claim["profiles"],
+                                "estimates": claim["estimates"],
+                                "state": "archived_for_operator_review",
+                            }
+                        )
         return models
 
     def import_inventory(self, report):
@@ -876,7 +901,32 @@ def install(app, read_auth, write_auth, archive):
     from fastapi import Depends, HTTPException, Request
 
     registry = ModelRegistry(archive)
-    preview_slots = asyncio.Semaphore(2)
+    from .preview_jobs import render
+
+    @app.get("/api/printbay/jobs", dependencies=[Depends(read_auth)])
+    def gateway_jobs(q: str = "", limit: int = 100):
+        from .gateway_provenance import jobs
+
+        if len(q) > 200 or not 1 <= limit <= 200:
+            raise HTTPException(422, "Print Bay filter or limit exceeds bounds")
+        return {"schema_version": 1, "items": jobs(archive, q, limit)}
+
+    @app.post("/api/model-registry/intake/backfill", dependencies=[Depends(write_auth)])
+    async def backfill(request: Request, after: str = ""):
+        from .model_intake import backfill as register_page
+        from .model_intake import process
+
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1024:
+                raise HTTPException(413, "Confirmation exceeds limit")
+        try:
+            if json.loads(raw) != {"confirmation": "REGISTER ARCHIVED MODELS"}:
+                raise ValueError("Explicit model registration confirmation required")
+            return await process(request.app, register_page, archive, after)
+        except (ValueError, TypeError) as error:
+            raise HTTPException(422, str(error)) from error
 
     @app.get("/api/model-registry/artifacts/{sha}/metadata", dependencies=[Depends(read_auth)])
     def metadata(sha: str):
@@ -905,8 +955,9 @@ def install(app, read_auth, write_auth, archive):
 
         try:
             registry.digest(sha)
-            async with preview_slots:
-                return await asyncio.to_thread(EngineeringPreview(archive).geometry, sha)
+            return await render(
+                EngineeringPreview(archive).geometry, sha, key=("surface", sha, "geometry")
+            )
         except (OSError, ValueError) as error:
             raise HTTPException(404, str(error)) from error
 
@@ -918,8 +969,9 @@ def install(app, read_auth, write_auth, archive):
 
         try:
             registry.digest(sha)
-            async with preview_slots:
-                data = await asyncio.to_thread(EngineeringPreview(archive).thumbnail, sha)
+            data = await render(
+                EngineeringPreview(archive).thumbnail, sha, key=("surface", sha, "thumbnail")
+            )
             return Response(
                 data,
                 media_type="image/png",

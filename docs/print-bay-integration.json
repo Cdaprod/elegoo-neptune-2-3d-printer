@@ -13,7 +13,7 @@
   "comparison": {
     "LeftBracketTrussV2": {
       "removed_volume": 390.202494586717,
-      "added_volume": 0.0,
+      "added_volume": 0,
       "valid3": true,
       "valid4": true,
       "removed_bounds": [
@@ -24,11 +24,11 @@
         68.00000000000021,
         31.674999999999994
       ],
-      "bearing_region_symmetric_difference_mm3": 0.0
+      "bearing_region_symmetric_difference_mm3": 0
     },
     "RightBracketTrussV2": {
       "removed_volume": 390.20249459145333,
-      "added_volume": 0.0,
+      "added_volume": 0,
       "valid3": true,
       "valid4": true,
       "removed_bounds": [
@@ -39,23 +39,23 @@
         68.00000000000033,
         31.674999999999994
       ],
-      "bearing_region_symmetric_difference_mm3": 0.0
+      "bearing_region_symmetric_difference_mm3": 0
     },
     "SaddleModular": {
-      "removed_volume": 0.0,
-      "added_volume": 0.0,
+      "removed_volume": 0,
+      "added_volume": 0,
       "valid3": true,
       "valid4": true
     },
     "RemovableKeeper": {
-      "removed_volume": 0.0,
-      "added_volume": 0.0,
+      "removed_volume": 0,
+      "added_volume": 0,
       "valid3": true,
       "valid4": true
     },
     "RightCrossbarDrilling": {
-      "removed_volume": 0.0,
-      "added_volume": 0.0,
+      "removed_volume": 0,
+      "added_volume": 0,
       "valid3": true,
       "valid4": true
     }
@@ -143,5 +143,34 @@
     ],
     "operatorView": "Ready to send; manual tools collapsed under preparation details",
     "deliveryAutomatic": false
+  },
+  "multiPlateWorkflow": {
+    "date": "2026-12-17",
+    "pullRequest": 64,
+    "issues": [
+      63,
+      65
+    ],
+    "implementationHead": "39ce067bce4121ea6ce8e051245c72a345a17817",
+    "status": "implemented_regression_execution_pending",
+    "contract": "docs/waveshare-hmi.md#authoritative-print-bay-component-and-state-contract-63-65",
+    "identity": [
+      "stage_id",
+      "executable_sha256",
+      "package_sha256",
+      "plate_id"
+    ],
+    "diagnosticTimeoutMs": 10000,
+    "regressionSources": [
+      "scripts/test-hmi-orca-workflow.cjs",
+      "integrations/mks-wifi/tests/test_fabrication_archive.py"
+    ],
+    "qualification": {
+      "browser": "pending",
+      "archive": "pending",
+      "physical": "not_performed",
+      "deployment": "not_performed"
+    },
+    "depthThemingPullRequest": 66
   }
 }

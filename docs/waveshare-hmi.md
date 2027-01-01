@@ -48,6 +48,39 @@ Normal home/jog positions are explicitly queued/planned estimates, not measureme
 normal controls do not wait for manual observation. Motor release invalidates home
 references. Optional commissioning observations remain separate.
 
+Motion remembers the selected increment and feedrate on the kiosk. Tap the
+feedrate value to edit it with the touchscreen number pad; Apply only changes
+the setting. XY permits 25, 50 and 100 mm increments and up to 1200 mm/min.
+Z remains limited to 10 mm and 120 mm/min; its buttons are disabled when the
+selected values exceed those limits. Home references and software travel
+boundaries still apply. The feedrate is a requested speed, not measured speed.
+When a jog would cross a software boundary, the gateway shortens it to the
+remaining estimated travel. At the boundary it sends no movement. The limit
+uses the tracked position estimate; it does not verify physical endstop contact.
+
+The default Y motion limit is 220 mm. The archived factory configuration lists
+235 mm of Y travel, which is not proof of the installed firmware limit or
+clearance. Under Motion → Y limit in the fixed workspace bar, an
+operator may save a verified limit between 220 and 240 mm. Enable the explicit
+service override in the limit dialog to select up to 260 mm. Values above 235 mm
+exceed the factory reference; neither ceiling is a verified travel limit.
+Confirm both the installed firmware limit and clear physical travel, including the brush and
+clips, before saving an extended limit. Saving sends no printer command.
+The override changes Observatory's jog boundary only. Firmware endstops remain
+in force and may stop motion earlier; this setting does not extend firmware travel.
+The limit is bound to the configured printer ID and machine revision; changing
+either resets it to 220 mm. Update the machine revision and reverify after
+changes to firmware or mechanics. The printable area remains 220 mm.
+
+The fixed Motion workspace bar displays the saved Y motion limit in both Jog
+controls and Brush setup. Select the limit to review the setting; the extension requires
+separate firmware and clearance confirmations. The brush card's limit is not
+the brush position. Jog settings opens a separate sheet. Brush setup has
+Capture points, Settings & save, and Review & test stages; the stage selector
+stays visible while the content scrolls. Telemetry opens the chart lane.
+If a new display revision is available, the header offers Display update ·
+Reload. Save any unfinished forms before reloading the display.
+
 Calibration files must already be sliced in OrcaSlicer. Choosing an SD file does not
 inspect its contents or stop an ordinary file after one layer. No calibration file
 is generated or sliced by this workflow.
@@ -65,7 +98,7 @@ Navigation messages are restricted to the same-origin parent and known view name
 
 Machine and Macros use two rows of compact action tiles with a separate optional
 Preview button and a small state badge. Calibration instructions open separately.
-Motion uses horizontal signal/chart panels; history uses horizontal records. SD
+Motion separates jog controls, telemetry and brush setup; history uses horizontal records. SD
 files and Console have bounded data panes, with controls remaining on screen.
 Long log text and file lists scroll inside their panes, not through the entire HMI.
 
@@ -169,3 +202,65 @@ the cinematic screenshot alongside the existing HMI preview artifacts. Physical
 Pi GPU performance and real touch wake remain on-device acceptance checks.
 
 Native Robin Nano SD retrieval is documented in [the native SD integration guide](native-robin-sd.md). Stock firmware remains unsupported for byte retrieval; experimental firmware is isolated and never flashed by `make deploy`.
+
+## Authoritative Print Bay component and state contract (#63, #65)
+
+The HMI owns top-level navigation and Gallery inspection; the same-origin
+`#print-bay-frame` owns the manufacturing workspace. The authoritative DOM
+hierarchy in `static/print_bay.html` is:
+
+- `body.hmi > main`: workspace navigation (`#bay-mode-switch`), incoming
+  queue (`#archive-stage-panel`), archive candidates (`#candidate-panel`),
+  and existing CAD preparation panels.
+- `#archive-stage-panel > .incoming-head`: queue cards, pagination and
+  queue refresh status; sibling `#incoming-selection` owns selected submission.
+- `#incoming-selection`: `.incoming-preview` (exact executable thumbnail),
+  `.incoming-review` (identity, provenance and actions), and
+  `#incoming-review-flow` (dedicated operator preflight).
+- `#incoming-review-flow`: scrollable `.review-content` containing heading,
+  inspection controls, four readiness checks and monitoring message;
+  `.review-footer` owns Back, readiness status and explicit start.
+- `dialog.project-plate-dialog`: independent top-layer build-plate viewer
+  managed by `fabrication_plate_viewer.js`; not a queue or archive grid child.
+  Closing it does not resolve a preparation or change archive filtering.
+
+| DOM attribute | Contract |
+| --- | --- |
+| `body[data-workspace]` | `incoming`, `archive`, or `cad`; review blocks background navigation. |
+| `body[data-rendering]` | `active` or `suspended` from parent presentation messages. |
+| `#incoming-selection[data-step]` | `selection` or `review`; review hides queue, workspace switch and selection panes, occupying the full workspace. |
+| `[data-stage-id]`, `aria-pressed` | Queue identity and selected state; pagination does not redefine executable identity. |
+| `[data-review-check]` | `plate`, `filament`, `settings`, `supervision`; all four required for start. |
+| `#review-inspection-status[data-state]` | `loading`, `failed`, `ready`, `unavailable`; retry is read-only. |
+| `[data-tone]` on review status | Presentation only; never execution authorization. |
+| `hidden`, `disabled` | Visibility and interaction state; server-side authorization remains mandatory. |
+
+At 1280×400 the readiness checks form one horizontal four-column region.
+Below 650px the region may wrap to two columns. Review is not an overlay
+on the executable preview; the build-plate dialog is a separate modal.
+
+### Workflow state and safety
+
+Gallery Send to Print Bay persists a package-only intent. Repeated requests
+for the same package deduplicate while pending. Incoming Review & Print
+opens the independent plate selector for a package intent; dismissal is
+read-only. Applying a plate resolves the intent atomically to one eligible
+executable stage. The client waits for the exact stage ID, executable SHA-256,
+package SHA-256 and plate ID in the queue before opening review. It must
+not silently select another job while awaiting that identity.
+
+`print_bay.js` owns review session state (selection, review, monitoring),
+queue refresh generations, diagnostic generations and submission locks.
+Transient queue failures preserve the visible context but inhibit execution.
+Diagnostics are bounded to ten seconds; failed reads can be retried without
+discarding the review. Stale responses cannot authorize a different review.
+Start requires current queue health, eligible stage, delivery availability,
+enabled controls, four physical confirmations, valid inspection configuration
+when requested, and a separate explicit physical-start confirmation.
+Delivery must not select or start a print. Monitoring indicates acceptance
+of the start request, not proof of physical motion.
+
+Browser coverage lives in `scripts/test-hmi-orca-workflow.cjs`; archive
+transaction coverage lives in `tests/test_fabrication_archive.py` under
+`integrations/mks-wifi`. Simulated requests and layout assertions do not
+constitute physical-device acceptance. Depth theming is outside this contract.

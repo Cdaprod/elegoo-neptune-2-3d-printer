@@ -86,6 +86,32 @@ class OctoPrintBackend:
         except (ValueError, UnicodeError):
             raise OctoPrintError("OctoPrint returned malformed JSON") from None
 
+    async def read_local_file(self, filename: str) -> bytes:
+        """Read back one named local file without trusting optional listing hashes."""
+        from .octoprint_local_import import MAX_IMPORT_BYTES, NAME
+
+        if not NAME.fullmatch(filename) or ".." in filename:
+            raise ValueError("Invalid OctoPrint local filename")
+
+        def read() -> bytes:
+            request = Request(
+                self.base_url + "/downloads/files/local/" + quote(filename, safe=""),
+                headers={"X-Api-Key": self.api_key},
+                method="GET",
+            )
+            try:
+                with self._opener.open(request, timeout=30) as response:
+                    if response.status != 200:
+                        raise OctoPrintError("OctoPrint file read returned unexpected status")
+                    data = response.read(MAX_IMPORT_BYTES + 1)
+                if not data or len(data) > MAX_IMPORT_BYTES:
+                    raise OctoPrintError("OctoPrint file read exceeded size limits")
+                return data
+            except (HTTPError, URLError, OSError, TimeoutError):
+                raise OctoPrintError("OctoPrint file read failed") from None
+
+        return await asyncio.to_thread(read)
+
     def _read_serial_log_sync(self, limit: int) -> dict[str, Any]:
         """Read OctoPrint's *fixed* authenticated log-download path; no printer writes."""
         if isinstance(limit, bool) or not 1 <= limit <= 500:
@@ -196,7 +222,8 @@ class OctoPrintBackend:
 
     async def get(self, endpoint: str) -> dict[str, Any]:
         # Endpoints are fixed internal literals, never caller-controlled URLs.
-        if endpoint not in {
+        terminal = re.fullmatch(r"/api/plugin/neptune_terminal\?limit=([1-9][0-9]{0,2})", endpoint)
+        if not (terminal and int(terminal.group(1)) <= 500) and endpoint not in {
             "/api/connection",
             "/api/printerprofiles",
             "/api/printer",
@@ -346,6 +373,17 @@ class OctoPrintBackend:
             self._post_json_sync,
             "/api/files/" + storage + "/" + quote(filename, safe=""),
             {"command": "select", "print": start},
+        )
+
+    async def select_local_file(self, filename: str) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        if not re.fullmatch(r"[a-f0-9]{32}(?:-[a-f0-9]{16})?\.gcode", filename):
+            raise ValueError("Only a verified, stage-addressed local G-code may be selected")
+        return await asyncio.to_thread(
+            self._post_json_sync,
+            "/api/files/local/" + quote(filename, safe=""),
+            {"command": "select", "print": False},
         )
 
     async def start_local_file(self, filename: str) -> dict[str, Any]:

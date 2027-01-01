@@ -23,12 +23,14 @@ MAX_SOURCE_BYTES = 50 * 1024 * 1024
 MAX_SOURCE_LINES = 1_500_000
 MAX_SEGMENTS = 350_000
 MAX_CACHE_BYTES = 80 * 1024 * 1024
-CACHE_VERSION = "filament-v4-connected"
-COMMAND = re.compile(r"^\s*(?:N\d+\s*)?([GMT])\s*(\d+)", re.I)
+CACHE_VERSION = "filament-v8-marlin-modes"
+COMMAND = re.compile(r"^\s*(?:N\d+\s*)?([GMT])\s*(\d+)(?:\.(\d+))?", re.I)
 NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 PARAMETER = re.compile(r"([XYZEIFJR])\s*(" + NUMBER + r")", re.I)
-WIDTH = re.compile(r"^;\s*(?:line_width|extrusion_width)\s*=\s*(" + NUMBER + r")", re.I)
-COLORS = ("#9db5c6", "#618eac", "#dfb57e", "#cbd9e2")
+WIDTH = re.compile(
+    r"^;\s*(?:(?:line_width|extrusion_width)\s*=|width\s*:)\s*(" + NUMBER + r")", re.I
+)
+COLORS = ("#9db5c6", "#618eac", "#dfb57e", "#cbd9e2", "#f28a60", "#e8ce67", "#ab91df")
 
 
 class ModelPreviewError(ValueError):
@@ -40,11 +42,15 @@ def _feature(comment: str, current: int) -> int:
     if not value.startswith(("TYPE:", "FEATURE:")):
         return current
     if "SUPPORT" in value:
-        return 2
-    if "INFILL" in value or "FILL" in value:
-        return 1
+        return 5 if "INTERFACE" in value else 2
+    if "BRIDGE" in value:
+        return 4
+    if "OVERHANG" in value:
+        return 6
     if any(tag in value for tag in ("SKIN", "TOP", "BOTTOM", "SOLID")):
         return 3
+    if "INFILL" in value or "FILL" in value:
+        return 1
     return 0
 
 
@@ -84,11 +90,28 @@ def simplify_path(points, tolerance):
     return result
 
 
+def radius_center(start, end, radius, clockwise):
+    """Resolve an XY R arc; negative R selects the major arc."""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    chord = math.hypot(dx, dy)
+    if chord < 1e-9 or chord > 2 * abs(radius) + 1e-8:
+        return None
+    height = math.sqrt(max(0, radius * radius - chord * chord / 4))
+    sign = (-1 if clockwise else 1) * (1 if radius >= 0 else -1)
+    return (
+        (start[0] + end[0]) / 2 - sign * dy * height / chord,
+        (start[1] + end[1]) / 2 + sign * dx * height / chord,
+    )
+
+
 def reconstruct(stream: TextIO) -> dict[str, Any]:
     """Read G0/G1 extrusion, G90/G91, M82/M83, G92, and XY I/J arcs."""
     position = {axis: 0.0 for axis in "XYZE"}
     xyz_relative = False
     e_relative = False
+    arc_plane = 17
+    arc_center_relative = True
+    retraction_debt = 0.0
     units = 1.0
     kind = 0
     part_feature = False
@@ -104,6 +127,7 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
     path_kind = 0
     path_width = width
     layer_height = 0.2
+    explicit_layer_height = False
     last_layer_z = None
     path_source_count = 0
     max_error = 0.0
@@ -145,10 +169,13 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
             tag = comment.strip().upper()
             if tag.startswith(("TYPE:", "FEATURE:")):
                 flush_path()
-            height = re.match(r"^\s*layer_height\s*=\s*(" + NUMBER + r")", comment, re.I)
+            height = re.match(
+                r"^\s*(?:layer_height\s*=|HEIGHT\s*:)\s*(" + NUMBER + r")", comment, re.I
+            )
             if height and 0.03 <= float(height[1]) <= 1.2:
                 flush_path()
                 layer_height = float(height[1])
+                explicit_layer_height = True
             if tag.startswith(("TYPE:", "FEATURE:")):
                 # Explicit slicer feature evidence, never a spatial outlier heuristic.
                 part_feature = any(
@@ -176,8 +203,17 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
         if cmd is None:
             continue
         family, operation = cmd.group(1).upper(), int(cmd.group(2))
+        if cmd.group(3) is not None:
+            if family == "G" and operation in (90, 91) and cmd.group(3) == "1":
+                arc_center_relative = operation == 91
+            continue  # Other fractional commands are not linear positioning modes.
+        if family == "G" and operation in (17, 18, 19):
+            arc_plane = operation
+            continue
         if family == "G" and operation in (90, 91):
             xyz_relative = operation == 91
+            # Marlin clears any preceding M82/M83 override on G90/G91.
+            e_relative = xyz_relative
             continue
         if family == "M" and operation in (82, 83):
             e_relative = operation == 83
@@ -191,7 +227,11 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
             axis.upper(): float(value) * units
             for axis, value in PARAMETER.findall(code[cmd.end() :])
         }
-        if any(not math.isfinite(v) or abs(v) > 10000 for v in args.values()):
+        # Feed rates are mm/min and routinely exceed the coordinate bound
+        # (e.g. F12000 travel). Skipping such moves invents extrusion spans.
+        if any(
+            not math.isfinite(v) or (axis != "F" and abs(v) > 10000) for axis, v in args.items()
+        ):
             continue
         if operation == 92:
             flush_path()
@@ -208,14 +248,28 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
             position = old
             continue
         delta_e = args.get("E", 0.0) if e_relative else position["E"] - old["E"]
-        if delta_e <= 0.000001:
+        if delta_e < -0.000001:
+            retraction_debt += -delta_e
+        repaid = min(retraction_debt, max(0.0, delta_e))
+        retraction_debt -= repaid
+        if delta_e - repaid <= 0.000001:
             flush_path()
             continue
         start = (old["X"], old["Y"], old["Z"])
         end = (position["X"], position["Y"], position["Z"])
         points = [start]
-        if operation in (2, 3) and ("I" in args or "J" in args):
-            cx, cy = old["X"] + args.get("I", 0.0), old["Y"] + args.get("J", 0.0)
+        center = None
+        if operation in (2, 3) and arc_plane == 17:
+            if "I" in args or "J" in args:
+                center = (
+                    (old["X"] + args.get("I", 0.0), old["Y"] + args.get("J", 0.0))
+                    if arc_center_relative
+                    else (args.get("I", old["X"]), args.get("J", old["Y"]))
+                )
+            elif "R" in args:
+                center = radius_center(start, end, args["R"], operation == 2)
+        if center is not None:
+            cx, cy = center
             radius = math.hypot(old["X"] - cx, old["Y"] - cy)
             begin = math.atan2(old["Y"] - cy, old["X"] - cx)
             finish = math.atan2(end[1] - cy, end[0] - cx)
@@ -227,7 +281,9 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
             if abs(sweep) < 1e-8:
                 sweep = (2 * math.pi) * (1 if operation == 3 else -1)
             if radius > 0.00001:
-                steps = max(2, min(300, math.ceil(abs(sweep) * radius / 1.25)))
+                # Bound chord sagitta to 0.02 mm where the segment budget permits.
+                step_angle = 2 * math.acos(max(-1, min(1, 1 - 0.02 / radius)))
+                steps = max(2, min(300, math.ceil(abs(sweep) / max(step_angle, 1e-6))))
                 for n in range(1, steps):
                     fraction = n / steps
                     angle = begin + fraction * sweep
@@ -239,8 +295,22 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
                         )
                     )
         elif operation in (2, 3):
-            chord_arcs += 1  # R-arcs: only straight chord, disclosed in stats.
+            chord_arcs += 1  # Invalid or unsupported arc: disclose chord fallback.
         points.append(end)
+        if repaid > 0:
+            # A coordinated unretract may move while restoring filament. Only
+            # the remaining fraction deposits material; G92 does not erase debt.
+            lengths = [math.dist(a, b) for a, b in zip(points, points[1:], strict=False)]
+            skip = sum(lengths) * repaid / delta_e
+            while len(points) > 1 and skip >= lengths[0] and lengths[0] > 0:
+                skip -= lengths.pop(0)
+                points.pop(0)
+            if len(points) > 1 and lengths[0] > 0:
+                t = skip / lengths[0]
+                points[0] = tuple(
+                    points[0][i] + t * (points[1][i] - points[0][i]) for i in range(3)
+                )
+            flush_path()
         for a, b in zip(points, points[1:], strict=False):
             if not 0.00001 < math.dist(a, b) <= 5000:
                 continue
@@ -256,7 +326,7 @@ def reconstruct(stream: TextIO) -> dict[str, Any]:
             if not path:
                 if a[2] == b[2] and a[2] > 0:
                     inferred = a[2] - (last_layer_z or 0)
-                    if 0.03 <= inferred <= 1.2:
+                    if not explicit_layer_height and 0.03 <= inferred <= 1.2:
                         layer_height = inferred
                     last_layer_z = a[2]
                 path = [a]

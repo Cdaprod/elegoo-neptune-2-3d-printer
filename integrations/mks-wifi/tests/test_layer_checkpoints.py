@@ -74,7 +74,7 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
     octoprint.plugin = plugin_api
     permissions = types.ModuleType("octoprint.access.permissions")
     permissions.Permissions = types.SimpleNamespace(
-        MONITOR=types.SimpleNamespace(can=lambda: True),
+        STATUS=types.SimpleNamespace(can=lambda: True),
         ADMIN=types.SimpleNamespace(can=lambda: True),
     )
     events = types.ModuleType("octoprint.events")
@@ -104,6 +104,15 @@ def test_host_checkpoint_state_is_exact_file_scoped_and_consumed_once(monkeypatc
     spec.loader.exec_module(module)
     module.__plugin_load__()
     plugin = module.__plugin_implementation__
+    # OctoPrint 2 exposes STATUS, not MONITOR. The live read endpoint must
+    # enforce that permission even when parking remains uncommissioned.
+    assert plugin.on_api_get(None)["host_adapter"] is True
+    permissions.Permissions.STATUS.can = lambda: False
+    import pytest
+
+    with pytest.raises(ValueError, match="403"):
+        plugin.on_api_get(None)
+    permissions.Permissions.STATUS.can = lambda: True
     plugin._printer = types.SimpleNamespace(is_printing=lambda: False, is_paused=lambda: False)
     stage = "b" * 32
     filename = stage + "-" + "c" * 16 + ".gcode"
@@ -292,6 +301,7 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
     starts = []
     host = {
         "host_adapter": True,
+        "native_resume_interlock_implemented": True,
         "automatic_parking": True,
         "parking_commissioned": True,
         "motherboard_sd": False,
@@ -302,6 +312,21 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
             return {"current": {"state": "Operational", "port": "/dev/ttyUSB-printer"}}
         if endpoint == "/api/job":
             return {"state": "Operational"}
+        if endpoint == "/api/printerprofiles":
+            return {
+                "profiles": {
+                    "neptune": {
+                        "current": True,
+                        "volume": {
+                            "origin": "lowerleft",
+                            "formFactor": "rectangular",
+                            "width": 220,
+                            "depth": 220,
+                            "height": 250,
+                        },
+                    }
+                }
+            }
         if endpoint == "/api/files/local":
             return {"files": [{"name": name, "hash": digest} for name, digest in files.items()]}
         return {}
@@ -325,6 +350,7 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
     monkeypatch.setattr(module, "upload_local_gcode", upload)
     backend = SimpleNamespace(
         get=get,
+        read_local_file=lambda name: async_result(original if name == original_name else b""),
         inspection_status=lambda: async_result(host),
         inspection_command=inspection_command,
         start_local_file=lambda name: async_result(starts.append(name) or {"accepted": True}),
@@ -369,3 +395,31 @@ def test_inspection_start_arms_verified_host_copy_without_touching_source(tmp_pa
 
 async def async_result(value):
     return value
+
+
+def test_inspection_capability_requires_explicit_native_interlock():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from mks_wifi_bridge.layer_checkpoints import install
+
+    host = {
+        "host_adapter": True,
+        "automatic_parking": True,
+        "parking_commissioned": True,
+        "motherboard_sd": False,
+    }
+
+    class Backend:
+        async def get(self, _endpoint):
+            return host
+
+    app = FastAPI()
+    install(app, lambda: None, None, Backend())
+    with TestClient(app) as client:
+        path = "/api/fabrication/inspection/capabilities"
+        assert client.get(path).json()["scheduled_pause"] is False
+        host["native_resume_interlock_implemented"] = False
+        assert client.get(path).json()["scheduled_pause"] is False
+        host["native_resume_interlock_implemented"] = True
+        assert client.get(path).json()["scheduled_pause"] is True

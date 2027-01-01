@@ -41,39 +41,83 @@ def install(app, read_auth, write_auth, printer, preview_slots=None, archive=Non
 
     @app.get("/api/native-sd", dependencies=[Depends(read_auth)])
     async def directory():
+        # Polling this endpoint never sends commands to the printer.
         try:
             current = service()
-            entries = await current.listing()
-            if archive is not None:
-                await asyncio.to_thread(
-                    archive.observe_discovery,
-                    [
-                        {
-                            "name": entry["name"],
-                            "kind": "file",
-                            "size_bytes": entry.get("size"),
-                            "verified_sha256": entry.get("cached_sha256"),
-                            "identity_evidence": "verified_content_snapshot"
-                            if entry.get("cached_sha256")
-                            else None,
-                        }
-                        for entry in entries
-                    ],
-                )
-            return {
-                "status": "available",
-                "provider": "printer_sd",
-                "entries": entries,
-                "assets": list(current.assets.values()),
-            }
-        except Exception as exc:
+        except SdReadError as exc:
             return {
                 "status": "unavailable",
                 "provider": "printer_sd",
                 "entries": [],
-                "assets": list(storage.assets.values()) if storage else [],
-                "note": str(exc)[:200],
+                "assets": [],
+                "note": str(exc),
             }
+        return {
+            **current.cached_listing(),
+            "provider": "printer_sd",
+            "assets": list(current.assets.values()),
+        }
+
+    @app.post("/api/native-sd/refresh", dependencies=[Depends(write_auth)])
+    async def refresh_directory(request: Request):
+        # RSD directory reads use the existing serial owner. Require a deliberate
+        # operator request and fresh idle state; never refresh as a side effect of GET.
+        from .observatory import _origin_matches
+
+        origin = request.headers.get("origin")
+        if origin and not _origin_matches(request.headers.get("host", ""), origin):
+            raise HTTPException(403, "Request origin is not allowed")
+        try:
+            body = await request.json()
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid refresh confirmation") from exc
+        if body != {
+            "confirmation": "REFRESH NATIVE SD",
+            "attended": True,
+            "printer_idle_confirmed": True,
+        }:
+            raise HTTPException(422, "Explicit attended SD refresh confirmation required")
+        current = available()
+        async with printer.io_lock:
+            snapshot = printer.status_payload()
+            telemetry = snapshot.get("telemetry") or {}
+            if (
+                snapshot.get("stale")
+                or not snapshot.get("connection", {}).get("connected")
+                or snapshot.get("data_age_seconds") is None
+                or snapshot["data_age_seconds"] > 5
+                or telemetry.get("connection_transport") != "usb"
+                or (telemetry.get("printer_state") or {}).get("value") != "idle"
+            ):
+                raise HTTPException(409, "Fresh idle USB printer state required")
+            try:
+                entries = await current.listing()
+            except (SdReadError, OSError, TimeoutError) as exc:
+                current.directory_error = str(exc)[:200]
+                raise HTTPException(409, current.directory_error) from exc
+        if archive is not None:
+            await asyncio.to_thread(
+                archive.observe_discovery,
+                [
+                    {
+                        "name": entry["name"],
+                        "kind": "file",
+                        "size_bytes": entry.get("size"),
+                        "verified_sha256": entry.get("cached_sha256"),
+                        "identity_evidence": "verified_content_snapshot"
+                        if entry.get("cached_sha256")
+                        else None,
+                    }
+                    for entry in entries
+                ],
+                "printer_sd",
+                True,
+            )
+        return {
+            **current.cached_listing(),
+            "provider": "printer_sd",
+            "assets": list(current.assets.values()),
+        }
 
     @app.post("/api/native-sd/transfers", dependencies=[Depends(write_auth)])
     async def retrieve(request: Request):

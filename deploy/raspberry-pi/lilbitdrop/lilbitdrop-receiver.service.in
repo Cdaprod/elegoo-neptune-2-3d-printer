@@ -1,0 +1,19 @@
+[Unit]
+Description=LilBitDrop authenticated archive handoff
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 @REPO@/integrations/lilbitdrop/receiver.py --host 127.0.0.1 --root @HOME@/.local/share/neptune/incoming --token-file @HOME@/.config/lilbitdrop/receiver-token --ingestion-token-file @HOME@/.config/lilbitdrop/ingestion-token
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@HOME@/.local/share/neptune/incoming
+
+[Install]
+WantedBy=default.target

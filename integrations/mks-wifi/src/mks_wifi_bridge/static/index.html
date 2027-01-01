@@ -456,6 +456,22 @@
       footer { padding-top: 22px; }
     }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+    #nozzle-cleaning { margin: 12px 0; }
+    #nozzle-cleaning summary { cursor:pointer; font-weight:700; color:var(--cyan, #5ed7e9); }
+    #nozzle-cleaning .cleaning-points, #nozzle-cleaning .cleaning-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); gap:8px; margin:12px 0; }
+    #nozzle-cleaning .cleaning-points div, #nozzle-cleaning .cleaning-settings label { display:grid; gap:5px; }
+    #nozzle-cleaning input[type=number], #nozzle-cleaning select, #clean-confirm { max-width:180px; padding:7px; }
+    #nozzle-cleaning .preview-actions { margin:10px 0; }
+    #nozzle-cleaning button:disabled { opacity:.45; cursor:not-allowed; }
+    #jog-feed-keypad { box-sizing:border-box;width:min(420px,96vw);max-height:96vh;margin:auto;padding:8px;border:1px solid #456b83;border-radius:9px;background:#101d2d;color:#e3f4ff; }
+    #jog-feed-keypad::backdrop { background:#050709b8; }
+    #jog-feed-keypad header { display:flex;justify-content:space-between;align-items:center;gap:8px; }
+    #jog-feed-keypad output { display:block;text-align:center;font-size:26px;font-variant-numeric:tabular-nums; }
+    #jog-feed-keypad .keypad-grid { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:5px; }
+    #jog-feed-keypad button { min-height:44px;min-width:44px;padding:4px;background:#173047;border:1px solid #355a73;border-radius:6px;color:#e3f4ff;font-size:17px;touch-action:manipulation; }
+    #jog-feed-keypad button[data-key=apply] { grid-column:span 2;color:var(--cyan); }
+    #jog-feed-keypad button:disabled { opacity:.45; }
+    #cleaning-message { overflow-wrap:anywhere; }
   </style>
 </head>
 <body>
@@ -576,6 +592,90 @@
 
       <section class="view" id="view-motion" aria-label="Motion telemetry">
         <div class="view-heading"><div><h1>Motion Telemetry</h1><p>Firmware-reported coordinates, operator references, and planned G-code paths are shown as separate signals.</p></div><div class="range" role="group" aria-label="Motion chart time range"><button data-motion-range="5">5m</button><button data-motion-range="15" class="active">15m</button><button data-motion-range="60">1h</button></div></div>
+        <div class="motion-workspace-bar" aria-label="Motion workspace">
+          <span class="workspace-label"><span class="workspace-mark" aria-hidden="true">⌖</span><span><small>CONTROLS</small><strong>Motion workspace</strong></span></span>
+          <div class="workspace-tabs" role="group" aria-label="Workspace panel">
+            <button type="button" data-motion-panel="jog" aria-pressed="true">Jog controls</button>
+            <button type="button" data-motion-panel="telemetry" aria-pressed="false">Telemetry</button>
+            <button type="button" data-motion-panel="brush" aria-pressed="false">Brush setup</button>
+          </div>
+          <button type="button" class="workspace-settings" id="open-jog-settings" disabled>Jog settings</button>
+          <button type="button" class="workspace-limit" data-y-travel-limit>Configure Y limit</button>
+        </div>
+        <dialog id="motion-jog-settings-dialog" aria-labelledby="motion-jog-settings-title">
+          <header><h2 id="motion-jog-settings-title">Jog settings</h2><button class="btn" type="button" id="close-jog-settings">Done</button></header>
+          <div id="motion-jog-settings-content"></div>
+        </dialog>
+        <div class="motion-workspace-lane" id="motion-workspace-lane">
+        <details class="card" id="nozzle-cleaning"><summary>Nozzle Cleaning · brush calibration</summary>
+          <div class="service-limit-panel"><strong>Y motion limit</strong><button type="button" class="btn" data-y-travel-limit>Configure Y limit</button>
+            <small>This is the saved software limit, not the brush position. Verify firmware and clearance before extending it.</small></div>
+          <p>Capture firmware coordinates after manually positioning the nozzle. No action below homes or heats the printer.</p>
+          <p id="cleaning-identity">Open to load printer configuration.</p>
+          <p id="cleaning-message" role="status" aria-live="polite"></p>
+          <div class="brush-step-tabs" role="group" aria-label="Brush setup stages">
+            <button type="button" data-brush-step="capture" aria-pressed="true"><span>01</span> Capture points</button>
+            <button type="button" data-brush-step="settings" aria-pressed="false"><span>02</span> Settings &amp; save</button>
+            <button type="button" data-brush-step="review" aria-pressed="false"><span>03</span> Review &amp; test</button>
+          </div>
+          <div class="brush-workspace-grid">
+          <div class="brush-pane" data-brush-pane="capture">
+          <div class="brush-capture-head"><h3>Capture firmware waypoints</h3>
+            <div class="preview-actions"><button class="btn" type="button" data-clean="position">Read XYZ · M114</button>
+              <span id="cleaning-position">No position sample</span></div></div>
+          <div class="cleaning-points">
+            <div><button type="button" data-point="approach">Capture safe approach</button><span data-value="approach">Not captured</span></div>
+            <div><button type="button" data-point="start">Capture wipe start</button><span data-value="start">Not captured</span></div>
+            <div><button type="button" data-point="end">Capture wipe end</button><span data-value="end">Not captured</span></div>
+            <div><button type="button" data-point="exit">Capture safe exit</button><span data-value="exit">Not captured</span></div>
+          </div>
+          <details><summary>Establish modal reference if unavailable</summary>
+            <p>Changes only units and coordinate modes. Select the extrusion mode expected by your workflow.</p>
+            <label>Extrusion mode <select id="clean-extrusion-mode"><option value="M82">Absolute · M82</option><option value="M83">Relative · M83</option></select></label>
+            <label>Type SET MODES <input id="clean-mode-confirm" autocomplete="off"></label>
+            <button class="btn" type="button" data-clean="modes">Set G21 / G90 / extrusion mode</button>
+          </details>
+          <button class="brush-next" type="button" data-brush-next="settings">Next · Settings &amp; save ›</button>
+          </div>
+          <div class="brush-pane" data-brush-pane="settings">
+          <h3>Cleaning settings</h3>
+          <div class="cleaning-settings">
+            <label>Round trips <input id="clean-passes" type="number" min="1" max="5" value="2"></label>
+            <label>Wipe mm/s <input id="clean-wipe" type="number" min="1" max="10" value="5"></label>
+            <label>Travel mm/s <input id="clean-travel" type="number" min="1" max="30" value="15"></label>
+            <label>Required nozzle °C (optional) <input id="clean-temp" type="number" min="150" max="260" placeholder="None"></label>
+          </div>
+          <label><input id="clean-reference" type="checkbox"> I verified all axes are homed and these coordinates use the correct reference.</label>
+          <div class="preview-actions"><button class="btn" type="button" data-clean="save">Save calibration</button>
+            <button class="btn" type="button" data-clean="reload">Reload</button></div>
+          <button class="brush-next" type="button" data-brush-next="review">Next · Review &amp; test ›</button>
+          </div>
+          <div class="brush-pane" data-brush-pane="review">
+          <h3>Review &amp; authorize</h3>
+          <div class="brush-review-preview">
+          <label>Preview <select id="clean-mode"><option value="clearance">Above brush · reduced speed</option><option value="wipe">Brush contact</option></select></label>
+          <button class="btn" type="button" data-clean="preview">Review trajectory from last XYZ sample</button>
+          <svg id="clean-plot" viewBox="0 0 360 180" role="img" aria-label="Top view of planned XY trajectory" style="width:100%;max-width:460px;background:#0c1c2b"></svg>
+          <pre id="clean-gcode" style="white-space:pre-wrap;max-height:150px;overflow:auto">No trajectory reviewed.</pre>
+          </div>
+          <label><input id="clean-clear" type="checkbox"> I physically verified clearance for the entire displayed path.</label>
+          <label><input id="clean-idle" type="checkbox"> The printer is idle, with no SD print or other command source active.</label>
+          <label><input id="clean-observed" type="checkbox"> I physically observed the completed action and verified its result.</label>
+          <label>Type the selected action <input id="clean-confirm" autocomplete="off" placeholder="CLEARANCE TEST or WIPE"></label>
+          <div class="preview-actions"><button class="btn" type="button" data-clean="start">Start selected action</button>
+            <button class="btn" type="button" data-clean="cancel">Cancel after current move</button>
+            <button class="btn" type="button" data-clean="approve">Confirm clearance test</button>
+            <button class="btn" type="button" data-clean="qualify">Qualify observed wipe</button>
+            <button class="btn" type="button" data-clean="export">View qualified preflight</button></div>
+          </div>
+          </div>
+          <dialog id="clean-action-dialog" aria-labelledby="clean-action-title">
+            <h2 id="clean-action-title">Confirm cleaning action</h2>
+            <p id="clean-action-description"></p>
+            <div class="preview-actions"><button type="button" class="btn" id="clean-action-close">Go back</button>
+              <button type="button" class="btn" id="clean-action-approve">Authorize action</button></div>
+          </dialog>
+        </details>
         <article class="card motion-status" id="motion-status"><div id="motion-status-text">M114 polling and one-shot queries are disabled until separately authorized. No simulated values are shown.</div><div class="preview-actions" style="margin-top:10px"><button class="btn" id="motion-query-button" type="button" disabled>One-shot M114 query · disabled</button><span class="disabled-note" id="motion-query-note">Read-only position queries require explicit server opt-in and a fresh idle state.</span></div></article>
         <div class="grid motion-axis-grid" style="margin-top:12px">
           <article class="card motion-axis"><small id="motion-x-label">X · mm</small><strong id="motion-x">—</strong></article>
@@ -602,6 +702,7 @@
             <div class="note">Horizontal axis: time. Vertical axis: commanded or estimated feedrate in mm/min, starting at zero. Firmware state can indicate idle but provides no motor-speed feedback.</div>
           </article>
           <article class="card diag-card"><h2>Data quality</h2><div class="diag-list"><div class="diag-item"><span>Connection</span><strong id="motion-connection">Waiting</strong></div><div class="diag-item"><span>Latest sample age</span><strong id="motion-age">—</strong></div><div class="diag-item"><span>Query / poll latency</span><strong id="motion-latency">—</strong></div><div class="diag-item"><span>Source</span><strong id="motion-source">M114 · read-only</strong></div><div class="diag-item"><span>Position kind</span><strong id="motion-position-kind">Unavailable</strong></div><div class="diag-item"><span>Confidence</span><strong id="motion-confidence">Unavailable</strong></div></div><div class="note">M114 reports the firmware's planned position by default, not measured carriage position. G-code paths are planned, and M27-mapped positions are estimates; neither is physical measurement. Origin changes caused outside this dashboard, including G92 or touchscreen homing, may not be distinguishable from coordinates alone.</div></article>
+        </div>
         </div>
       </section>
 
@@ -690,6 +791,21 @@
     </main>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <dialog id="card-detail-dialog" aria-labelledby="card-detail-title"><header class="card-detail-header"><div><small>CONTROL DETAILS</small><h2 id="card-detail-title"></h2></div><button class="btn" type="button" id="card-detail-close">Close</button></header><div id="card-detail-content"></div></dialog>
+  <dialog id="jog-feed-keypad" aria-labelledby="jog-feed-title"><header><strong id="jog-feed-title">Jog feedrate · mm/min</strong><button type="button" data-key="cancel">Cancel</button></header><output id="jog-feed-draft" aria-live="polite"></output><div id="jog-feed-range" role="status"></div><div class="keypad-grid"></div></dialog>
+  <dialog id="travel-limit-dialog" aria-labelledby="travel-limit-title"><form id="travel-limit-form">
+    <div class="travel-limit-explanation"><h2 id="travel-limit-title">Y service travel limit</h2>
+      <p>The motion limit is separate from the print area. Default: 220 mm. Factory reference: 235 mm. Verify firmware and physical clearance before extending it.</p>
+      <details><summary>How the limit works</summary><p>Jog requests stop at the configured software limit. Saving does not move the printer or change firmware endstops. The configurable ceiling is not a verified travel limit.</p></details>
+    </div>
+    <div class="travel-limit-fields"><label>Maximum Y for motion <select id="travel-limit-value"></select></label>
+      <label class="travel-override-option"><input type="checkbox" id="travel-extended-override"> <span id="travel-override-label">Enable service override above 240 mm (up to 260 mm).</span></label>
+      <div id="travel-limit-checks"><label><input type="checkbox" id="travel-firmware-verified"> I verified the installed firmware permits this Y limit.</label>
+      <label><input type="checkbox" id="travel-clearance-verified"> I verified unobstructed physical travel, including the brush and clips.</label></div>
+      <p id="travel-limit-status" role="status"></p>
+    </div>
+    <div class="dialog-actions"><button class="btn" type="button" id="travel-limit-cancel">Cancel</button><button class="btn primary" type="submit" id="travel-limit-save">Save limit only</button></div>
+  </form></dialog>
   <dialog id="auth-dialog"><form id="auth-form"><h2>Local access token</h2><p>This dashboard is in LAN mode. Enter the token configured on the Mac to open a temporary local session.</p><label for="auth-token">Access token</label><input id="auth-token" type="password" autocomplete="current-password" required><p id="auth-feedback" role="alert" aria-live="polite"></p><div class="dialog-actions"><button class="btn" type="submit">Connect dashboard</button></div></form></dialog>
   <dialog id="operation-instructions"><h2 id="operation-instructions-title"></h2><div id="operation-instructions-content"></div><form method="dialog" class="dialog-actions"><button class="btn">Close instructions</button></form></dialog>
   <dialog id="macro-dialog"><form id="macro-form"><h2 id="macro-dialog-title">Review operation</h2><p id="macro-dialog-description"></p><div id="macro-parameters" class="preview-form"></div><div class="dialog-actions"><button class="btn" type="button" id="cancel-macro">Cancel</button><button class="btn" type="submit">Review exact commands</button></div></form></dialog>
@@ -699,6 +815,9 @@
   <script>
     (() => {
       const $ = (id) => document.getElementById(id);
+      import("/static/nozzle_cleaning.js").catch(() => {
+        $("cleaning-message").textContent = "Nozzle cleaning controls could not be loaded.";
+      });
       let catalogLoading = null;
       const state = { terminal: null, terminalPaused: false, terminalFilter: "all", terminalUpdated: null, snapshot: null, history: [], motion: null, selectedTime: null, diagnostics: null, sd: null, sdUpload: null, selectedSdFile: null, selectedUploadFile: null, catalog: null, pendingMacro: null, pendingCommissioning: false, pendingOriginCard: null, lastPreview: null, operationResults: {}, reopenPreviewAfterArm: false, operatorModeArmed: false, activeOperationId: null, range: 15, feedRange: 5, feedPanMs: 0, feedScrubMs: null, feedDemo: false, feedDemoData: null, feedSession: null, socket: null, retry: 1000, fallback: null, toastTimer: null, printHistory: null, octoprintCapabilities: null };
       let twinModulePromise = null;
@@ -845,13 +964,14 @@
         } finally { if (button) button.disabled = false; }
       });
       document.querySelectorAll(".nav button[data-view]").forEach((button) => button.addEventListener("click", () => {
+        document.getElementById('view-motion').classList.remove('cleaning-focus');
         document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b === button));
         document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${button.dataset.view}`));
         if (button.dataset.view === "diagnostics") loadDiagnostics();
         if (button.dataset.view === "history") loadPrintHistory();
         if (button.dataset.view === "console") loadCommandAudit();
         if (button.dataset.view === "machine") { loadCatalog(); loadOctoprintCapabilities(); }
-        if (button.dataset.view === "motion") loadMotion();
+        if (button.dataset.view === "motion") { setMotionWorkspace('jog'); loadMotion(); loadCatalog(); }
         if (button.dataset.view === "sdcard") loadSdCard();
         if (button.dataset.view === "digital-twin") loadDigitalTwin();
         if (button.dataset.view === "overview") maybeLoadTwinPreview();
@@ -862,8 +982,37 @@
         }
       }));
       const presentation = new URLSearchParams(location.search);
+      function setMotionWorkspace(panel, notify=false) {
+        const brush=panel==='brush', view=$('view-motion');
+        view.dataset.motionPanel=panel;
+        view.classList.toggle('cleaning-focus',brush);
+        document.querySelectorAll('[data-motion-panel]').forEach(button=>
+          button.setAttribute('aria-pressed',String(button.dataset.motionPanel===panel)));
+        if(brush)$('nozzle-cleaning').open=true;
+        else $('motion-workspace-lane').scrollLeft=0;
+        refreshTravelLimit();
+        if(notify&&parent!==window)parent.postMessage({type:'neptune:operations-view',view:'motion',
+          ...(brush?{panel:'nozzle-cleaning'}:{})},location.origin);
+      }
+      function setBrushStep(step) {
+        const view=$('view-motion');
+        view.dataset.brushStep=step;
+        document.querySelectorAll('[data-brush-step]').forEach(button=>
+          button.setAttribute('aria-pressed',String(button.dataset.brushStep===step)));
+        $('nozzle-cleaning').scrollTop=0;
+      }
       if(presentation.get("presentation")==="hmi-operations") {
         document.body.classList.add("hmi-operations");
+        document.querySelectorAll('[data-motion-panel]').forEach(button=>button.addEventListener('click',()=>
+          setMotionWorkspace(button.dataset.motionPanel,true)));
+        document.querySelectorAll('[data-brush-step],[data-brush-next]').forEach(button=>button.addEventListener('click',()=>
+          setBrushStep(button.dataset.brushStep||button.dataset.brushNext)));
+        setBrushStep('capture');
+        $('open-jog-settings').onclick=()=>$('motion-jog-settings-dialog').showModal();
+        $('close-jog-settings').onclick=()=>$('motion-jog-settings-dialog').close();
+        $('nozzle-cleaning').querySelector('summary').addEventListener('click',event=>{
+          if($('view-motion').classList.contains('cleaning-focus'))event.preventDefault();
+        });
         if(parent!==window){
           document.body.classList.add('embedded-operations');
           window.addEventListener('message',event=>{
@@ -871,6 +1020,10 @@
             if(['machine','motion','history','sdcard','console'].includes(event.data.view)){
               document.querySelector('.nav button[data-view="'+event.data.view+'"]').click();
               if(event.data.view==='machine'&&['control','macros','calibration'].includes(event.data.panel))document.querySelector('[data-machine-panel="'+event.data.panel+'"]').click();
+              if(event.data.view==='motion'&&event.data.panel==='nozzle-cleaning'){
+                setMotionWorkspace('brush');
+                parent.postMessage({type:'neptune:operations-view',view:'motion',panel:'nozzle-cleaning'},location.origin);
+              }
             }
           });
         }
@@ -1021,11 +1174,14 @@
         } catch (error) { showToast(error.message); }
       });
       async function runFixedAction(macro,parameters,originCard=null,commissioning=false){
-        const button=originCard?.querySelector('button');if(button)button.disabled=true;
+        const button=originCard?.querySelector('.operation-primary, .axis-direction')||originCard?.querySelector('.btn');if(button)button.disabled=true;
         try{
           const operation=await api('/api/control/execute',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({macro_id:macro.id,parameters,confirmation:macro.name,mode:commissioning?'commissioning':'operator'})});
           state.activeOperationId=operation.id;operation._originCard=originCard;
+          if(operation.soft_stop){const stop=operation.soft_stop;showToast(stop.effective_delta_mm===0
+            ? `${stop.axis.toUpperCase()} already at software limit ${stop.boundary_mm} mm; no move sent.`
+            : `${stop.axis.toUpperCase()} jog shortened to ${Math.abs(stop.effective_delta_mm)} mm at software limit ${stop.boundary_mm} mm.`);}
           renderOperation(operation);pollOperation(operation.id);
         }catch(error){showToast(error.message);}finally{if(button)button.disabled=false;}
       }
@@ -1045,14 +1201,14 @@
         const manualWorkflow = macro.id === "filament_change_guided";
         $("execute-title").textContent = `${macro.name} · final check`;
         $("execute-description").textContent = `${commissioning ? "Optional supervised verification" : "Guarded operation"} · ${commands.length} fixed command(s). One confirmation sends this sequence; responses and telemetry are retained in Console action history.`;
-        $("execute-commands").textContent = commands.length ? commands.join("\n") : "No printer command. This is an operator-guided workflow.";
+        $("execute-commands").textContent = commands.length ? commands.join("\n") : preview.soft_stop ? "Already at software limit; no movement will be sent." : "No printer command. This is an operator-guided workflow.";
         const reviewItems = [...(preview.workflow || []), ...(preview.requirements || [])];
         $("execute-requirements").hidden=!commissioning;
         $("execute-requirements").innerHTML = reviewItems.map((item) => `<li>${esc(item)}</li>`).join("");
         const ready = Boolean(preview.execution_enabled && state.snapshot && !state.snapshot.stale && state.snapshot.connection?.connected && operationStateMatches(macro));
         const armed = Boolean(state.operatorModeArmed);
         $("execute-readiness").textContent = ready
-          ? "Ready to run."
+          ? (preview.soft_stop ? "Jog shortened to the software limit." : "Ready to run.")
           : preview.execution_notice || preview.readiness?.reason || (armed ? "Waiting for fresh telemetry or the printer state required by this action." : "Unlock controls first; this preview has not sent anything.");
         $("confirm-execute").disabled = !ready;
         $("confirm-execute").textContent = ready ? (manualWorkflow ? "Open guided steps" : "Run action") : "Not ready to run";
@@ -1071,7 +1227,7 @@
         state.operationResults[operation.macro_id] = operation;
         const card = [...document.querySelectorAll(".operation-card[data-macro-id]")].find((item) => item.dataset.macroId === operation.macro_id);
         const status=card?.querySelector('.operation-head .tag');
-        if(status){status.textContent=({queued:'Queued',running:'Sending',transport_acknowledged:'Accepted',failed:'Failed',outcome_unknown:'Unknown',cancelled_before_next_command:'Cancelled'}[operation.state]||operation.state);status.title=operation.error||'Transport acceptance does not establish physical completion';}
+        if(status){status.textContent=({queued:'Queued',running:'Sending',transport_acknowledged:'Accepted',soft_stop:'At soft stop',failed:'Failed',outcome_unknown:'Unknown',cancelled_before_next_command:'Cancelled'}[operation.state]||operation.state);status.title=operation.error||'Transport acceptance does not establish physical completion';}
         if(status){status.setAttribute('aria-label',status.textContent);status.dataset.state=operation.state;}
         const history=$('operation-history');if(!history||!operation.id)return;
         let host=document.getElementById('operation-log-'+operation.id);
@@ -1091,7 +1247,7 @@
           : "Command details available below";
         const commandText = commands.map(esc).join("\n");
         const results = commandResults.map((result) => `<div><strong>${esc(result.command)}</strong> · ${esc(result.state.replaceAll("_", " "))}${result.acknowledgment ? ` · ${esc(result.acknowledgment)}` : ""}${result.error ? ` · ${esc(result.error)}` : ""}</div>`).join("");
-        const evidence = operation.physical_completion_confirmed
+        const evidence = operation.state === "soft_stop" ? "Already at software limit; no command sent" : operation.physical_completion_confirmed
           ? "Physical result observed"
           : operation.state === "transport_acknowledged"
             ? (commandResults.some(r=>r.acknowledgment_source==='octoprint_queue')
@@ -1125,7 +1281,7 @@
           renderOperation(operation);
           if (["queued", "running"].includes(operation.state)) {
             setTimeout(() => pollOperation(operationId), 1000);
-          } else if (!operation.telemetry_after && (state.operationPollCount || 0) < 12) {
+          } else if (operation.state !== "soft_stop" && !operation.telemetry_after && (state.operationPollCount || 0) < 12) {
             state.operationPollCount = (state.operationPollCount || 0) + 1;
             setTimeout(() => pollOperation(operationId), 1000);
           } else {
@@ -1602,6 +1758,108 @@
         const id = 'operation-gradient-' + (++operationGlyphSequence);
         return `<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><defs><linearGradient id="${id}" x1="95%" y1="0%" x2="10%" y2="95%"><stop offset="0" stop-color="#75dcff" stop-opacity=".95"/><stop offset=".45" stop-color="#4bb5df" stop-opacity=".62"/><stop offset="1" stop-color="#22637d" stop-opacity="0"/></linearGradient></defs><path d="${paths[kind]}" fill="none" stroke="url(#${id})" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
       }
+      // Preferences are UI values only; they never dispatch a machine action.
+      function paintTravelLimit(data){
+        document.querySelectorAll('[data-y-travel-limit]').forEach(button=>{
+          button.textContent=`Y limit · ${data.y_max_mm} mm`;
+          button.title='Review the configured Y motion limit';
+        });
+      }
+      async function refreshTravelLimit(){
+        try{paintTravelLimit(await api('/api/control/travel-limits'));}
+        catch{document.querySelectorAll('[data-y-travel-limit]').forEach(button=>{button.textContent='Configure Y limit';});}
+      }
+      async function openTravelLimit(){
+        try{
+          const data=await api('/api/control/travel-limits');
+          paintTravelLimit(data);
+          const select=$('travel-limit-value'),override=$('travel-extended-override');
+          const standard=data.standard_service_ceiling_y_mm??240;
+          $('travel-override-label').textContent=`Enable service override above ${standard} mm (up to ${data.configurable_ceiling_y_mm} mm).`;
+          override.checked=data.y_max_mm>standard;
+          const fillOptions=value=>{
+            select.replaceChildren();
+            const ceiling=override.checked?data.configurable_ceiling_y_mm:standard;
+            for(let n=data.print_y_max_mm;n<=ceiling;n++){
+              const label=n===data.print_y_max_mm?`${n} mm · default`:n===data.factory_reference_y_max_mm?`${n} mm · factory reference`:n>standard?`${n} mm · service override`:`${n} mm`;
+              select.add(new Option(label,String(n)));
+            }
+            if(value<=ceiling&&![...select.options].some(o=>Number(o.value)===value))select.add(new Option(String(value),String(value)));
+            select.value=String(Math.min(value,ceiling));
+          };
+          fillOptions(data.y_max_mm);
+          $('travel-firmware-verified').checked=false;$('travel-clearance-verified').checked=false;
+          $('travel-limit-status').textContent=data.configurable?'Saving changes the motion bound only; it sends no printer commands.':'Printer ID and machine revision must be configured first.';
+          const update=()=>{const extended=Number(select.value)>data.print_y_max_mm;
+            $('travel-limit-checks').hidden=!extended;
+            $('travel-limit-save').disabled=!data.configurable||(extended&&(!$('travel-firmware-verified').checked||!$('travel-clearance-verified').checked));};
+          const resetChecks=()=>{$('travel-firmware-verified').checked=false;$('travel-clearance-verified').checked=false;};
+          select.onchange=()=>{resetChecks();update();};
+          override.onchange=()=>{const value=Number(select.value);resetChecks();fillOptions(value);update();};
+          for(const el of [$('travel-firmware-verified'),$('travel-clearance-verified')])el.onchange=update;
+          update();$('travel-limit-dialog').showModal();
+        }catch(error){showToast(error.message);}
+      }
+      document.querySelectorAll('[data-y-travel-limit]').forEach(button=>button.onclick=openTravelLimit);
+      $('nozzle-cleaning').addEventListener('toggle',()=>{if($('nozzle-cleaning').open)refreshTravelLimit();});
+      $('travel-limit-cancel').onclick=()=>$('travel-limit-dialog').close();
+      $('travel-limit-form').onsubmit=async event=>{
+        event.preventDefault();try{
+          const result=await api('/api/control/travel-limits',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+            y_max_mm:Number($('travel-limit-value').value),firmware_limit_verified:$('travel-firmware-verified').checked,
+            clearance_verified:$('travel-clearance-verified').checked,
+            extended_override_confirmed:$('travel-extended-override').checked})});
+          paintTravelLimit(result);$('travel-limit-dialog').close();showToast(`Y motion limit saved: ${result.y_max_mm} mm. No movement sent.`);
+        }catch(error){$('travel-limit-status').textContent=error.message;}
+      };
+      const jogPreferences = (()=>{
+        try { const saved=JSON.parse(localStorage.getItem('neptune-jog-settings')||'{}');
+          return {distance:Number.isFinite(saved.distance)&&saved.distance>0?saved.distance:1,
+            feed:Number.isSafeInteger(saved.feed)&&saved.feed>=60?saved.feed:120};
+        } catch { return {distance:1,feed:120}; }
+      })();
+      const jogBusyAxes=new Set();
+      function updateJogSettings() {
+        try { localStorage.setItem('neptune-jog-settings',JSON.stringify(jogPreferences)); } catch {}
+        document.querySelectorAll('[data-jog-distance]').forEach(el=>{el.value=String(jogPreferences.distance);});
+        document.querySelectorAll('[data-jog-feed]').forEach(el=>{el.textContent=String(jogPreferences.feed)+' mm/min · edit';});
+        document.querySelectorAll('[data-jog-axis]').forEach(el=>{
+          const steps=JSON.parse(el.dataset.jogSteps);
+          const allowed=steps.includes(jogPreferences.distance)&&jogPreferences.feed>=Number(el.dataset.jogMin)&&jogPreferences.feed<=Number(el.dataset.jogMax);
+          el.disabled=el.dataset.jogUnavailable==='true'||jogBusyAxes.has(el.dataset.jogAxis)||!allowed;
+          el.title=allowed?'':'Select a step and feed within this axis limit.';
+        });
+        document.querySelectorAll('[data-jog-z-note]').forEach(el=>{el.hidden=jogPreferences.distance<=10&&jogPreferences.feed<=120;});
+      }
+      let jogPadModule, jogPadDraft='', jogPadFresh=true, jogPadMin=60, jogPadMax=1200;
+      async function openJogFeedPad(min,max) {
+        try { jogPadModule ||= await import('/static/number_keypad.js'); }
+        catch { showToast('Number keypad could not be loaded.');return; }
+        const dialog=$('jog-feed-keypad');
+        if(!dialog.dataset.bound) {
+          jogPadModule.fillIntegerKeys(dialog.querySelector('.keypad-grid'));
+          dialog.addEventListener('click',event=>{
+            const key=event.target.closest('button[data-key]')?.dataset.key;if(!key)return;
+            if(key==='cancel'){dialog.close();return;}
+            if(key==='apply'){
+              const value=Number(jogPadDraft);
+              if(!Number.isSafeInteger(value)||value<jogPadMin||value>jogPadMax)return;
+              jogPreferences.feed=value;updateJogSettings();dialog.close();return;
+            }
+            ({draft:jogPadDraft,fresh:jogPadFresh}=jogPadModule.editIntegerDraft(jogPadDraft,jogPadFresh,key,jogPadMin,jogPadMax));
+            paintJogFeedPad();
+          });
+          dialog.dataset.bound='true';
+        }
+        jogPadMin=min;jogPadMax=max;jogPadDraft=String(jogPreferences.feed);jogPadFresh=true;
+        paintJogFeedPad();if(!dialog.open)dialog.showModal();
+      }
+      function paintJogFeedPad() {
+        $('jog-feed-draft').textContent=jogPadDraft||'—';
+        $('jog-feed-range').textContent=`XY range ${jogPadMin}–${jogPadMax} mm/min · Z maximum 120`;
+        const n=Number(jogPadDraft);
+        $('jog-feed-keypad').querySelector('[data-key=apply]').disabled=!Number.isSafeInteger(n)||n<jogPadMin||n>jogPadMax;
+      }
       function renderOperationCollection(items, target) {
         if (!document.body.classList.contains('hmi-operations')) { items.forEach(item=>renderOperationCard(item,target)); return; }
         const grouped = new Set();
@@ -1612,24 +1870,40 @@
         const jogs = items.filter(item=>/^jog_[xyz]_(positive|negative)$/.test(item.id));
         if (jogs.length) {
           const settings=document.createElement('article');settings.className='card jog-settings';
-          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<input data-jog-feed type="number"></label><p>Each direction is a separate action. Runtime bounds and home references remain required.</p>';
-          const options=jogs.map(m=>m.parameters.find(p=>p.name==='distance_mm').options.map(Number).map(Math.abs));
+          settings.innerHTML='<h3>Manual positioning</h3><label>Increment (mm)<select data-jog-distance></select></label><label>Feedrate (mm/min)<button class="btn" type="button" data-jog-feed></button></label><button class="btn" type="button" data-y-travel-limit>Configure Y limit</button><button class="btn" type="button" data-jog-details>Jog settings details</button><p data-jog-z-note hidden>Z needs ≤10 mm and ≤120 mm/min.</p>';
+          const xy=jogs.filter(m=>/^jog_[xy]_/.test(m.id));
+          const options=xy.map(m=>m.parameters.find(p=>p.name==='distance_mm').options.map(Number).map(Math.abs));
           const distances=options[0].filter(value=>options.every(list=>list.includes(value)));
-          const distance=settings.querySelector('[data-jog-distance]');for(const value of distances){const option=new Option(String(value),String(value));distance.add(option);}distance.value=distances.includes(1)?'1':String(distances[0]);
-          const feed=settings.querySelector('[data-jog-feed]');const limits=jogs.map(m=>m.parameters.find(p=>p.name==='feed_mm_min'));
-          feed.min=Math.max(...limits.map(p=>p.minimum));feed.max=Math.min(...limits.map(p=>p.maximum));feed.value=feed.max;feed.step='1';
+          const distance=settings.querySelector('[data-jog-distance]');for(const value of distances)distance.add(new Option(String(value),String(value)));
+          const feed=settings.querySelector('[data-jog-feed]');const limits=xy.map(m=>m.parameters.find(p=>p.name==='feed_mm_min'));
+          const min=Math.max(...limits.map(p=>p.minimum)),max=Math.min(...limits.map(p=>p.maximum));
+          if(!distances.includes(jogPreferences.distance))jogPreferences.distance=distances.includes(1)?1:distances[0];
+          if(jogPreferences.feed<min||jogPreferences.feed>max)jogPreferences.feed=Math.max(min,Math.min(max,120));
+          distance.onchange=()=>{jogPreferences.distance=Number(distance.value);updateJogSettings();};
+          feed.onclick=()=>openJogFeedPad(min,max);
+          settings.querySelector('[data-y-travel-limit]').onclick=openTravelLimit;
+          settings.querySelector('[data-jog-details]').onclick=()=>showInformationSheet('Jog settings',[
+            'The increment and feedrate are retained between jogs. Each direction is a separate action and requires a valid home reference.',
+            'Z accepts at most 10 mm and 120 mm/min. Y travel is configured from the Y axis card. A jog is shortened at the configured software limit.'
+          ]);
           for(const axis of ['x','y','z']) {
             const pair=['negative','positive'].map(direction=>items.find(m=>m.id===`jog_${axis}_${direction}`));if(pair.some(m=>!m))continue;
             const card=document.createElement('article');card.className='card operation-card axis-controller';card.dataset.axis=axis;
-            card.innerHTML=`<div class="operation-head"><strong>${axis.toUpperCase()} AXIS</strong><span title="Position not measured">Position —</span></div><div class="axis-art">${operationGlyph('jog_'+axis)}</div><h3>Jog ${axis.toUpperCase()}</h3><div class="axis-directions"></div><div class="axis-previews"></div>`;
+            card.innerHTML=`<div class="operation-head"><strong>${axis.toUpperCase()} AXIS</strong>${axis==='y'?'<button type="button" class="btn axis-limit-button" data-y-travel-limit>Configure Y limit</button>':'<span title="Position not measured">Position —</span>'}</div><div class="axis-art">${operationGlyph('jog_'+axis)}</div><h3>Jog ${axis.toUpperCase()}</h3><div class="axis-directions"></div><div class="axis-previews"></div>`;
+            if(axis==='y')card.querySelector('[data-y-travel-limit]').onclick=openTravelLimit;
             for(const [index,macro] of pair.entries()){
               grouped.add(macro.id);const button=document.createElement('button');button.type='button';button.className='btn axis-direction';button.dataset.macroId=macro.id;button.textContent=axis.toUpperCase()+(index?' +':' −');button.disabled=macro.compatibility==='unknown';
-              button.onclick=async()=>{if(!feed.reportValidity())return;const selected=Number(distance.value)*(index?1:-1);const directions=card.querySelectorAll('.axis-direction');directions.forEach(b=>b.disabled=true);try{await runFixedAction(macro,{distance_mm:String(selected),feed_mm_min:Number(feed.value)},card);}finally{directions.forEach((b,i)=>b.disabled=pair[i].compatibility==='unknown');}};card.querySelector('.axis-directions').append(button);
-              const preview=document.createElement('button');preview.type='button';preview.className='btn axis-preview';preview.textContent='Preview '+axis.toUpperCase()+(index?'+':'−');preview.onclick=()=>openMacroDialog(macro,false,card,true);card.querySelector('.axis-previews').append(preview);
+              const feedLimit=macro.parameters.find(p=>p.name==='feed_mm_min');
+              const tagJog=el=>{el.dataset.jogAxis=axis;el.dataset.jogSteps=JSON.stringify(macro.parameters.find(p=>p.name==='distance_mm').options.map(Number).map(Math.abs));el.dataset.jogMin=feedLimit.minimum;el.dataset.jogMax=feedLimit.maximum;el.dataset.jogUnavailable=String(macro.compatibility==='unknown');};
+              tagJog(button);
+              button.onclick=async()=>{const selected=jogPreferences.distance*(index?1:-1);jogBusyAxes.add(axis);updateJogSettings();try{await runFixedAction(macro,{distance_mm:String(selected),feed_mm_min:jogPreferences.feed},card);}finally{jogBusyAxes.delete(axis);updateJogSettings();}};card.querySelector('.axis-directions').append(button);
+              const preview=document.createElement('button');preview.type='button';preview.className='btn axis-preview';preview.textContent='Preview '+axis.toUpperCase()+(index?'+':'−');tagJog(preview);
+              preview.onclick=async()=>{await openMacroDialog(macro,false,card,true);if($('macro-dialog').open){$('parameter-distance_mm').value=String(jogPreferences.distance*(index?1:-1));$('parameter-feed_mm_min').value=String(jogPreferences.feed);}};card.querySelector('.axis-previews').append(preview);
             }
             target.append(card);
           }
-          target.append(settings);
+          $('motion-jog-settings-content').replaceChildren(settings);
+          $('open-jog-settings').disabled=false;updateJogSettings();refreshTravelLimit();
         }
         const paired=[['Filament transport','filament_load','filament_unload'],['Part cooling','set_fan_speed','fan_off'],['Temperature targets','set_nozzle_temperature','set_bed_temperature']];
         for(const [label,...ids] of paired){const members=ids.map(id=>items.find(m=>m.id===id));if(members.some(m=>!m))continue;
@@ -1659,6 +1933,30 @@
         target.addEventListener('scroll',()=>target.style.setProperty('--scroll-progress',`${100*(target.scrollLeft+target.clientWidth)/target.scrollWidth}%`),{passive:true});
       }
       // Shared appliance tile; desktop cards and execution handlers stay intact.
+      function showInformationSheet(label, paragraphs){
+        $('card-detail-title').textContent=label;
+        const content=$('card-detail-content');content.replaceChildren();
+        for(const text of paragraphs){const p=document.createElement('p');p.textContent=text;content.append(p);}
+        $('card-detail-dialog').showModal();
+      }
+      function showCardDetails(card, label) {
+        const content=$('card-detail-content');content.replaceChildren();
+        $('card-detail-title').textContent=label;
+        const add=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;content.append(el);};
+        const description=card.querySelector(':scope > p:not(.disabled-note)');
+        if(description)add('p',description.textContent);
+        const status=card.querySelector('.operation-head .tag');
+        if(status)add('p','Status: '+(status.title||status.textContent));
+        const note=card.querySelector(':scope > .disabled-note');
+        if(note)add('p',note.textContent);
+        const steps=card.querySelector('.operation-steps');
+        if(steps){
+          const copy=steps.cloneNode(true);copy.open=true;
+          content.append(copy);
+        }
+        $('card-detail-dialog').showModal();
+      }
+      $('card-detail-close').onclick=()=>$('card-detail-dialog').close();
       function applyOperationTile(card, label, icon, category) {
         if (!document.body.classList.contains('hmi-operations')) return;
         card.classList.add('action-tile');
@@ -1684,6 +1982,9 @@
         }
         const status = head.querySelector('.tag');
         if (status) { status.classList.add('operation-state-dot'); status.dataset.state = card.dataset.readiness || 'available'; status.title = status.textContent; status.setAttribute('aria-label', status.textContent); }
+        const details=document.createElement('button');details.type='button';details.className='card-detail-button';
+        details.textContent='Details';details.setAttribute('aria-label',`Details for ${label}`);
+        details.onclick=()=>showCardDetails(card,label);head.append(details);
         const secondary = card.querySelector('.operation-preview');
         if (secondary) secondary.classList.add('operation-secondary');
       }
@@ -1740,7 +2041,7 @@
           renderOperationCollection(controls, $("control-cards"));
           if (document.body.classList.contains('hmi-operations')) {
             const positioning=document.createElement('div');positioning.id='motion-jog-controls';positioning.className='catalog-grid';
-            $('view-motion').prepend(positioning);
+            $('motion-workspace-lane').prepend(positioning);
             renderOperationCollection(controls.filter(item=>/^jog_[xyz]_/.test(item.id)),positioning);
           }
           renderOperationCollection(macros, $("macro-cards"));

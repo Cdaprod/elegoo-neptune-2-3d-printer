@@ -23,6 +23,11 @@ RUN set -eux; \
 
 COPY 90-install-octoprint-plugins /etc/cont-init.d/90-install-octoprint-plugins
 RUN chmod 755 /etc/cont-init.d/90-install-octoprint-plugins
+COPY compat_filamentmanager.py /opt/neptune-plugins/compat_filamentmanager.py
+RUN python3 -m pip wheel --wheel-dir /opt/octoprint-plugin-wheels 'SQLAlchemy==1.4.54' && \
+    python3 /opt/neptune-plugins/compat_filamentmanager.py --wheelhouse /opt/octoprint-plugin-wheels
+COPY 90-z-compat-filamentmanager /etc/cont-init.d/90-z-compat-filamentmanager
+RUN chmod 755 /etc/cont-init.d/90-z-compat-filamentmanager
 
 # Image-bundled source copied into persistent OctoPrint plugin directory at startup.
 COPY neptune_terminal.py /opt/neptune-plugins/neptune_terminal.py
@@ -31,3 +36,9 @@ COPY neptune_layer_inspection.py /opt/neptune-plugins/neptune_layer_inspection.p
 
 COPY 91-configure-mks-remote /etc/cont-init.d/91-configure-mks-remote
 RUN chmod 755 /etc/cont-init.d/91-configure-mks-remote
+
+COPY 92-configure-serial-log /etc/cont-init.d/92-configure-serial-log
+RUN chmod 755 /etc/cont-init.d/92-configure-serial-log
+
+COPY 89-install-neptune-plugins /etc/cont-init.d/89-install-neptune-plugins
+RUN chmod 755 /etc/cont-init.d/89-install-neptune-plugins

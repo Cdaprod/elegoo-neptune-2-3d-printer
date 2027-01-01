@@ -8,25 +8,78 @@
  async function api(path,options={}) {
    const res=await fetch(path,{credentials:"same-origin",...options,headers:{"Accept":"application/json",...(options.headers||{})}});
    if(res.status===401){$("login").classList.add("visible");state.login=true;throw new Error("Authentication required");}
-   if(!res.ok){let body=await res.json().catch(()=>({}));throw new Error(body.detail||"Request failed: "+res.status);}
+   if(!res.ok){let body=await res.json().catch(()=>({}));const error=new Error(body.detail||"Request failed: "+res.status);error.status=res.status;throw error;}
    return res.json();
  }
+ const loadedRevision=document.querySelector('meta[name="display-revision"]')?.content;
+ if(loadedRevision){
+  const reload=document.createElement('button');
+  reload.id='display-update';reload.type='button';reload.hidden=true;
+  reload.textContent='Display update · Reload';
+  reload.title='Reload the touchscreen interface. Unsaved form entries will be discarded.';
+  reload.onclick=()=>location.reload();
+  document.querySelector('header .topdata a').before(reload);
+  const checkDisplay=async()=>{
+   try{
+    const response=await fetch('/api/hmi/display-revision',{credentials:'same-origin',cache:'no-store'});
+    if(!response.ok)return;
+    const {revision}=await response.json();
+    reload.hidden=!revision||revision===loadedRevision;
+   }catch{/* The normal connection indicator reports service availability. */}
+  };
+  checkDisplay();setInterval(checkDisplay,30000);
+ }
+ async function previewApi(path,signal){
+  const deadline=performance.now()+45000;
+  for(let attempt=0;;attempt++){
+   try{return await api(path,{signal});}
+   catch(error){
+    if(error.status!==503||performance.now()>=deadline||signal.aborted)throw error;
+    await new Promise((resolve,reject)=>{
+     const abort=()=>{clearTimeout(timer);reject(new DOMException('Preview closed','AbortError'));};
+     const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve();},Math.min(5000,1000*2**attempt,Math.max(0,deadline-performance.now())));
+     signal.addEventListener('abort',abort,{once:true});
+    });
+   }
+  }
+ }
+ let pauseNotice=null,lastPauseSnapshot=null;
+ let printStatus=null,lastPrintSnapshot=null;
+ import('/static/print_status_notice.js').then(({mountPrintStatus})=>{
+  printStatus=mountPrintStatus(()=>route('print-bay'),()=>{
+   route('controls');
+   selectOperation('history');
+   $('operations-frame').src='/?presentation=hmi-operations&view=history';
+  });
+  if(lastPrintSnapshot)printStatus.update(lastPrintSnapshot);
+ }).catch(()=>{});
+ import('/static/pause_notice.js').then(({mountPauseNotice})=>{
+  const host=document.createElement('span');document.querySelector('header .topdata a').before(host);
+  pauseNotice=mountPauseNotice(host);if(lastPauseSnapshot)pauseNotice.update(lastPauseSnapshot);
+ }).catch(()=>{});
  let routeAnimation=null,leaveAnimation=null,departingPanel=null;
  function finishDeparture(){if(departingPanel){for(const key of ['display','position','inset','zIndex','pointerEvents'])departingPanel.style[key]='';departingPanel.inert=false;departingPanel=null;}}
- function updateEmbeddedRendering(){const frame=$("print-bay-frame");frame?.contentWindow?.postMessage({type:"neptune:presentation",active:state.view==="print-bay"},location.origin);}
- $("print-bay-frame").addEventListener("load",updateEmbeddedRendering);
+ function updateEmbeddedRendering(){const frame=$("print-bay-frame");frame?.contentWindow?.postMessage({type:"neptune:presentation",active:state.view==="print-bay"&&!$("model-inspector")?.open},location.origin);}
+ window.addEventListener("message",event=>{
+  if(event.origin!==location.origin||event.source!==$("print-bay-frame").contentWindow||typeof event.data?.active!=="boolean")return;
+  if(event.data.type==="neptune:print-review")$("app").dataset.printReview=String(event.data.active);
+  if(event.data.type==="neptune:print-modal")$("app").dataset.printModal=String(event.data.active);
+ });
+ $("print-bay-frame").addEventListener("load",()=>{$("app").dataset.printReview="false";$("app").dataset.printModal="false";updateEmbeddedRendering();});
+ window.addEventListener("hmi:inspector",updateEmbeddedRendering);
+ window.addEventListener("pagehide",()=>closeInspector());
  function route(view){if(!["overview","print-bay","models","observations","controls","settings"].includes(view))return;leaveAnimation?.cancel();finishDeparture();const prior=state.view,oldPanel=$('view-'+prior),oldDisplay=getComputedStyle(oldPanel).display;state.view=view;$('app').classList.toggle('operations-menu',view==='controls');document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active",el.id==="view-"+view));document.querySelectorAll("[data-go]").forEach(el=>{if(el.tagName==="BUTTON"){if(el.dataset.go===view)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");}});if(prior!==view&&!matchMedia('(prefers-reduced-motion: reduce)').matches){routeAnimation?.cancel();const panel=$('view-'+view);const order=['overview','print-bay','models','observations','controls'];const direction=order.indexOf(view)>order.indexOf(prior)?1:-1;departingPanel=oldPanel;Object.assign(oldPanel.style,{display:oldDisplay,position:'absolute',inset:'0',zIndex:'2',pointerEvents:'none'});oldPanel.inert=true;leaveAnimation=oldPanel.animate([{opacity:1,transform:'translate3d(0,0,0)'},{opacity:0,transform:`translate3d(${-direction*22}px,-4px,0) scale(.985)`}],{duration:230,easing:'cubic-bezier(.4,0,1,1)'});leaveAnimation.finished.then(finishDeparture,()=>{});routeAnimation=panel.animate([{opacity:0,transform:`translate3d(${direction*34}px,8px,0) scale(.975)`,filter:'blur(3px)'},{opacity:1,transform:'translate3d(0,0,0) scale(1)',filter:'blur(0)'}],{duration:480,easing:'cubic-bezier(.16,1,.3,1)'});}window.dispatchEvent(new CustomEvent('hmi:view',{detail:{view}}));updateEmbeddedRendering();if(view==="models")loadFiles();if(view==="controls"&&!$("operations-frame").getAttribute("src"))$("operations-frame").src="/?presentation=hmi-operations&view=machine";}
  document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>route(b.dataset.go)));
- const operationsViews=[['machine','Machine'],['macros','Macros'],['calibration','Calibration'],['motion','Motion'],['history','Print history'],['sdcard','SD card'],['console','Console']];
+ const operationsViews=[['machine','Machine'],['macros','Macros'],['calibration','Calibration'],['motion','Motion'],['nozzle-cleaning','Nozzle Cleaning'],['history','Print history'],['sdcard','SD card'],['console','Console']];
  const navigation=document.querySelector('#app>nav');
  const back=document.createElement('button');back.className='operations-context operations-back';back.textContent='‹ Main menu';back.onclick=()=>$('app').classList.remove('operations-menu');navigation.append(back);
  const operationButtons=new Map();let operationView='machine';
- function operationMessage(view){return {type:'neptune:operations-view',view:['macros','calibration'].includes(view)?'machine':view,panel:view==='macros'?'macros':view==='calibration'?'calibration':'control'};}
+ function operationMessage(view){return {type:'neptune:operations-view',view:['macros','calibration'].includes(view)?'machine':view==='nozzle-cleaning'?'motion':view,panel:view==='nozzle-cleaning'?'nozzle-cleaning':view==='macros'?'macros':view==='calibration'?'calibration':'control'};}
  function selectOperation(view){if(!operationsViews.some(v=>v[0]===view))return;operationView=view;for(const [key,button] of operationButtons){if(key===view)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');}}
  for(const [view,label] of operationsViews){const button=document.createElement('button');button.className='operations-context';button.dataset.operationView=view;button.textContent=label;button.onclick=()=>{selectOperation(view);$('operations-frame').contentWindow?.postMessage(operationMessage(view),location.origin);};operationButtons.set(view,button);navigation.append(button);}
  selectOperation('machine');
  $('operations-frame').addEventListener('load',()=>$('operations-frame').contentWindow?.postMessage(operationMessage(operationView),location.origin));
- window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===$('operations-frame').contentWindow&&event.data?.type==='neptune:operations-view')selectOperation(event.data.view==='machine'&&['macros','calibration'].includes(event.data.panel)?event.data.panel:event.data.view);});
+ window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===$('operations-frame').contentWindow&&event.data?.type==='neptune:operations-view')selectOperation((event.data.view==='machine'&&['macros','calibration'].includes(event.data.panel))||(event.data.view==='motion'&&event.data.panel==='nozzle-cleaning')?event.data.panel:event.data.view);});
 
  let gesture=null;
  document.querySelector("main").addEventListener("pointercancel",()=>{gesture=null;});
@@ -34,6 +87,8 @@
  document.querySelector("main").addEventListener("pointerup",e=>{if(!gesture)return;const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;gesture=null;if(Math.abs(dx)>90&&Math.abs(dx)>Math.abs(dy)*1.6){const views=["overview","print-bay","models","observations","controls","settings"];route(views[Math.max(0,Math.min(4,views.indexOf(state.view)+(dx<0?1:-1)))]);}});
  let previouslyLive=false,previouslyError=false;
  function renderStatus(s){
+  lastPrintSnapshot=s;printStatus?.update(s);
+  lastPauseSnapshot=s;pauseNotice?.update(s);
   window.dispatchEvent(new CustomEvent('hmi:telemetry',{detail:s}));
   $('print-bay-frame')?.contentWindow?.postMessage({type:'neptune:printer-snapshot',snapshot:s},location.origin);
   const online=Boolean(s.connection?.connected)&&!s.stale;
@@ -86,23 +141,111 @@
  let inspectorViewer=null;
  let inspectorRequest=null;
  let inspectorEpoch=0;
+ const galleryGeometryCache=new Map();
  let inspected=null;
  const geometrySource=source=>["local","native_cache","archive"].includes(source);
  const hasGeometry=(file,source)=>geometrySource(source)&&file.source_present!==false&&(source!=="native_cache"||file.geometry_available===true);
- const modelUrl=(file,view="iso")=>file.engineering?"/api/model-registry/artifacts/"+file.sha256+"/thumbnail":file.archive?"/api/fabrication/artifacts/"+file.sha256+"/thumbnail?format=png":file.provider==="printer_sd"&&file.sha256?"/api/native-sd/assets/"+file.sha256+"/thumbnail":"/api/hmi/model-preview?path="+encodeURIComponent(file.relative_path)+"&view="+encodeURIComponent(view)+"&format=png";
+ const modelUrl=(file,view="iso")=>file.engineering?"/api/model-registry/artifacts/"+(file.preview_sha||file.sha256)+"/thumbnail":file.archive?"/api/fabrication/artifacts/"+file.sha256+"/thumbnail?format=png":file.provider==="printer_sd"&&file.sha256?"/api/native-sd/assets/"+file.sha256+"/thumbnail":"/api/hmi/model-preview?path="+encodeURIComponent(file.relative_path)+"&view="+encodeURIComponent(view)+"&format=png";
  const legacyPreview=(file,source)=>source==="local"
    ?"/api/printer/sdcard/local-preview?path="+encodeURIComponent(file.relative_path)
    :"/api/printer/sdcard/preview/"+encodeURIComponent(file.name);
+ // Keep requests below the server's preview capacity and retain decoded
+ // previews across gallery refreshes. Evict by size and least recent use.
+ const thumbnailQueue=[], thumbnailCache=new Map();
+ const thumbnailLimit=128, thumbnailByteLimit=32*1024*1024;
+ let thumbnailBytes=0;
+ let thumbnailBusy=false;
+ function cachedThumbnail(url){
+  const entry=thumbnailCache.get(url);
+  if(entry){thumbnailCache.delete(url);thumbnailCache.set(url,entry);}
+  return entry;
+ }
+ function storeThumbnail(url,blob){
+  if(blob.size>thumbnailByteLimit)throw Error('Thumbnail exceeds cache budget');
+  const entry={objectUrl:URL.createObjectURL(blob),size:blob.size};
+  thumbnailCache.set(url,entry);thumbnailBytes+=entry.size;
+  while(thumbnailCache.size>thumbnailLimit||thumbnailBytes>thumbnailByteLimit){
+   const [key,old]=thumbnailCache.entries().next().value;
+   thumbnailCache.delete(key);thumbnailBytes-=old.size;
+   URL.revokeObjectURL(old.objectUrl);
+  }
+  return entry.objectUrl;
+ }
+ function enqueueThumbnail(img){
+  if(!img.isConnected||img.getAttribute('src')||img.dataset.thumbnailQueued||
+     Number(img.dataset.thumbnailRetryAt||0)>Date.now())return;
+  thumbnailObserver?.unobserve(img);
+  img.dataset.thumbnailQueued='true';
+  thumbnailQueue.push({img,url:img.dataset.thumbnailUrl});
+ }
+ async function drainThumbnails(){
+  if(thumbnailBusy||state.view!=='models')return;
+  thumbnailBusy=true;
+  try{
+   while(thumbnailQueue.length){
+    if($('model-inspector').open||state.view!=='models')break;
+    const {img,url}=thumbnailQueue.shift();
+    delete img.dataset.thumbnailQueued;
+    if(!img.isConnected)continue;
+    const cached=cachedThumbnail(url);
+    if(cached){img.src=cached.objectUrl;continue;}
+    try{
+     let response;
+     for(let attempt=0;attempt<4;attempt++){
+      response=await fetch(url,{credentials:'same-origin',signal:AbortSignal.timeout(20000)});
+      if(response.status!==503||attempt===3)break;
+      await new Promise(resolve=>setTimeout(resolve,600*2**attempt));
+     }
+     if(!response.ok){
+      const error=Error('Thumbnail unavailable');error.status=response.status;throw error;
+     }
+     const blob=await response.blob();
+     const objectUrl=storeThumbnail(url,blob);
+     if(img.isConnected)img.src=objectUrl;
+    }catch(error){
+     if(!img.isConnected)continue;
+     const transient=!error.status||error.status===503||error.status===429||error.status>=500;
+     const retries=Number(img.dataset.thumbnailRetries||0);
+     if(transient&&retries<3){
+      img.dataset.thumbnailRetries=String(retries+1);
+      const delay=15000*2**retries;
+      img.dataset.thumbnailRetryAt=String(Date.now()+delay);
+      setTimeout(()=>{delete img.dataset.thumbnailRetryAt;enqueueThumbnail(img);drainThumbnails();},delay);
+     }else img.onerror?.();
+    }
+   }
+  }finally{thumbnailBusy=false;}
+ }
+ const thumbnailObserver=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
+  for(const entry of entries){
+   if(!entry.isIntersecting)continue;
+   enqueueThumbnail(entry.target);
+  }
+  drainThumbnails();
+ },{rootMargin:'800px'});
+ function queueThumbnail(img,url){
+  img.dataset.thumbnailUrl=url;
+  const cached=cachedThumbnail(url);
+  if(cached)img.src=cached.objectUrl;
+  else if(thumbnailObserver)thumbnailObserver.observe(img);
+  else queueMicrotask(()=>{enqueueThumbnail(img);drainThumbnails();});
+ }
+ function prefetchGallery(){
+  // Warm the first page before scrolling; the observer handles later cards.
+  const images=$('models').querySelectorAll('.model:not([hidden]) img[data-thumbnail-url]');
+  for(const img of Array.from(images).slice(0,24))enqueueThumbnail(img);
+  drainThumbnails();
+ }
  function setPreviewImage(img,file,source){
-   img.loading="lazy";
+   img.loading="eager";
    img.alt="Shaded extrusion geometry for "+(file.filename||file.name);
    if(hasGeometry(file,source)) {
-     img.src=modelUrl(file);
      img.onerror=()=>{
        img.onerror=null;
        if(file.preview_available)img.src=legacyPreview(file,source);
        else img.replaceWith(Object.assign(document.createElement("div"),{className:"model-placeholder",textContent:"▧"}));
      };
+     queueThumbnail(img,modelUrl(file));
    }else if(file.preview_available){
      img.src=legacyPreview(file,source);
      img.onerror=()=>img.replaceWith(Object.assign(document.createElement("div"),{className:"model-placeholder",textContent:"▧"}));
@@ -114,12 +257,15 @@
    inspectorEpoch++;
    inspectorRequest?.abort();inspectorRequest=null;
    if(inspectorViewer){inspectorViewer.dispose();inspectorViewer=null;}
+   galleryGeometryCache.clear();
+   $("inspector-image").removeAttribute("src");
    $("model-viewer-host").replaceChildren();$("geometry-presentation").hidden=true;
    $("model-viewer-host").hidden=true;
    $("inspector-image").hidden=false;
    const dialog=$("model-inspector");
    if(dialog.open)dialog.close();
    window.dispatchEvent(new CustomEvent("hmi:inspector",{detail:{open:false}}));
+   drainThumbnails();
  }
  $("inspector-close").addEventListener("click",closeInspector);
  $("inspector-exit").addEventListener("click",()=>{
@@ -161,7 +307,16 @@
    const readable=value=>{try{return decodeURIComponent(value);}catch{return String(value);}};
    add('Exact artifact',item.filename+' · SHA-256 '+item.sha256);add('Archived',evidenceDate(item.ingested_at));
    add('Print history',item.executions?.length?item.executions.length+' recorded attempts':'No recorded executions · earlier history unknown');
-   for(const source of item.provenance||[])add('Original / intake',source.filename+' · '+source.provider+' · '+readable(source.source_uri));
+   for(const source of item.provenance||[]){
+    const uri=source.source_uri||'';
+    add('Original / intake',source.filename+' · '+source.provider+' · '+(uri.startsWith('printbay-gateway:v1:')?'Print Bay Gateway':uri.startsWith('printbay-gateway:source:')?'MacBook gateway':readable(uri)));
+   }
+   for(const claim of item.metadata?.gateway_slice_claims||[]){
+    add('Gateway source',claim.original_filename);add('Slicer',claim.orca_version);
+    for(const [kind,name] of Object.entries(claim.profiles||{}))add('Profile · '+kind,name);
+    for(const [kind,value] of Object.entries(claim.estimates||{}))add(kind.replaceAll('_',' '),value);
+    for(const warning of claim.warnings||[])add('Slicing warning',warning);
+   }
    for(const source of item.source_observations||[]){const meta=source.metadata||{};add('Source location',source.source_host+' · '+source.path);
     if(meta.submission_adapter)add('Publication adapter',meta.submission_adapter+' · intake tags do not establish designer or slicer identity');add('File modified',evidenceDate(meta.mtime_ns,true));add('Created on source filesystem',evidenceDate(meta.birthtime_ns,true));add('Filesystem metadata changed',evidenceDate(meta.ctime_ns,true));
     const git=meta.git_context;if(git)add('Observed Git context',JSON.stringify(Object.fromEntries(Object.entries(git).filter(([key])=>['root','repository','repository_root','head','commit','branch','dirty','available'].includes(key))))+' · not proof these bytes were committed');
@@ -172,6 +327,8 @@
    for(const rel of item.relationships||[])add('Verified file relationship',rel.parent_filename+' '+rel.relationship.replaceAll('_',' ')+' '+rel.child_filename);
    for(const rep of item.related_representations||[])add('Revision representation',rep.filename+' · '+rep.role+' · '+rep.model_name+' (identity reviewed separately)');
    for(const candidate of item.model_representations||[])add('Model / revision',candidate.name+' · '+candidate.label+' · '+candidate.role);
+   const description=item.metadata?.model_intake?.description;
+   if(description)for(const [key,value] of Object.entries(description))add('Source '+key.replaceAll('_',' '),value);
    for(const parent of item.metadata?.source_3mf_candidates||[]){const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+parent+'/original';link.textContent='Download original parent 3MF · '+parent.slice(0,12);link.style.display='block';host.append(link);}
    const declaration=item.printer_declaration;if(declaration)add('Printer declaration',(declaration.printer_model||declaration.printer_settings_id||'Unspecified')+' · '+declaration.compatibility.replaceAll('_',' ')+' · execution requires runtime validation');
   }catch(error){if(epoch===inspectorEpoch&&error.name!=='AbortError')text('artifact-origin-summary','Origin evidence unavailable: '+error.message);}
@@ -183,7 +340,150 @@
    populateProvenance(file,epoch);
    inspected={file,source};
    text("inspector-title",file.display_name||file.filename||file.name);$("manage-model").hidden=!!file.engineering;
+   const original=file.source_project_sha||file.metadata?.source_3mf||file.sha256;
+   const download=$('download-original');
+   download.hidden=!(file.archive&&file.bytes_available&&/^[a-f0-9]{64}$/.test(original||''));
+   if(!download.hidden)download.href='/api/fabrication/artifacts/'+original+'/original';
    text('lifecycle-details',file.identity_state==='candidate'?'Candidate body observation · logical identity and authority unapproved':file.lifecycle?Object.entries(file.lifecycle).filter(([key,value])=>typeof value==='string').map(([key,value])=>key.replaceAll('_',' ')+': '+value.replaceAll('_',' ')).join(' · '):'Discovery and byte availability do not establish print outcome.');
+   $('artifact-completeness')?.remove();
+   if(file.archive&&file.sha256){
+    const detail=document.createElement('details'),summary=document.createElement('summary'),body=document.createElement('div');
+    detail.id='artifact-completeness';summary.textContent='Artifact completeness · checking';
+    detail.append(summary,body);$('lifecycle-details').after(detail);
+    const parts=file.gateway_job?[file.gateway_job.source,file.gateway_job.gcode]:[file];
+    Promise.all(parts.map(part=>api('/api/fabrication/reconciliation/'+part.sha256,{signal:inspectorRequest.signal})))
+     .then(items=>{
+      if(epoch!==inspectorEpoch)return;
+      let missing=0,applicable=0,review=0;
+      for(const item of items){
+       const row=document.createElement('p'),states=['original archived'];
+       if(item.registered)states.push('model registered');
+       if(item.project_processing){states.push('3MF: '+item.project_processing.replaceAll('_',' '));if(item.project_processing!=='registered')review++;}
+       if(item.preview){states.push(item.preview.replaceAll('_',' '));review++;}
+       if(item.source_link){states.push('source link: '+item.source_link);if(item.source_link!=='recorded')review++;}
+       if(item.plates){
+        const archived=item.plates.filter(plate=>plate.archived).length;
+        states.push('plate geometry: '+archived+'/'+item.plates.length+' archived');
+        if(archived<item.plates.length)review++;
+       }
+       for(const [kind,info] of Object.entries(item.derivatives||{})){
+        applicable++;if(!info.resident)missing++;
+        states.push(kind.replaceAll('_',' ')+': '+(info.resident?'available':info.state.replaceAll('_',' ')));
+       }
+       row.textContent=item.filename+' · '+states.join(' · ');body.append(row);
+      }
+      summary.textContent='Artifact completeness · '+(missing?missing+' display derivatives pending or unavailable':applicable?'display derivatives available':'no applicable display derivatives')+(review?' · '+review+' require review':'');
+     }).catch(error=>{if(epoch===inspectorEpoch&&error.name!=='AbortError')summary.textContent='Artifact completeness unavailable · '+error.message;});
+   }
+   const gatewayDetail=$('gateway-job-detail');gatewayDetail.replaceChildren();gatewayDetail.hidden=!file.gateway_job;
+   if(file.gateway_job){
+    const job=file.gateway_job;
+    const line=(label,value,parent=gatewayDetail)=>{const p=document.createElement('p');p.textContent=label+' · '+value;parent.append(p);};
+    const choices=file.gateway_candidates||[];
+    if(choices.length>1){
+     const label=document.createElement('label');label.textContent='Slicing candidate';label.style.display='block';
+     const select=document.createElement('select');select.setAttribute('aria-label','Slicing candidate');
+     select.style.cssText='display:block;width:100%;min-width:0;max-width:100%;min-height:36px';
+     const placeholder=new Option('Select a candidate for review','');placeholder.disabled=true;select.add(placeholder);
+     for(const choice of choices){
+      const process=choice.profiles.process||'';
+      const snug=process.match(/snug\s+([\d.]+\s*mm)/i);
+      let name=/normal snug/i.test(process)?'Snug'+(snug?' · '+snug[1]:''):/\btree\b/i.test(process)?'Tree':/standard/i.test(process)?'Standard':process||choice.gcode.filename;
+      if(new Set(choices.map(c=>c.source.sha256)).size>1)name=(choice.source.revision_label||choice.source.filename)+' · '+name;
+      const option=new Option(name,choice.id);option.title=choice.gcode.filename;select.add(option);
+     }
+     select.value=file.gateway_candidate_selected?job.id:'';
+     select.onchange=()=>{
+      const choice=choices.find(c=>c.id===select.value);
+      if(choice)openInspector(gatewayFile(choice,choice.gcode,choices,true),'archive');
+     };
+     label.append(select);gatewayDetail.append(label);
+    }
+    const sourceButton=document.createElement('button');sourceButton.type='button';
+    sourceButton.textContent='Inspect source · '+job.source.filename;
+    sourceButton.onclick=()=>openInspector(gatewayFile(job,job.source,choices,file.gateway_candidate_selected),'archive');
+    gatewayDetail.append(sourceButton);
+    line('Print Bay',job.state==='archived_review_required'?'Archived · slicing warning requires review':'Archived · operator review required');
+    if(job.qualification_audit?.status==='incorrectly_classified'){
+     const audit=job.qualification_audit;
+     line('Stale derivative','Requested '+audit.requested_height+' mm Arachne · actual '+
+       audit.observed.layer_height+' mm '+audit.observed.wall_generator+' · regenerate before use');
+    }
+    if(job.qualification){
+     const q=job.qualification;
+     line('Candidate',q.candidate+' · '+q.layers+' support layers · '+q.interface_layers+' interface layers');
+     if(q.precision){
+      line('Precision Labels','Lettering requires inspection of the extrusion paths.');
+      const contact=q.precision.contact;
+      line('Support contact',contact.status==='projection_only'
+       ?contact.near_support+' / '+contact.target_samples+' sampled target points near support · '+contact.near_interface+' near interface'
+       :'Source contact analysis '+contact.status.replaceAll('_',' '));
+      line('Contact limits','Proximity is not proof of contact or removability.');
+      const surface=q.precision.surface;
+      if(surface?.status==='forward_relief_candidate')
+       line('Source surface','Possible forward relief · '+surface.offset_mm+' mm; verify recess direction against CAD.');
+      else if(surface)line('Source surface',surface.status.replaceAll('_',' '));
+      line('Process',job.profiles.process+' · '+(q.settings.layer_height||'unknown')+' mm');
+     }
+     line('Support Z',q.min_z===null?'No support extrusion':q.min_z+'–'+q.max_z+' mm');
+     if(q.volume_mm3!==null)line('Support volume',q.volume_mm3+' mm³');
+     line('Contact review',q.model_origin_candidates+' possible model origins · '+q.underside_candidates+' possible underside layers');
+     for(const a of q.alternatives)if(a.state==='failed')line(a.name+' failed',a.error||'See gateway log');
+     const settings=document.createElement('details'),heading=document.createElement('summary');
+     heading.textContent=q.precision?'Effective Orca precision and support settings':'Effective Orca support settings';settings.append(heading);
+     for(const [key,value] of Object.entries(q.settings)){
+      const entry=document.createElement('div');entry.textContent=key.replaceAll('_',' ')+': '+value;
+      settings.append(entry);
+     }
+     gatewayDetail.append(settings);
+     const inspect=document.createElement('button');inspect.type='button';inspect.textContent='Inspect support layers';
+     const layers=document.createElement('select');layers.hidden=true;layers.setAttribute('aria-label','Support extrusion layer');
+     inspect.onclick=async()=>{
+      inspect.disabled=true;
+      try{
+       const report=await api('/api/fabrication/artifacts/'+job.gcode.sha256+'/support-analysis',{signal:inspectorRequest.signal});
+       layers.replaceChildren(new Option('Choose support layer',''),...report.layers.map(r=>new Option(
+        'Z '+r.z+' mm · '+(r.volume_mm3??'unknown')+' mm³ · '+r.origin.replaceAll('_',' '),String(r.z))));
+       layers.hidden=false;
+       layers.onchange=()=>{
+        if(!layers.value||!inspectorViewer)return;
+        $('geometry-mode').value='singlelayer';
+        $('geometry-range').value=String(inspectorViewer.layerFraction(Number(layers.value))*100);
+        updateGeometryPresentation();
+       };
+       inspect.textContent='Support layers · projected contacts only';
+      }catch(error){inspect.textContent='Support inspection unavailable · '+error.message;inspect.disabled=false;}
+     };
+     gatewayDetail.append(inspect,layers);
+    }
+    if(job.support&&Number.isFinite(job.support.orca_support_mm3))line('Support volume',job.support.orca_support_mm3+' mm³');
+    for(const [kind,value] of Object.entries(job.estimates))line(kind.replaceAll('_',' '),value);
+    for(const warning of job.warnings)line('Slicing warning',warning);
+    if(file.sha256===job.gcode.sha256){
+     const colors=document.createElement('button');colors.type='button';colors.textContent='Toolpath colors';
+     colors.onclick=()=>{
+      $('geometry-mode').value='toolpath';$('geometry-mode').dispatchEvent(new Event('change'));
+      $('geometry-presentation').scrollIntoView({block:'nearest'});
+     };
+     gatewayDetail.append(colors);
+    }
+    const details=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent='Profile and artifact details';details.append(summary);gatewayDetail.append(details);
+    line('Intake',evidenceDate(job.intake_at),details);line('OrcaSlicer',job.orca_version,details);
+    for(const [kind,name] of Object.entries(job.profiles))line(kind,name,details);
+    if(job.support){
+     line('Support strategy',job.support.selected+' · '+(job.support.generated?'support paths generated':'no support paths detected'),details);
+     if(!Number.isFinite(job.support.orca_support_mm3))line('Support volume','Not recorded',details);
+     line('Profile version',job.support.version+' · '+job.support.standard_hash.slice(0,12)+' / '+job.support.autosupport_hash.slice(0,12),details);
+     if(job.support.verification)line('Support verification',job.support.verification.replaceAll('_',' '),details);
+     for(const [kind,count] of Object.entries(job.support.path_counts||{}))line('Extrusion moves · '+kind.replaceAll('_',' '),count,details);
+     for(const warning of job.support.original_warnings)line('Standard warning',warning,details);
+     for(const [kind,value] of Object.entries(job.support.standard_estimates))line('Standard '+kind.replaceAll('_',' '),value,details);
+    }
+    const target=file.sha256===job.gcode.sha256?job.source:job.gcode;
+    const link=document.createElement('button');link.type='button';link.textContent=(target===job.gcode?'Inspect generated G-code':'Inspect source model')+' · '+target.filename;
+    link.onclick=()=>openInspector(gatewayFile(job,target,choices,file.gateway_candidate_selected), 'archive');details.append(link);
+   }
    text("inspector-details","G-code deposited filament · geometry approximation, not a CAD solid.");
    text("inspector-status",hasGeometry(file,source)?"Loading 3D extrusion…":source==="native_cache"?(file.geometry_error||"Verified bytes · no supported deposited-filament geometry"):"No local G-code geometry available; showing cached slicer preview.");
    $('execution-quality').hidden=!(file.archive&&(file.started_at||file.archive_collection==='history'));
@@ -194,6 +494,8 @@
    if(file.archive&&(file.started_at||file.archive_collection==='history'))api('/api/fabrication/executions/'+encodeURIComponent(file.id)+'/detail',{signal:inspectorRequest.signal}).then(record=>{
     if(epoch!==inspectorEpoch)return;
     $('observation-list').replaceChildren(...(record.attachments||[]).map(item=>{const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+item.sha256+'/observation';link.textContent=item.kind+' · '+(item.filename||item.sha256.slice(0,12));link.style.display='block';return link;}));
+    const plateSources=record.plate_sources||[];
+    if(plateSources.length)text('inspector-details',plateSources.map(p=>'Exact source plate '+p.plate_id+' · '+p.package_sha.slice(0,16)).join(' · '));
     const latest=record.quality_assessments?.[0];$('quality-result').value=latest?.result||'unassessed';$('quality-notes').value=latest?.notes||'';
     text('execution-record','Observed events: '+(record.events||[]).slice(-8).map(event=>event.observed_at+' '+(event.payload?.state||event.event_type)).join(' · '));
    }).catch(error=>{if(epoch===inspectorEpoch&&error.name!=='AbortError')text('execution-record','Execution detail unavailable: '+error.message);});
@@ -202,19 +504,26 @@
    text('inspector-empty-title',hasGeometry(file,source)?'Preparing geometry':'Original bytes unavailable');
    text('inspector-empty-note',hasGeometry(file,source)?'Reading verified source geometry…':'This directory entry has no acquired G-code. Archive an original through upload, LilBitDrop or an external SD reader. USB selection does not download its contents.');
    const showPreview=url=>{preview.onerror=()=>{preview.hidden=true;empty.hidden=false;text('inspector-empty-title','Preview unavailable');};preview.onload=()=>{if(epoch!==inspectorEpoch)return;preview.hidden=false;empty.hidden=true;};preview.src=url;};
-   if(hasGeometry(file,source))showPreview(modelUrl(file));
-   else if(file.preview_available)showPreview(legacyPreview(file,source));
+   // Interactive geometry and its still image share the server's bounded
+   // renderer. Request the still only if interactive reconstruction fails.
+   if(!hasGeometry(file,source)){
+    if(file.thumbnail_available)showPreview('/api/model-registry/artifacts/'+file.sha256+'/thumbnail');
+    else if(file.preview_available)showPreview(legacyPreview(file,source));
+   }
    $('archive-original').hidden=hasGeometry(file,source);
    document.querySelector('.inspector-actions').style.display=hasGeometry(file,source)?'flex':'none';$('geometry-guide').hidden=!hasGeometry(file,source);
    document.querySelectorAll('[data-view-angle]').forEach(button=>button.disabled=!hasGeometry(file,source));
-   if(!hasGeometry(file,source)){text('inspector-status','Metadata only · no reconstructed model');text('inspector-details','Directory or history observation · original bytes not acquired');}
+   if(!hasGeometry(file,source)){text('inspector-status',file.bytes_available?'Original archived · no interactive preview':'Metadata only · no reconstructed model');text('inspector-details',file.bytes_available?'Unsliced source or archived artifact · slice in OrcaSlicer before printing':'Directory or history observation · original bytes not acquired');}
    const executableFile=file.archive&&file.bytes_available&&/\.(gcode|gco|gc|g)$/i.test(file.filename||file.name||"");
-   $("print-again").hidden=!executableFile;
-   $("print-again").textContent=file.started_at?"Prepare reprint":"Prepare exact G-code in Print Bay";
+   $("print-again").hidden=!executableFile||!!file.source_project_sha||
+     file.gateway_job?.qualification_audit?.status==='incorrectly_classified'||
+     ((file.gateway_candidates?.length||0)>1&&!file.gateway_candidate_selected);
+   $("print-again").textContent="Send to Print Bay";
    const packageSha=file.source_project_sha||file.metadata?.source_3mf||
-     (/\.gcode\.3mf$|\.3mf$/i.test(file.filename||"")?file.sha256:null);
-   $("prepare-package").hidden=!packageSha||!/^[a-f0-9]{64}$/.test(packageSha);
+     (/\.gcode\.3mf$/i.test(file.filename||"")?file.sha256:null);
+   $("prepare-package").hidden=true;
    $("prepare-package").dataset.packageSha=packageSha||"";
+   $("prepare-package").dataset.plate=file.selected_plate||"";
 
    if(file.archive)text("inspector-details",[file.state||"No recorded executions",file.started_at||file.ingested_at,file.ended_at||"Outcome not recorded",file.source||"Archived bytes"].join(" · "));
    $("factory-select-file").hidden=!["printer","printer_native"].includes(source);
@@ -229,7 +538,14 @@
    if(sourceProject)api('/api/fabrication/slicer-projects/'+sourceProject,{signal:inspectorRequest.signal}).then(project=>{
     if(epoch!==inspectorEpoch)return;
     const root=$('slicer-metadata');const description=document.createElement('p');description.textContent=project.bodies.length+' extracted bodies · '+project.plates.length+' plates · '+project.units+' · Original 3MF archived; model identity/authority unresolved';root.append(description);
-    for(const plate of project.plates){const row=document.createElement('p');row.textContent=plate.name+' · '+plate.instances.length+' placed instances';root.append(row);}
+    api('/api/fabrication/slicer-projects/'+sourceProject+'/plates',{signal:inspectorRequest.signal}).then(inventory=>{
+     if(epoch!==inspectorEpoch||inventory.package_sha!==sourceProject)return;
+     if(!inventory.plates.some(plate=>plate.executables?.length)){
+      description.textContent+=' · Unsliced · open the original in OrcaSlicer';return;
+     }
+     $('prepare-package').hidden=false;
+     const browse=document.createElement('button');browse.type='button';browse.textContent='Browse build plates';browse.onclick=()=>browsePackagePlates();root.append(browse);
+    }).catch(()=>{});
     const link=document.createElement('a');link.href='/api/fabrication/artifacts/'+sourceProject+'/original';link.textContent='Download original 3MF';root.append(link);
     const settings=document.createElement('pre');settings.style.cssText='font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere';settings.textContent=JSON.stringify(project.settings,null,2);root.append(settings);
    }).catch(error=>{if(error.name!=='AbortError')text('slicer-metadata',error.message);});
@@ -239,23 +555,40 @@
    window.dispatchEvent(new CustomEvent("hmi:inspector",{detail:{open:true}}));
    if(!hasGeometry(file,source))return;
    try{
-     const geometry=await api(file.engineering?"/api/model-registry/artifacts/"+file.sha256+"/geometry":source==="archive"?"/api/fabrication/artifacts/"+file.sha256+"/geometry":source==="native_cache"&&file.sha256?"/api/native-sd/assets/"+file.sha256+"/geometry":"/api/hmi/model-geometry?path="+encodeURIComponent(file.relative_path),{signal:inspectorRequest.signal});
+     if(file.gateway_job&&/\.3mf$/i.test(file.filename||'')){
+      const project=await api('/api/fabrication/slicer-projects/'+file.sha256,{signal:inspectorRequest.signal});
+      if(epoch!==inspectorEpoch)return;
+      const plates=(project.plates||[]).filter(plate=>/^[0-9a-f]{64}$/.test(plate.sha256||''));
+      if(!plates.length)throw Error('No verified build plate geometry is available');
+      if(plates.length>1){
+       const label=document.createElement('label'),select=document.createElement('select');
+       label.textContent='Inspect build plate';select.add(new Option('Select a plate',''));
+       for(const plate of plates)select.add(new Option(plate.name||'Plate '+plate.id,plate.sha256));
+       select.value=plates.some(p=>p.sha256===file.preview_sha)?file.preview_sha:'';
+       select.onchange=()=>{if(select.value)openInspector({...file,preview_sha:select.value},source);};
+       label.append(select);gatewayDetail.append(label);
+       if(!select.value){text('inspector-empty-title','Select a build plate');return;}
+      }else file.preview_sha=plates[0].sha256;
+     }
+     const geometry=await previewApi(file.engineering?"/api/model-registry/artifacts/"+(file.preview_sha||file.sha256)+"/geometry":source==="archive"?"/api/fabrication/artifacts/"+file.sha256+"/geometry":source==="native_cache"&&file.sha256?"/api/native-sd/assets/"+file.sha256+"/geometry":"/api/hmi/model-geometry?path="+encodeURIComponent(file.relative_path),inspectorRequest.signal);
      if(epoch!==inspectorEpoch)return;
      const module=await import("/static/hmi_model_viewer.js");
      if(epoch!==inspectorEpoch)return;
      const host=$("model-viewer-host");
      host.hidden=false;
+     if(/^[0-9a-f]{64}$/.test(file.sha256||'')){galleryGeometryCache.clear();galleryGeometryCache.set(file.sha256,{geometry,exact:source==='archive'&&!file.engineering});}
      const viewer=inspectorViewer=module.mountViewer(host,geometry);
      const ready=await viewer.ready;
      if(epoch!==inspectorEpoch||!ready)return;
      preview.hidden=true;empty.hidden=true;
-     document.querySelector('[data-view-angle=all]').hidden=!!file.engineering;$('geometry-presentation').hidden=!!file.engineering;$('geometry-mode').value='shaded';$('geometry-range').value='100';viewer.setPresentation('shaded',1);
+     document.querySelector('[data-view-angle=all]').hidden=!!file.engineering;$('geometry-presentation').hidden=!!file.engineering;$('geometry-mode').value='shaded';$('geometry-range').value='100';
+     document.querySelectorAll('[data-feature]').forEach(el=>el.checked=true);viewer.setPresentation('shaded',1);
      const stats=geometry.stats||{};
      const bounds=geometry.display_bounds||geometry.bounds||[[0,0,0],[0,0,0]];
      const dims=bounds[1].map((v,i)=>(v-bounds[0][i]).toFixed(1)).join(" × ");
      if(geometry.surface_vertices){
       text('inspector-details',dims+(geometry.units==='mm'?' mm · 3MF-declared units; not physical measurement':' source coordinate units · units unverified'));
-      text('inspector-status',(geometry.source==='derived_3mf_surface'?'3MF body surface':'Original STL surface')+' · '+geometry.stats.rendered_triangles+' triangles · fingerprint verified'+(geometry.display?.method==='vertex_clustering'?' · optimized display mesh':''));
+     text('inspector-status',(geometry.source==='derived_3mf_surface'?'3MF body surface':geometry.source==='original_obj_surface'?'Original OBJ surface':'Original STL surface')+' · '+geometry.stats.rendered_triangles+' triangles · fingerprint verified'+(geometry.display?.method==='vertex_clustering'?' · optimized display mesh':''));
      }else{
      text("inspector-details",dims+" mm · "+(stats.rendered_segments||0)+" connected extrusion spans");
      text("inspector-status","Interactive 3D · "+(stats.extrusion_segments||0)+" original extrusion moves"+(stats.simplification?" · connected paths · ≤"+stats.max_deviation_mm.toFixed(3)+" mm display deviation":"")+
@@ -266,6 +599,7 @@
      $("model-viewer-host").hidden=true;
      preview.hidden=!(preview.complete&&preview.naturalWidth);empty.hidden=!preview.hidden;
      text('inspector-empty-title','Geometry unavailable');text('inspector-empty-note',err.message);
+     if(err.name!=='AbortError'&&hasGeometry(file,source)&&(!/\.3mf$/i.test(file.filename||'')||file.preview_sha))showPreview(modelUrl(file));
      text("inspector-status","3D inspector unavailable: "+err.message+" · still-image fallback");
    }
  }
@@ -292,10 +626,18 @@
   return activate;
  }
  let galleryCardSequence=0;
+ function gatewayFile(job,part,choices=[],selected=false){
+   const surface=part===job.source&&/\.(stl|obj|3mf)$/i.test(part.filename);
+   const gcode=part===job.gcode;
+   return {...part,gateway_job:job,gateway_candidates:choices,gateway_candidate_selected:!!selected,
+     archive:true,engineering:surface,source_present:surface||gcode,
+     bytes_available:true,geometry_available:surface||gcode,display_name:part.filename,
+     registered_at:job.intake_at,artifact_kind:gcode?'execution_gcode':'manufacturing_geometry'};
+ }
  function card(file,source){
    const button=document.createElement("div");
    button.className="model";button.dataset.execution=file.state||"unknown";button.dataset.provider=file.archive?$("storage-provider").value:source==="printer_native"||source==="printer"?"printer_sd":source;
-   button.dataset.kind=file.is_plate?'project':file.artifact_kind==='execution_gcode'||/\.(gcode|gco|gc|g)$/i.test(file.filename||'')?'gcode':file.model_id||/\.(stl|obj|step|stp)$/i.test(file.filename||'')?'model':'sd';
+   button.dataset.kind=file.is_plate?'project':file.artifact_kind==='execution_gcode'||/\.(gcode|gco|gc|g)$/i.test(file.filename||'')?'gcode':file.model_id||/\.(stl|obj|step|stp|fcstd|3mf)$/i.test(file.filename||'')?'model':'sd';
    button.dataset.source=file.archive?'archive':source==='local'?'octoprint':source==='printer'||source==='printer_native'||source==='native_cache'?'printer':'archive';
    button.dataset.manufacturing=file.started_at||file.archive_collection==='history'?'history':button.dataset.kind==='gcode'&&file.bytes_available?'ready':file.is_plate&&!file.executable_count?'needs_gcode':'unknown';
    button.dataset.stamp=String(file.registered_at||file.ingested_at||file.started_at||file.source_modified_at||file.observed_at||'');
@@ -317,7 +659,9 @@
     file.processing_state==='complete'&&file.executable_count?file.executable_count+' archived executable(s)':'G-code not confirmed',
     'Original preserved',
    ].join(' · ');
-   else if(file.model_id)info.textContent=(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
+   else if(file.gateway_job){const job=file.gateway_job;info.textContent=(file.gateway_candidates?.length>1?file.gateway_candidates.length+' candidates · ':'')+(job.profiles.process||job.support?.selected||'AirDrop · MacBook · OrcaSlicer')+' · '+(job.estimates.print_time||'')+' · '+(job.estimates.filament_grams||'')+' g · '+(job.warnings.length?'Warning: '+job.warnings.join('; '):'Archived · review required');}
+   else if(file.gateway_slices?.length)info.textContent='Gateway slice archived · operator review required';
+   else if(file.model_id)info.textContent=(file.artifact_kind==='execution_gcode'?'Executable G-code · ':file.source_project_sha?'3MF body · ':'Unsliced model · ')+(file.identity_state==='candidate'?'Candidate · ':'')+($('storage-provider').value==='models_source'?'File modified '+evidenceDate(file.source_modified_at):'Registered '+evidenceDate(file.registered_at));
    else if(file.artifact_kind)info.textContent=file.artifact_kind.replaceAll('_',' ')+' · '+(file.bytes_available?'Archived':'Not archived');
    button.append(image,name,info);
    setPreviewImage(image,file,source);
@@ -367,7 +711,8 @@
     if(aTime&&bTime&&aTime!==bTime)return sort==='oldest'?aTime.localeCompare(bTime):bTime.localeCompare(aTime);
     return Number(a.dataset.order)-Number(b.dataset.order);
    });
-   for(const item of sorted)host.append(item);
+   if(sorted.some((item,index)=>item!==models[index]))
+    for(const item of sorted)host.append(item);
   }
   let empty=host.querySelector('#gallery-no-match');
   if(models.length&&shown===0){
@@ -375,17 +720,67 @@
    empty.textContent='No artifacts match these filters. Change type, source or status to see more files.';
   }else empty?.remove();
   if(models.length)text('model-count',shown+' of '+models.length+' files');
+  if(state.view==='models')prefetchGallery();
  }
  window.addEventListener('hmi:filter-models',filterModels);
  for(const id of ['gallery-type','gallery-sort','gallery-source','gallery-status'])$(id).addEventListener('change',filterModels);
+ const qualificationButton=document.createElement('button');
+ qualificationButton.type='button';qualificationButton.textContent='Asset qualification';
+ document.querySelector('.gallery-action-menu').append(qualificationButton);
+ qualificationButton.onclick=async()=>{
+  const dialog=document.createElement('dialog');
+  dialog.style.cssText='width:min(900px,94vw);max-height:90vh;overflow:auto;background:#102333;color:#e1f4ff;border:1px solid #5285a0;padding:14px';
+  const close=document.createElement('button');close.textContent='Close';close.onclick=()=>dialog.close();
+  const title=document.createElement('h2');title.textContent='Asset qualification';
+  const status=document.createElement('p');status.textContent='Reading inventory…';
+  const filter=document.createElement('select');
+  for(const state of ['all','complete','incomplete','blocked','stale','processing']){
+   const option=document.createElement('option');option.value=state;option.textContent=state;filter.append(option);
+  }
+  const list=document.createElement('div');list.style.cssText='display:grid;gap:6px;overflow-wrap:anywhere';
+  const next=document.createElement('button');next.textContent='Next page';next.hidden=true;
+  dialog.append(close,title,status,filter,list,next);
+  dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
+  let cursor='',generation=0;
+  const draw=items=>{
+   list.replaceChildren();
+   for(const item of items){
+    const row=document.createElement('div');
+    row.textContent=item.filename+' · '+item.classification+' · '+item.sha256.slice(0,16)+
+      (item.blockers.length?' · '+item.blockers.join('; '):'')+
+      (item.slice_qualification?' · settings '+item.slice_qualification.status:'');
+    list.append(row);
+   }
+  };
+  const load=async()=>{
+   const current=++generation;
+   const query=new URLSearchParams({limit:'100'});
+   if(cursor)query.set('after',cursor);
+   if(filter.value!=='all')query.set('classification',filter.value);
+   next.disabled=true;
+   try{
+    const page=await api('/api/fabrication/reconciliation?'+query);
+    if(current!==generation||!dialog.isConnected)return;
+    cursor=page.next||'';next.hidden=!cursor;draw(page.items);
+   }catch(error){status.textContent=error.message;}finally{if(current===generation)next.disabled=false;}
+  };
+  filter.onchange=()=>{cursor='';load();};
+  next.onclick=load;
+  try{
+   const summary=await api('/api/fabrication/reconciliation/status');
+   status.textContent=summary.assets+' assets · '+Object.entries(summary.classifications).map(([k,v])=>k+' '+v).join(' · ')+
+    ' · worker '+summary.worker.state.replaceAll('_',' ');
+   await load();
+  }catch(error){status.textContent=error.message;}
+ };
  const provider=$('storage-provider'),quick=$('gallery-quick');
  provider.addEventListener('change',()=>{
   localStorage.setItem('neptune.gallery.provider',provider.value);
   if(quick.value!=='advanced'&&[...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
   filterModels();loadFiles();
  });
- const savedPreference=localStorage.getItem('neptune.gallery.provider')||'recent';
- const savedProvider=['recent','slicer_projects','models','history'].includes(savedPreference)?savedPreference:'recent';
+ const savedPreference=localStorage.getItem('neptune.gallery.provider')||'printbay';
+ const savedProvider=['printbay','recent','slicer_projects','models','history'].includes(savedPreference)?savedPreference:'printbay';
  provider.value=[...provider.options].some(option=>option.value===savedProvider)?savedProvider:'recent';
  if([...quick.options].some(option=>option.value===provider.value))quick.value=provider.value;
  else{quick.value='advanced';provider.hidden=false;}
@@ -481,23 +876,51 @@
   await Promise.all(pending);
  }
  let recentGalleryKey='';
+ let lastGalleryRender='';
  async function loadFiles(){
   if(state.loading)return;state.loading=true;const host=$("models");const requestedProvider=$("storage-provider").value,requestedFilter=$("model-filter").value;
   try{
    const collection=$('storage-provider').value;registryPager.hidden=!registryPages[collection];registryPager.style.display=registryPages[collection]?'inline-flex':'none';$('archive-files').hidden=!!registryPages[collection];
    $('new-model').hidden=!['models','models_source','unassigned'].includes(collection);
+   if(!['printbay','models','models_source','unassigned'].includes(collection))lastGalleryRender='';
+   if(collection==='printbay'){
+    const result=await api('/api/printbay/jobs?'+new URLSearchParams({q:requestedFilter,limit:'200'}));
+    const renderKey=JSON.stringify([collection,requestedFilter,result]);
+    if(host.dataset.collection===collection&&lastGalleryRender===renderKey)return;
+    lastGalleryRender=renderKey;
+    delete host.dataset.layout;host.replaceChildren();host.dataset.collection=collection;
+    const groups=new Map();
+    for(const job of result.items){
+     const key=job.source.model_id||job.source.sha256;
+     if(!groups.has(key))groups.set(key,[]);
+     const group=groups.get(key);
+     if(!group.some(c=>c.id===job.id))group.push(job);
+    }
+    for(const choices of groups.values()){
+     const job=choices.find(c=>c.profiles.process==='Print Bay Standard')||choices[0];
+     const file=gatewayFile(job,job.gcode,choices);
+     file.display_name=job.source.model_name||job.source.filename;
+     host.append(card(file,'archive'));
+    }
+    if(!groups.size)host.textContent='No linked Print Bay jobs match. Check the Mac gateway queue or change the filter.';
+    text('model-count',groups.size+' Print Bay jobs · newest intake first');return;
+   }
    if(['models','models_source','unassigned'].includes(collection)){
     delete host.dataset.layout;
     const pagination=registryPages[collection];
     const query=new URLSearchParams({limit:'24',q:requestedFilter});if(collection==='models_source')query.set('date_basis','source_modified');if(collection==='unassigned')query.set('unassigned','true');if(pagination.before)query.set('before',pagination.before);
     const result=await api('/api/model-registry/'+(collection!=='unassigned'?'models':'artifacts')+'?'+query);
+    const renderKey=JSON.stringify([collection,requestedFilter,pagination.before,result]);
+    if(host.dataset.collection===collection&&lastGalleryRender===renderKey)return;
+    lastGalleryRender=renderKey;
     host.replaceChildren();host.dataset.collection=collection;
     registryPrevious.disabled=!pagination.previous.length;registryNext.disabled=!result.next;
     registryPrevious.onclick=()=>{pagination.before=pagination.previous.pop();loadFiles();};registryNext.onclick=()=>{pagination.previous.push(pagination.before);pagination.before=result.next;loadFiles();};
     for(const row of result.items){
-     const file=collection!=='unassigned'?{...row.preview,source_modified_at:row.source_modified_at,registered_at:row.created_at,model_id:row.id,identity_state:row.identity_state,display_name:row.name,filename:row.preview?.filename||row.name,sha256:row.preview?.sha256}:row;
-     const stl=/\.stl$/i.test(file.filename||'');const gcode=/\.(gcode|gco|gc|g)$/i.test(file.filename||'')&&file.archived===1;
-     host.append(card({...file,archive:true,engineering:stl,source_present:stl||gcode,bytes_available:!!file.archived,geometry_available:stl||gcode},'archive'));
+     const file=collection!=='unassigned'?{...row.preview,gateway_slices:row.gateway_slices,source_modified_at:row.source_modified_at,registered_at:row.created_at,model_id:row.id,identity_state:row.identity_state,display_name:row.name,filename:row.preview?.filename||row.name,sha256:row.preview?.sha256}:row;
+     const surface=/\.(stl|obj)$/i.test(file.filename||'')&&file.archived===1;const gcode=/\.(gcode|gco|gc|g)$/i.test(file.filename||'')&&file.archived===1;
+     const thumbnail=file.metadata?.model_intake?.description?.preview==='embedded_thumbnail';
+     host.append(card({...file,archive:true,engineering:surface||thumbnail,thumbnail_available:thumbnail,source_present:surface||gcode,bytes_available:!!file.archived,geometry_available:surface||gcode},'archive'));
     }
     if(!result.items.length)host.textContent=collection!=='unassigned'?'No declared models yet. Review unassigned files and create a logical model.':'No fingerprinted engineering inventory loaded. Source files remain untouched.';
     return;
@@ -576,10 +999,49 @@
   }}
   finally{state.loading=false;filterModels();if(requestedProvider!==$("storage-provider").value||(registryPages[requestedProvider]&&requestedFilter!==$("model-filter").value))loadFiles();}
  }
+ $('refresh-native-sd').onclick=async()=>{
+  if(!confirm('Read the native SD directory through OctoPrint? Confirm you are at the printer and it is idle.'))return;
+  const button=$('refresh-native-sd');button.disabled=true;
+  text('native-refresh-status','Reading native SD directory…');
+  try{
+   const result=await api('/api/native-sd/refresh',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({confirmation:'REFRESH NATIVE SD',attended:true,printer_idle_confirmed:true})});
+   text('native-refresh-status',result.entries.length+' native SD entries observed');await loadFiles();
+  }catch(error){text('native-refresh-status',error.message+' · inspect status before retrying');}
+  finally{button.disabled=false;}
+ };
  // Refresh when visible so new Orca submissions are promoted automatically;
  // never replace a model currently being inspected.
  setInterval(()=>{if(!document.hidden&&state.view==='models'&&!state.loading&&!$('model-inspector').open)loadFiles();},15000);
  $('archive-original').onclick=()=>$('archive-original-file').click();
+ let backfillCursor='';
+ $('model-backfill').onclick=async()=>{
+  if(!confirm('Register the next batch of archived model originals as candidates? No authority or print action is created.'))return;
+  const button=$('model-backfill'),status=$('model-upload-status');button.disabled=true;
+  try{
+   const result=await api('/api/model-registry/intake/backfill?after='+encodeURIComponent(backfillCursor),{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation:'REGISTER ARCHIVED MODELS'})});
+   backfillCursor=result.next||'';
+   const failed=result.items.filter(item=>item.state==='failed').length;
+   status.textContent='Processed '+result.items.length+' originals · '+failed+' failed'+(backfillCursor?' · more available':' · batch scan complete');
+   quick.value='models';quick.dispatchEvent(new Event('change'));
+  }catch(error){status.textContent='Registration failed: '+error.message;}
+  finally{button.disabled=false;}
+ };
+ $('model-upload').onclick=()=>$('model-upload-file').click();
+ $('model-upload-file').onchange=async()=>{
+  const input=$('model-upload-file'),file=input.files[0];if(!file)return;
+  const status=$('model-upload-status');$('model-upload').disabled=true;status.textContent='Archiving and registering…';
+  try{
+   if(file.size>50*1024*1024||!/\.(stl|obj|step|stp|3mf|fcstd)$/i.test(file.name))throw Error('Choose a supported model up to 50 MiB');
+   const result=await api('/api/fabrication/ingest?filename='+encodeURIComponent(file.name),{
+    method:'POST',headers:{'Content-Type':'application/octet-stream','X-Artifact-Source':'hmi:model-upload'},body:file});
+   status.textContent=result.gallery==='models_registered'?'Archived · model candidates registered':
+    'Archived · '+(result.model_processing?.reason||result.project_processing?.reason||'registration not confirmed');
+   quick.value='models';quick.dispatchEvent(new Event('change'));
+  }catch(error){status.textContent='Model upload failed: '+error.message;}
+  finally{input.value='';$('model-upload').disabled=false;}
+ };
  $('archive-original-file').onchange=async()=>{const file=$('archive-original-file').files[0];if(!file)return;try{
   if(file.size>50*1024*1024)throw Error('G-code exceeds 50 MiB archive limit');
   const result=await api('/api/fabrication/ingest?filename='+encodeURIComponent(file.name),{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Artifact-Source':'hmi:original-upload'},body:file});
@@ -592,22 +1054,78 @@
  };
  $('save-quality').addEventListener('click',async()=>{if(!(inspected?.file?.started_at||inspected?.file?.archive_collection==='history'))return;try{const result=await api('/api/fabrication/executions/'+encodeURIComponent(inspected.file.id)+'/quality',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:$('quality-result').value,notes:$('quality-notes').value})});text('execution-record','Physical quality '+result.result+' · operator supplied; machine outcome unchanged');}catch(error){text('execution-record',error.message);}});
  $('archive-files').addEventListener('click',async()=>{try{const result=await api('/api/fabrication/reconcile',{method:'POST'});text('model-count',result.archived+' immutable artifacts preserved');}catch(error){text('model-count',error.message);}});
- $('prepare-package').addEventListener('click',()=>{
+ async function browsePackagePlates(){
   const sha=$('prepare-package').dataset.packageSha;
-  if(!sha||!/^[a-f0-9]{64}$/.test(sha))return;
+  const plate=$('prepare-package').dataset.plate;
+  const original=inspected,epoch=inspectorEpoch,disclosure=$('slicer-detail').open;
+  const trigger=$('prepare-package');trigger.disabled=true;
+  try{
+   const {plateSelection,focusMessage,fetchPlateInventory}=await import('/static/fabrication_plate_state.js');
+   const selection=plateSelection(sha,plate);if(!selection)return;
+   const inventory=await fetchPlateInventory(selection,inspectorRequest?.signal);
+   const {openProjectPlateViewer}=await import('/static/fabrication_plate_viewer.js');
+   if(epoch!==inspectorEpoch||!$('model-inspector').open)return;
+   // Release the inspector WebGL context before opening the independent workspace.
+   closeInspector();
+   let applied=false;
+   const restore=event=>{
+    if(event.detail.open)return;
+    window.removeEventListener('neptune:plate-viewer',restore);
+    queueMicrotask(async()=>{if(!applied&&!document.hidden&&state.view==='models'&&original){await openInspector(original.file,original.source);$('slicer-detail').open=disclosure;}});
+   };
+   window.addEventListener('neptune:plate-viewer',restore);
+   try{
+    openProjectPlateViewer({sha,plates:inventory.plates,name:original?.file?.display_name||original?.file?.filename},plate,id=>{
+     applied=true;
+     const chosen=plateSelection(sha,id);if(!chosen)return;
+     route('print-bay');
+     const frame=$('print-bay-frame');
+     const focus=()=>frame.contentWindow?.postMessage(focusMessage(chosen),location.origin);
+     if(frame.contentDocument?.readyState==='complete')focus();
+     else frame.addEventListener('load',focus,{once:true});
+    });
+   }catch(error){window.removeEventListener('neptune:plate-viewer',restore);if(original)await openInspector(original.file,original.source);throw error;}
+  }catch(error){if(error.name!=='AbortError')text('inspector-status',error.message);}
+  finally{trigger.disabled=false;}
+ }
+ function focusIncoming(target){
+  const sourceSha=target.sourceSha||target.sha256;
+  const visual=galleryGeometryCache.get(sourceSha);
+  if(visual&&sourceSha!==target.sha256)target={...target,visual:{...visual,exact:false}};
+  if(visual&&!target.visual)target={...target,visual};
   closeInspector();route('print-bay');
   const frame=$('print-bay-frame');
-  const focus=()=>frame.contentWindow?.postMessage({type:'neptune:focus-package',sha256:sha},location.origin);
-  if(frame.contentDocument?.readyState==='complete')focus();
-  else frame.addEventListener('load',focus,{once:true});
+  const send=()=>{updateEmbeddedRendering();frame.contentWindow?.postMessage({type:'neptune:focus-incoming',...target},location.origin);};
+  if(frame.contentDocument?.readyState==='complete')send();else frame.addEventListener('load',send,{once:true});
+ }
+ $('prepare-package').addEventListener('click',async()=>{
+  const trigger=$('prepare-package'),sha=trigger.dataset.packageSha,epoch=inspectorEpoch;
+  trigger.disabled=true;
+  try{
+   await api('/api/fabrication/slicer-projects/'+encodeURIComponent(sha)+'/prepare',{method:'POST'});
+   if(epoch===inspectorEpoch)focusIncoming({sha256:sha,preparation:true});
+  }catch(error){if(epoch===inspectorEpoch)text('inspector-status',error.message);}
+  finally{trigger.disabled=false;}
  });
- $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;try{
-  const file=inspected.file;const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
-  await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});closeInspector();route('print-bay');
- }catch(error){text('inspector-status',error.message);}});
+ $('print-again').addEventListener('click',async()=>{if(!inspected?.file?.archive)return;
+  const trigger=$('print-again'),file=inspected.file,epoch=inspectorEpoch;trigger.disabled=true;
+  try{
+   const endpoint=(file.started_at||file.archive_collection==='history')?'/api/fabrication/executions/'+encodeURIComponent(file.id)+'/stage':'/api/fabrication/artifacts/'+file.sha256+'/stage';
+   const result=await api(endpoint+(file.baseline_id&&!file.started_at?'?baseline_id='+file.baseline_id:''),{method:'POST'});
+   if(!result.id||result.sha256!==file.sha256)throw Error('Staged executable identity could not be confirmed');
+   if(epoch===inspectorEpoch)focusIncoming({stageId:result.id,sha256:result.sha256});
+  }catch(error){if(epoch===inspectorEpoch)text('inspector-status',error.message);}
+  finally{trigger.disabled=false;}
+ });
 
- const updateGeometryPresentation=()=>inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);
+ const updateGeometryPresentation=()=>{
+  inspectorViewer?.setPresentation($('geometry-mode').value,Number($('geometry-range').value)/100);
+  text('geometry-layer-status',$('model-viewer-host').dataset.viewerLayer?'Layer '+$('model-viewer-host').dataset.viewerLayer:'');
+ };
  $('geometry-mode').addEventListener('change',updateGeometryPresentation);$('geometry-range').addEventListener('input',updateGeometryPresentation);
+ document.querySelectorAll('[data-feature]').forEach(el=>el.addEventListener('change',()=>{
+  inspectorViewer?.setFeatures([...document.querySelectorAll('[data-feature]:checked')].map(e=>Number(e.dataset.feature)));
+ }));
  let nativeTransfer=null;
  $("retrieve-sd").addEventListener("click",async()=>{
   if(!inspected||nativeTransfer)return;
@@ -698,7 +1216,7 @@
  $("login-form").addEventListener("submit",async e=>{e.preventDefault();text("login-error","");try{const res=await fetch("/api/auth/session",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:$("token").value})});if(!res.ok)throw new Error("Access token rejected");$("token").value="";$("login").classList.remove("visible");state.login=false;await refresh();await checkImportStatus();}catch(err){text("login-error",err.message);}});
  async function refresh(){
   if(document.hidden||state.login)return;
-  try{const s=await api("/api/printer/status");renderStatus(s);}catch(err){if(err.message!=="Authentication required"){text("health","● API unavailable");$("health").dataset.state="offline";text("integrity","Unavailable");text("observations-note",err.message);}}
+  try{const s=await api("/api/printer/status");renderStatus(s);}catch(err){lastPrintSnapshot=null;printStatus?.update(null);if(err.message!=="Authentication required"){text("health","● API unavailable");$("health").dataset.state="offline";text("integrity","Unavailable");text("observations-note",err.message);}}
   try{const temperatures=await api("/api/printer/temperatures");renderChart(temperatures);window.dispatchEvent(new CustomEvent('hmi:temperatures',{detail:temperatures}));}catch(err){if(err.message!=="Authentication required")text("observations-note","Temperature history unavailable: "+err.message);}
  }
  document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});

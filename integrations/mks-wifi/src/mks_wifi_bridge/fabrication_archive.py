@@ -42,6 +42,9 @@ class FabricationArchive:
                     observed_at TEXT NOT NULL, PRIMARY KEY(provider,path,sha256),
                     FOREIGN KEY(sha256) REFERENCES fabrication_artifacts(sha256));
                 INSERT OR IGNORE INTO fabrication_schema VALUES(7);
+                CREATE TABLE IF NOT EXISTS package_preparations(
+                    package_sha TEXT PRIMARY KEY REFERENCES fabrication_artifacts(sha256),
+                    created_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS artifact_custody(
                     sha256 TEXT PRIMARY KEY REFERENCES fabrication_artifacts(sha256),
                     archived INTEGER NOT NULL, artifact_kind TEXT NOT NULL);
@@ -75,6 +78,21 @@ class FabricationArchive:
                 CREATE INDEX IF NOT EXISTS artifact_sha1 ON artifact_content_hashes(sha1);
                 CREATE TABLE IF NOT EXISTS execution_baselines(
                     execution_id TEXT PRIMARY KEY,baseline_id TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS stage_plate_sources(
+                    stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
+                    package_sha TEXT NOT NULL, plate_id TEXT NOT NULL, member TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS stage_execution_claims(
+                    stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
+                    execution_sha256 TEXT NOT NULL,
+                    execution_id TEXT UNIQUE);
+                CREATE TABLE IF NOT EXISTS stage_delivery_copies(
+                    stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
+                    source_sha256 TEXT NOT NULL REFERENCES fabrication_artifacts(sha256),
+                    execution_sha256 TEXT NOT NULL REFERENCES fabrication_artifacts(sha256),
+                    transformation TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS stage_reconciliations(
+                    stage_id TEXT PRIMARY KEY REFERENCES artifact_stages(id),
+                    prior_status TEXT NOT NULL, observed_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS stage_baselines(
                     stage_id TEXT PRIMARY KEY,baseline_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS execution_attachments(
@@ -322,6 +340,25 @@ class FabricationArchive:
                 "INSERT OR IGNORE INTO execution_identity VALUES(?,?,?,?)",
                 (execution_id, sha, evidence, transport),
             )
+            if transport == "octoprint_usb" and evidence == "octoprint_verified_bytes":
+                claims = db.execute(
+                    "SELECT c.stage_id FROM stage_execution_claims c "
+                    "JOIN artifact_stages s ON s.id=c.stage_id "
+                    "WHERE c.execution_sha256=? AND c.execution_id IS NULL "
+                    "AND s.status IN "
+                    "('print_start_pending','print_start_requested','print_start_unknown')",
+                    (sha,),
+                ).fetchall()
+                existing = db.execute(
+                    "SELECT 1 FROM stage_execution_claims WHERE execution_id=?",
+                    (execution_id,),
+                ).fetchone()
+                if len(claims) == 1 and not existing:
+                    db.execute(
+                        "UPDATE stage_execution_claims SET execution_id=? WHERE "
+                        "stage_id=? AND execution_id IS NULL",
+                        (execution_id, claims[0][0]),
+                    )
             inspection = db.execute(
                 "SELECT stage_id,source_sha256,execution_sha256,policy "
                 "FROM stage_inspection WHERE execution_sha256=?",
@@ -372,6 +409,45 @@ class FabricationArchive:
                                 event["source"],
                             ),
                         )
+
+    def record_verified_delivery(self, stage_id, source_sha, filename, original, stored):
+        """Preserve the exact bytes read back from OctoPrint before marking delivery."""
+        from .fabrication_ingestion import ArtifactSubmission, FabricationIngestion
+        from .octoprint_local_import import verify_display_layer_copy
+
+        if hashlib.sha256(original).hexdigest() != source_sha:
+            raise ValueError("Canonical original changed")
+        transformation = verify_display_layer_copy(original, stored)
+        digest = hashlib.sha256(stored).hexdigest()
+        if digest != source_sha:
+            submission = ArtifactSubmission(
+                f"{stage_id}-{digest[:16]}.gcode",
+                "observatory_octoprint_execution",
+                f"neptune://stage/{stage_id}",
+                expected_sha256=digest,
+            )
+            if FabricationIngestion(self).submit(submission, BytesIO(stored)) != digest:
+                raise ValueError("Stored execution artifact identity changed")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                "UPDATE artifact_stages SET status='delivered_octoprint_local',"
+                "delivered_filename=? WHERE id=? AND sha256=? "
+                "AND status IN ('delivery_in_progress','delivery_unknown')",
+                (filename, stage_id, source_sha),
+            ).rowcount
+            if changed != 1:
+                raise ValueError("Stage is not awaiting delivery verification")
+            db.execute(
+                "INSERT INTO stage_delivery_copies VALUES(?,?,?,?)",
+                (stage_id, source_sha, digest, transformation),
+            )
+            if digest != source_sha:
+                db.execute(
+                    "INSERT OR IGNORE INTO artifact_relationships VALUES(?,?,'derived_from')",
+                    (digest, source_sha),
+                )
+        return digest
 
     def register_inspection_copy(self, stage_id, source_sha, original, execution, policy):
         """Archive the exact host execution stream and bind it to its source stage."""
@@ -859,10 +935,64 @@ class FabricationArchive:
                     (execution_id,),
                 )
             ]
+            plate_sources = [
+                dict(item)
+                for item in db.execute(
+                    "SELECT p.package_sha,p.plate_id,p.member,s.sha256 AS source_sha256 "
+                    "FROM stage_plate_sources p JOIN artifact_stages s ON s.id=p.stage_id "
+                    "WHERE p.stage_id IN ("
+                    "SELECT stage_id FROM stage_inspection WHERE execution_id=? "
+                    "UNION SELECT stage_id FROM stage_execution_claims WHERE execution_id=?)",
+                    (execution_id, execution_id),
+                )
+            ]
+            # Native SD snapshots prove content, not which of several identical
+            # package members the operator intended. Expose only unique lineage.
+            if (
+                not plate_sources
+                and row["sha256"]
+                and row["transport"] == "native_sd"
+                and row["evidence"] == "native_sd_verified_snapshot"
+            ):
+                artifact = db.execute(
+                    "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
+                    (row["sha256"],),
+                ).fetchone()
+                candidates = set()
+                sources = (
+                    json.loads(artifact[0]).get("slicer_package_sources", []) if artifact else []
+                )
+                for source in sources:
+                    if not isinstance(source, dict):
+                        continue
+                    package = source.get("source_sha256")
+                    plate = str(source.get("plate", ""))
+                    member = source.get("member")
+                    if not package or not plate.isascii() or not plate.isdigit() or not member:
+                        continue
+                    relation = db.execute(
+                        "SELECT 1 FROM artifact_relationships WHERE parent_sha256=? AND "
+                        "child_sha256=? AND relationship='derived_from'",
+                        (row["sha256"], package),
+                    ).fetchone()
+                    if relation:
+                        candidates.add((package, plate, member))
+                if len(candidates) == 1:
+                    package, plate, member = next(iter(candidates))
+                    plate_sources = [
+                        {
+                            "package_sha": package,
+                            "plate_id": plate,
+                            "member": member,
+                            "source_sha256": row["sha256"],
+                            "evidence": "unique_verified_snapshot_lineage",
+                        }
+                    ]
         for event in events:
             event["payload"] = json.loads(event["payload"])
         return {
             "execution": dict(row),
+            "plate_sources": plate_sources,
             "events": events,
             "quality_assessments": quality,
             "attachments": attachments,
@@ -870,19 +1000,134 @@ class FabricationArchive:
             "telemetry_url": "/api/timeline/sessions/" + execution_id,
         }
 
-    def stages(self):
+    def prepare_package(self, sha):
+        """Persist a package-only intent; never create an executable stage."""
+        self.verified(sha)
+        with self.db() as db:
+            row = db.execute(
+                "SELECT filename FROM fabrication_artifacts WHERE sha256=?", (sha,)
+            ).fetchone()
+            if not row or not row["filename"].lower().endswith(".3mf"):
+                raise ValueError("An archived 3MF package is required")
+            db.execute("INSERT OR IGNORE INTO package_preparations VALUES(?,?)", (sha, now()))
+        return {"package_sha": sha, "physical_execution": False}
+
+    def resolve_preparation(self, sha, plate_id):
+        self.verified(sha)
+        if not str(plate_id).isdigit() or not 1 <= int(plate_id) <= 100:
+            raise ValueError("Invalid build plate")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "SELECT 1 FROM package_preparations WHERE package_sha=?", (sha,)
+            ).fetchone():
+                raise ValueError("Package preparation no longer exists")
+            rows = db.execute(
+                "SELECT a.sha256,a.metadata FROM fabrication_artifacts a "
+                "JOIN artifact_custody c ON c.sha256=a.sha256 "
+                "JOIN artifact_relationships r ON r.parent_sha256=a.sha256 "
+                "WHERE c.artifact_kind='execution_gcode' AND r.child_sha256=? "
+                "AND r.relationship='derived_from'",
+                (sha,),
+            ).fetchall()
+            matches = {
+                (row["sha256"], source["member"])
+                for row in rows
+                for source in json.loads(row["metadata"]).get("slicer_package_sources", [])
+                if isinstance(source, dict)
+                and source.get("source_sha256") == sha
+                and str(source.get("plate")) == str(plate_id)
+                and source.get("member")
+            }
+            if len(matches) != 1:
+                raise ValueError("Selected plate has no unique archived executable")
+            executable, _ = next(iter(matches))
+            result = self._stage_slicer_submission(db, executable, sha, str(plate_id))
+            if result["status"] not in (
+                "staged_requires_compatibility_confirmation",
+                "delivered_octoprint_local",
+            ):
+                raise ValueError("Existing submission is not eligible for review")
+            db.execute("DELETE FROM package_preparations WHERE package_sha=?", (sha,))
+            return result
+
+    def package_preparations(self):
         with self.db() as db:
             return [
                 dict(row)
                 for row in db.execute(
-                    "SELECT s.*,a.filename,b.baseline_id FROM artifact_stages s "
-                    "JOIN fabrication_artifacts a "
-                    "ON s.sha256=a.sha256 LEFT JOIN stage_baselines b ON b.stage_id=s.id "
-                    "ORDER BY s.created_at DESC,s.id DESC LIMIT 100"
+                    "SELECT p.package_sha,p.created_at,a.filename "
+                    "FROM package_preparations p JOIN fabrication_artifacts a "
+                    "ON a.sha256=p.package_sha ORDER BY p.created_at DESC"
                 )
             ]
 
-    def stage_artifact(self, sha, source_execution_id=None, baseline_id=None):
+    def stages(self, focus_id=None):
+        with self.db() as db:
+            has_sessions = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='print_sessions'"
+            ).fetchone()
+            session_fields = (
+                "ps.state AS execution_state,ps.ended_at AS execution_ended_at "
+                if has_sessions
+                else "NULL AS execution_state,NULL AS execution_ended_at "
+            )
+            session_join = (
+                "LEFT JOIN print_sessions ps ON ps.id=c.execution_id " if has_sessions else ""
+            )
+            rows = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT s.*,a.filename,a.metadata AS gateway_metadata,b.baseline_id,"
+                    "p.package_sha,p.plate_id,p.member,"
+                    "c.execution_id,h.sha1 AS execution_sha1,"
+                    + session_fields
+                    + "FROM artifact_stages s "
+                    "JOIN fabrication_artifacts a "
+                    "ON s.sha256=a.sha256 LEFT JOIN stage_baselines b ON b.stage_id=s.id "
+                    "LEFT JOIN stage_plate_sources p ON p.stage_id=s.id "
+                    "LEFT JOIN stage_execution_claims c ON c.stage_id=s.id "
+                    "LEFT JOIN artifact_content_hashes h "
+                    "ON h.sha256=COALESCE(c.execution_sha256,s.sha256) "
+                    + session_join
+                    + ("ORDER BY CASE WHEN s.id=? THEN 0 ELSE 1 END," if focus_id else "ORDER BY ")
+                    + "s.created_at DESC,s.id DESC LIMIT 100",
+                    (focus_id,) if focus_id else (),
+                )
+            ]
+            from .gateway_provenance import warnings_for_metadata
+
+            for row in rows:
+                metadata = json.loads(row.pop("gateway_metadata"))
+                row["gateway_warnings"] = warnings_for_metadata(metadata)
+                row["gateway_sources"] = []
+                for claim in metadata.get("gateway_slice_claims", []):
+                    source = claim.get("source_sha256")
+                    if not source:
+                        continue
+                    linked = db.execute(
+                        "SELECT 1 FROM artifact_relationships r "
+                        "JOIN artifact_provenance p ON p.sha256=r.child_sha256 "
+                        "JOIN artifact_custody c ON c.sha256=p.sha256 "
+                        "WHERE r.parent_sha256=? AND r.child_sha256=? "
+                        "AND r.relationship='derived_from' AND p.provider='filesystem_watcher' "
+                        "AND p.source_uri=? AND c.archived=1 LIMIT 1",
+                        (row["sha256"], source, "printbay-gateway:source:" + source),
+                    ).fetchone()
+                    if linked:
+                        row["gateway_sources"].append(
+                            {
+                                "sha256": source,
+                                "filename": claim["original_filename"],
+                                "process": claim["profiles"]["process"],
+                                "profile_sha256": claim["profile_sha256"],
+                            }
+                        )
+            return rows
+
+    def stage_artifact(
+        self, sha, source_execution_id=None, baseline_id=None, package_sha=None, plate_id=None
+    ):
         self.verified(sha)
         with self.db() as db:
             kind = db.execute(
@@ -890,6 +1135,33 @@ class FabricationArchive:
             ).fetchone()
             if kind and kind[0] != "execution_gcode":
                 raise ValueError("Only executable G-code may enter print staging")
+        plate_source = None
+        if package_sha is not None or plate_id is not None:
+            if not package_sha or not plate_id or not str(plate_id).isdigit():
+                raise ValueError("Exact package and plate are required together")
+            self.verified(package_sha)
+            with self.db() as db:
+                row = db.execute(
+                    "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
+                    (sha,),
+                ).fetchone()
+                relation = db.execute(
+                    "SELECT 1 FROM artifact_relationships WHERE parent_sha256=? AND "
+                    "child_sha256=? AND relationship='derived_from'",
+                    (sha, package_sha),
+                ).fetchone()
+                sources = json.loads(row[0]).get("slicer_package_sources", []) if row else []
+                matches = [
+                    s
+                    for s in sources
+                    if isinstance(s, dict)
+                    and s.get("source_sha256") == package_sha
+                    and str(s.get("plate")) == str(plate_id)
+                    and s.get("member")
+                ]
+                if not relation or not matches or len({s["member"] for s in matches}) != 1:
+                    raise ValueError("Executable does not belong to the selected package plate")
+                plate_source = (package_sha, str(plate_id), matches[0]["member"])
         if baseline_id:
             with self.db() as db:
                 baseline = db.execute(
@@ -902,6 +1174,30 @@ class FabricationArchive:
                 raise ValueError("Baseline does not approve this exact executable")
         identity = uuid.uuid4().hex
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT s.id,s.sha256,s.status FROM artifact_stages s "
+                "LEFT JOIN stage_plate_sources p ON p.stage_id=s.id "
+                "LEFT JOIN stage_baselines b ON b.stage_id=s.id "
+                "WHERE s.sha256=? AND s.source_execution_id IS ? AND b.baseline_id IS ? "
+                "AND p.package_sha IS ? AND p.plate_id IS ? "
+                "AND s.status IN ('staged_requires_compatibility_confirmation',"
+                "'delivered_octoprint_local') ORDER BY s.created_at DESC LIMIT 1",
+                (
+                    sha,
+                    source_execution_id,
+                    baseline_id,
+                    plate_source[0] if plate_source else None,
+                    plate_source[1] if plate_source else None,
+                ),
+            ).fetchone()
+            if existing and source_execution_id is None:
+                return {
+                    **dict(existing),
+                    "baseline_id": baseline_id,
+                    "physical_execution": False,
+                    "reused": True,
+                }
             db.execute(
                 "INSERT INTO artifact_stages(id,sha256,created_at,source_execution_id,status) "
                 "VALUES(?,?,?,?,?)",
@@ -913,6 +1209,10 @@ class FabricationArchive:
                     "staged_requires_compatibility_confirmation",
                 ),
             )
+            if plate_source:
+                db.execute(
+                    "INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source)
+                )
             if baseline_id:
                 db.execute("INSERT INTO stage_baselines VALUES(?,?)", (identity, baseline_id))
         return {
@@ -923,7 +1223,7 @@ class FabricationArchive:
             "physical_execution": False,
         }
 
-    def stage_slicer_submission(self, executable_sha, package_sha=None):
+    def stage_slicer_submission(self, executable_sha, package_sha=None, plate_id=None):
         """Idempotent, non-actuating staging for one exact slicer package/executable pair.
 
         This is a scoped *submission* operation, not a machine-control operation.
@@ -931,49 +1231,100 @@ class FabricationArchive:
         package may enter the pending queue. An active stage is reused on retry;
         previously delivered/started work is never silently rearmed.
         """
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return self._stage_slicer_submission(db, executable_sha, package_sha, plate_id)
+
+    def _stage_slicer_submission(self, db, executable_sha, package_sha=None, plate_id=None):
         self.verified(executable_sha)
         if package_sha is not None:
             self.verified(package_sha)
-        with self.db() as db:
-            kind = db.execute(
-                "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+        kind = db.execute(
+            "SELECT artifact_kind FROM artifact_custody WHERE sha256=?",
+            (executable_sha,),
+        ).fetchone()
+        if kind is None or kind["artifact_kind"] != "execution_gcode":
+            raise ValueError("Only verified executable G-code may be staged")
+        if package_sha is not None:
+            source = db.execute(
+                "SELECT 1 FROM artifact_relationships "
+                "WHERE parent_sha256=? AND child_sha256=? "
+                "AND relationship='derived_from'",
+                (executable_sha, package_sha),
+            ).fetchone()
+            if source is None:
+                raise ValueError("Executable is not derived from this exact sliced package")
+        # Submission identity must not occupy source_execution_id: that
+        # column denotes a physical execution, not an Orca request.
+        # One stable key makes retries atomic without confusing history.
+        plate_source = None
+        if package_sha and plate_id is not None:
+            row = db.execute(
+                "SELECT metadata FROM fabrication_artifacts WHERE sha256=?",
                 (executable_sha,),
             ).fetchone()
-            if kind is None or kind["artifact_kind"] != "execution_gcode":
-                raise ValueError("Only verified executable G-code may be staged")
-            if package_sha is not None:
-                source = db.execute(
-                    "SELECT 1 FROM artifact_relationships "
-                    "WHERE parent_sha256=? AND child_sha256=? "
-                    "AND relationship='derived_from'",
-                    (executable_sha, package_sha),
-                ).fetchone()
-                if source is None:
-                    raise ValueError("Executable is not derived from this exact sliced package")
-            # Submission identity must not occupy source_execution_id: that
-            # column denotes a physical execution, not an Orca request.
-            # One stable key makes retries atomic without confusing history.
-            submission_key = "orca:" + (package_sha or executable_sha) + ":" + executable_sha
-            db.execute("BEGIN IMMEDIATE")
-            prior = db.execute(
+            package_sources = [
+                source
+                for source in json.loads(row[0]).get("slicer_package_sources", [])
+                if isinstance(source, dict) and source.get("source_sha256") == package_sha
+            ]
+            matches = {
+                source["member"]
+                for source in package_sources
+                if str(source.get("plate")) == str(plate_id) and source.get("member")
+            }
+            if len(matches) != 1:
+                raise ValueError("Exact slicer plate membership required")
+            plate_source = (package_sha, str(plate_id), next(iter(matches)))
+        submission_key = "orca:" + (package_sha or executable_sha) + ":" + executable_sha
+        if plate_source:
+            submission_key += ":plate:" + plate_source[1]
+        prior = db.execute(
+            "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
+            (submission_key,),
+        ).fetchone()
+        if prior is None and plate_source:
+            legacy_key = "orca:" + package_sha + ":" + executable_sha
+            legacy = db.execute(
                 "SELECT id,sha256,status FROM artifact_stages WHERE slicer_submission_key=?",
-                (submission_key,),
+                (legacy_key,),
             ).fetchone()
-            if prior is not None:
-                return {
-                    "id": prior["id"],
-                    "sha256": prior["sha256"],
-                    "status": prior["status"],
-                    "reused": True,
-                    "physical_execution": False,
+            if legacy:
+                candidates = {
+                    (str(source.get("plate")), source["member"])
+                    for source in package_sources
+                    if source.get("member")
                 }
-            identity = uuid.uuid4().hex
-            status = "staged_requires_compatibility_confirmation"
-            db.execute(
-                "INSERT INTO artifact_stages(id,sha256,created_at,slicer_submission_key,status) "
-                "VALUES(?,?,?,?,?)",
-                (identity, executable_sha, now(), submission_key, status),
-            )
+                if candidates != {(plate_source[1], plate_source[2])}:
+                    raise ValueError(
+                        "Legacy submission has ambiguous plate lineage; review existing stage"
+                    )
+                db.execute(
+                    "INSERT OR IGNORE INTO stage_plate_sources VALUES(?,?,?,?)",
+                    (legacy["id"], *plate_source),
+                )
+                db.execute(
+                    "UPDATE artifact_stages SET slicer_submission_key=? WHERE id=?",
+                    (submission_key, legacy["id"]),
+                )
+                prior = legacy
+        if prior is not None:
+            return {
+                "id": prior["id"],
+                "sha256": prior["sha256"],
+                "status": prior["status"],
+                "reused": True,
+                "physical_execution": False,
+            }
+        identity = uuid.uuid4().hex
+        status = "staged_requires_compatibility_confirmation"
+        db.execute(
+            "INSERT INTO artifact_stages(id,sha256,created_at,slicer_submission_key,status) "
+            "VALUES(?,?,?,?,?)",
+            (identity, executable_sha, now(), submission_key, status),
+        )
+        if plate_source:
+            db.execute("INSERT INTO stage_plate_sources VALUES(?,?,?,?)", (identity, *plate_source))
         return {
             "id": identity,
             "sha256": executable_sha,
@@ -995,4 +1346,17 @@ class FabricationArchive:
             baseline = db.execute(
                 "SELECT baseline_id FROM execution_baselines WHERE execution_id=?", (execution_id,)
             ).fetchone()
+        sources = self.execution_detail(execution_id)["plate_sources"]
+        if len(sources) > 1:
+            raise ValueError("Ambiguous recorded plate provenance")
+        if sources:
+            source = sources[0]
+            original = source["source_sha256"]
+            return self.stage_artifact(
+                original,
+                execution_id,
+                baseline[0] if baseline and original == sha else None,
+                source["package_sha"],
+                source["plate_id"],
+            )
         return self.stage_artifact(sha, execution_id, baseline[0] if baseline else None)
