@@ -61,10 +61,13 @@ uses the tracked position estimate; it does not verify physical endstop contact.
 The default Y motion limit is 220 mm. The archived factory configuration lists
 235 mm of Y travel, which is not proof of the installed firmware limit or
 clearance. Under Motion → Y limit in the fixed workspace bar, an
-operator may save a verified limit between 220 and 240 mm. The 240 mm UI ceiling
-is not a verified travel limit; values above 235 mm exceed the factory reference.
+operator may save a verified limit between 220 and 240 mm. Enable the explicit
+service override in the limit dialog to select up to 245 mm. Values above 235 mm
+exceed the factory reference; neither ceiling is a verified travel limit.
 Confirm both the installed firmware limit and clear physical travel, including the brush and
 clips, before saving an extended limit. Saving sends no printer command.
+The override changes Observatory's jog boundary only. Firmware endstops remain
+in force and may stop motion earlier; this setting does not extend firmware travel.
 The limit is bound to the configured printer ID and machine revision; changing
 either resets it to 220 mm. Update the machine revision and reverify after
 changes to firmware or mechanics. The printable area remains 220 mm.

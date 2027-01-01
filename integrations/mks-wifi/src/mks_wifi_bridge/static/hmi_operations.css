@@ -283,17 +283,20 @@ body.hmi-operations #view-motion #motion-jog-controls .axis-controller{overflow:
 body.hmi-operations .jog-settings{gap:8px}
 body.hmi-operations .jog-settings p{line-height:1.4;overflow-wrap:anywhere}
 
-body.hmi-operations #travel-limit-dialog{width:min(740px,calc(100vw - 20px));padding:14px 18px}
-body.hmi-operations #travel-limit-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 22px}
+body.hmi-operations #travel-limit-dialog{width:min(740px,calc(100vw - 20px));padding:10px 16px;overflow:hidden}
+body.hmi-operations #travel-limit-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:5px 18px;max-height:calc(100dvh - 36px)}
+body.hmi-operations #travel-limit-form :is(.travel-limit-explanation,.travel-limit-fields){min-height:0;overflow-y:auto;scrollbar-width:thin}
 body.hmi-operations #travel-limit-form :is(p,details){margin:4px 0;font-size:12px;line-height:1.4}
 body.hmi-operations #travel-limit-form summary{cursor:pointer;color:#9bdcf7;padding:5px 0}
 body.hmi-operations #travel-limit-form label{margin:3px 0 6px;line-height:1.4}
 body.hmi-operations #travel-limit-form select{display:block;width:100%;margin-top:4px;background:#112a3d;color:#e3f4ff;border:1px solid #355a73;border-radius:8px}
 body.hmi-operations #travel-limit-checks label{display:flex;align-items:flex-start;gap:8px;padding:4px 0;min-height:32px}
 body.hmi-operations #travel-limit-checks input{width:22px;height:22px;min-height:22px;padding:0;margin:0;flex:none;accent-color:#48bde4}
+body.hmi-operations #travel-limit-form .travel-override-option{display:flex;align-items:flex-start;gap:8px;padding:6px 0;color:#ffd18a}
+body.hmi-operations .travel-override-option input{width:22px;height:22px;min-height:22px;padding:0;margin:0;flex:none;accent-color:#e5a74d}
 body.hmi-operations #travel-limit-checks[hidden]{display:none}
 body.hmi-operations #travel-limit-form .dialog-actions{grid-column:1/-1;position:static;margin:0;padding:4px 0 0;gap:6px;border-top:1px solid #35546a}
-@media(max-width:550px){body.hmi-operations #travel-limit-form{grid-template-columns:1fr}body.hmi-operations #travel-limit-form .dialog-actions{position:sticky;bottom:0}}
+@media(max-width:550px){body.hmi-operations #travel-limit-form{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr) auto}body.hmi-operations #travel-limit-form .travel-limit-explanation{max-height:80px}}
 @media(max-height:260px){
   body.hmi-operations .operation-card:is(.axis-controller,.paired-controller){gap:4px;padding:6px}
   body.hmi-operations .axis-controller h3{font-size:22px}

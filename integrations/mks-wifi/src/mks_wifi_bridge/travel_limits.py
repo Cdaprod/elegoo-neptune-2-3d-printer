@@ -6,7 +6,8 @@ from pathlib import Path
 
 PRINT_Y_MAX = 220.0
 FACTORY_Y_MAX = 235.0  # Reference only; installed firmware and clearance are unverified.
-MAX_CONFIGURABLE_Y = 240.0  # UI ceiling, not a verified machine travel limit.
+STANDARD_SERVICE_Y_MAX = 240.0  # Normal UI ceiling, not a verified machine limit.
+MAX_CONFIGURABLE_Y = 245.0  # Explicit service override ceiling; not a firmware limit.
 
 
 class TravelLimitStore:
@@ -28,19 +29,25 @@ class TravelLimitStore:
                 data["identity"] == list(self.identity)
                 and data["verified"] is True
                 and PRINT_Y_MAX <= value <= MAX_CONFIGURABLE_Y
+                and (value <= STANDARD_SERVICE_Y_MAX or data.get("extended_override") is True)
             ):
                 return value
         except (OSError, ValueError, TypeError, KeyError):
             pass
         return PRINT_Y_MAX
 
-    def save(self, value: float) -> None:
-        if not self.available or not PRINT_Y_MAX <= value <= MAX_CONFIGURABLE_Y:
-            raise ValueError("A configured machine identity and a 220–240 mm limit are required.")
+    def save(self, value: float, *, extended_override: bool = False) -> None:
+        if (
+            not self.available
+            or not PRINT_Y_MAX <= value <= MAX_CONFIGURABLE_Y
+            or (value > STANDARD_SERVICE_Y_MAX and not extended_override)
+        ):
+            raise ValueError("A configured machine and a verified Y service limit are required.")
         data = {
             "identity": list(self.identity),
             "y_max_mm": value,
             "verified": True,
+            "extended_override": value > STANDARD_SERVICE_Y_MAX and extended_override,
             "verified_at": datetime.now(UTC).isoformat(),
         }
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")

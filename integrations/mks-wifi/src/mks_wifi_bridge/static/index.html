@@ -798,7 +798,8 @@
       <p>The motion limit is separate from the print area. Default: 220 mm. Factory reference: 235 mm. Verify firmware and physical clearance before extending it.</p>
       <details><summary>How the limit works</summary><p>Jog requests stop at the configured software limit. Saving does not move the printer or change firmware endstops. The configurable ceiling is not a verified travel limit.</p></details>
     </div>
-    <div class="travel-limit-fields"><label>Maximum Y for motion · 220–240 mm <select id="travel-limit-value"></select></label>
+    <div class="travel-limit-fields"><label>Maximum Y for motion <select id="travel-limit-value"></select></label>
+      <label class="travel-override-option"><input type="checkbox" id="travel-extended-override"> Enable service override above 240 mm (up to 245 mm).</label>
       <div id="travel-limit-checks"><label><input type="checkbox" id="travel-firmware-verified"> I verified the installed firmware permits this Y limit.</label>
       <label><input type="checkbox" id="travel-clearance-verified"> I verified unobstructed physical travel, including the brush and clips.</label></div>
       <p id="travel-limit-status" role="status"></p>
@@ -1772,19 +1773,29 @@
         try{
           const data=await api('/api/control/travel-limits');
           paintTravelLimit(data);
-          const select=$('travel-limit-value');select.replaceChildren();
-          for(let n=data.print_y_max_mm;n<=data.configurable_ceiling_y_mm;n++){
-            const label=n===data.print_y_max_mm?`${n} mm · default`:n===data.factory_reference_y_max_mm?`${n} mm · factory reference`:`${n} mm`;
-            select.add(new Option(label,String(n)));
-          }
-          if(![...select.options].some(o=>Number(o.value)===data.y_max_mm))select.add(new Option(String(data.y_max_mm),String(data.y_max_mm)));
-          select.value=String(data.y_max_mm);
+          const select=$('travel-limit-value'),override=$('travel-extended-override');
+          const standard=data.standard_service_ceiling_y_mm??240;
+          override.checked=data.y_max_mm>standard;
+          const fillOptions=value=>{
+            select.replaceChildren();
+            const ceiling=override.checked?data.configurable_ceiling_y_mm:standard;
+            for(let n=data.print_y_max_mm;n<=ceiling;n++){
+              const label=n===data.print_y_max_mm?`${n} mm · default`:n===data.factory_reference_y_max_mm?`${n} mm · factory reference`:n>standard?`${n} mm · service override`:`${n} mm`;
+              select.add(new Option(label,String(n)));
+            }
+            if(value<=ceiling&&![...select.options].some(o=>Number(o.value)===value))select.add(new Option(String(value),String(value)));
+            select.value=String(Math.min(value,ceiling));
+          };
+          fillOptions(data.y_max_mm);
           $('travel-firmware-verified').checked=false;$('travel-clearance-verified').checked=false;
           $('travel-limit-status').textContent=data.configurable?'Saving changes the motion bound only; it sends no printer commands.':'Printer ID and machine revision must be configured first.';
           const update=()=>{const extended=Number(select.value)>data.print_y_max_mm;
             $('travel-limit-checks').hidden=!extended;
             $('travel-limit-save').disabled=!data.configurable||(extended&&(!$('travel-firmware-verified').checked||!$('travel-clearance-verified').checked));};
-          for(const el of [select,$('travel-firmware-verified'),$('travel-clearance-verified')])el.onchange=update;
+          const resetChecks=()=>{$('travel-firmware-verified').checked=false;$('travel-clearance-verified').checked=false;};
+          select.onchange=()=>{resetChecks();update();};
+          override.onchange=()=>{const value=Number(select.value);resetChecks();fillOptions(value);update();};
+          for(const el of [$('travel-firmware-verified'),$('travel-clearance-verified')])el.onchange=update;
           update();$('travel-limit-dialog').showModal();
         }catch(error){showToast(error.message);}
       }
@@ -1795,7 +1806,8 @@
         event.preventDefault();try{
           const result=await api('/api/control/travel-limits',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
             y_max_mm:Number($('travel-limit-value').value),firmware_limit_verified:$('travel-firmware-verified').checked,
-            clearance_verified:$('travel-clearance-verified').checked})});
+            clearance_verified:$('travel-clearance-verified').checked,
+            extended_override_confirmed:$('travel-extended-override').checked})});
           paintTravelLimit(result);$('travel-limit-dialog').close();showToast(`Y motion limit saved: ${result.y_max_mm} mm. No movement sent.`);
         }catch(error){$('travel-limit-status').textContent=error.message;}
       };

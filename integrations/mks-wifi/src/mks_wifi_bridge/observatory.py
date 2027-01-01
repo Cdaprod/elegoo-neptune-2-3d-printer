@@ -60,7 +60,13 @@ from .octoprint_local_import import (
 from .preview_jobs import render as render_preview
 from .protocol import READ_ONLY_COMMANDS, telemetry_payload
 from .robin_sd_read import SdReadError, capability_for_device, validate_sd_name
-from .travel_limits import FACTORY_Y_MAX, MAX_CONFIGURABLE_Y, PRINT_Y_MAX, TravelLimitStore
+from .travel_limits import (
+    FACTORY_Y_MAX,
+    MAX_CONFIGURABLE_Y,
+    PRINT_Y_MAX,
+    STANDARD_SERVICE_Y_MAX,
+    TravelLimitStore,
+)
 from .workflows import GuidedWorkflowManager, WorkflowError
 
 MAX_HISTORY = 1800
@@ -244,6 +250,7 @@ class TravelLimitRequest(BaseModel):
     y_max_mm: float = Field(ge=PRINT_Y_MAX, le=MAX_CONFIGURABLE_Y, allow_inf_nan=False)
     firmware_limit_verified: bool = False
     clearance_verified: bool = False
+    extended_override_confirmed: bool = False
 
 
 class WorkflowStartRequest(BaseModel):
@@ -3395,6 +3402,9 @@ def create_app(
             "print_y_max_mm": PRINT_Y_MAX,
             "factory_reference_y_max_mm": FACTORY_Y_MAX,
             "configurable_ceiling_y_mm": MAX_CONFIGURABLE_Y,
+            "standard_service_ceiling_y_mm": STANDARD_SERVICE_Y_MAX,
+            "extended_override_active": command_executor.axis_limits_mm["y"]
+            > STANDARD_SERVICE_Y_MAX,
             "configurable": travel_limits.available,
         }
 
@@ -3416,6 +3426,10 @@ def create_app(
                 status_code=422,
                 detail="Confirm the installed firmware limit and unobstructed physical clearance.",
             )
+        if payload.y_max_mm > STANDARD_SERVICE_Y_MAX and not payload.extended_override_confirmed:
+            raise HTTPException(
+                status_code=422, detail="Explicitly confirm the extended Y service override."
+            )
         if (
             command_executor.active_id is not None
             or command_executor._active_lock.locked()
@@ -3434,7 +3448,9 @@ def create_app(
                 status_code=409, detail="The tracked Y position exceeds this limit."
             )
         try:
-            travel_limits.save(payload.y_max_mm)
+            travel_limits.save(
+                payload.y_max_mm, extended_override=payload.extended_override_confirmed
+            )
         except OSError as exc:
             raise HTTPException(status_code=500, detail="Could not save travel limits.") from exc
         command_executor.axis_limits_mm["y"] = payload.y_max_mm

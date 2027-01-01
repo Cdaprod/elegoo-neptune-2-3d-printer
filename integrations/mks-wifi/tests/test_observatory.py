@@ -261,6 +261,21 @@ def test_y_service_limit_requires_verification_and_persists_by_machine(
             client.post(endpoint, headers=headers, json={**verified, "y_max_mm": 241}).status_code
             == 422
         )
+        override = {**verified, "y_max_mm": 245, "extended_override_confirmed": True}
+        assert (
+            client.post(endpoint, headers=headers, json={**override, "y_max_mm": 246}).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                endpoint, headers=headers, json={**override, "clearance_verified": False}
+            ).status_code
+            == 422
+        )
+        assert client.post(endpoint, headers=headers, json=override).json()["y_max_mm"] == 245
+        from mks_wifi_bridge.travel_limits import TravelLimitStore
+
+        assert TravelLimitStore(path, "test-printer", "test-revision").load() == 245
         response = client.post(endpoint, headers=headers, json=verified)
         assert response.status_code == 200
         assert response.json()["y_max_mm"] == 238
@@ -268,8 +283,6 @@ def test_y_service_limit_requires_verification_and_persists_by_machine(
         assert not executor.operations
         executor.axis_positions_mm["y"] = 237
         assert client.post(endpoint, headers=headers, json={"y_max_mm": 220}).status_code == 409
-    from mks_wifi_bridge.travel_limits import TravelLimitStore
-
     assert TravelLimitStore(path, "test-printer", "test-revision").load() == 238
     assert TravelLimitStore(path, "other-printer", "test-revision").load() == 220
     assert TravelLimitStore(path, "test-printer", "other-revision").load() == 220
