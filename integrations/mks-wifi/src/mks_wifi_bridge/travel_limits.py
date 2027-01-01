@@ -7,7 +7,7 @@ from pathlib import Path
 PRINT_Y_MAX = 220.0
 FACTORY_Y_MAX = 235.0  # Reference only; installed firmware and clearance are unverified.
 STANDARD_SERVICE_Y_MAX = 240.0  # Normal UI ceiling, not a verified machine limit.
-MAX_CONFIGURABLE_Y = 250.0  # Explicit service override ceiling; not a firmware limit.
+MAX_CONFIGURABLE_Y = 260.0  # Explicit service override ceiling; not a firmware limit.
 
 
 class TravelLimitStore:

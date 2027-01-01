@@ -62,7 +62,7 @@ The default Y motion limit is 220 mm. The archived factory configuration lists
 235 mm of Y travel, which is not proof of the installed firmware limit or
 clearance. Under Motion → Y limit in the fixed workspace bar, an
 operator may save a verified limit between 220 and 240 mm. Enable the explicit
-service override in the limit dialog to select up to 250 mm. Values above 235 mm
+service override in the limit dialog to select up to 260 mm. Values above 235 mm
 exceed the factory reference; neither ceiling is a verified travel limit.
 Confirm both the installed firmware limit and clear physical travel, including the brush and
 clips, before saving an extended limit. Saving sends no printer command.
