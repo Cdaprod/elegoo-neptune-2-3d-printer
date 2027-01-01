@@ -799,7 +799,7 @@
       <details><summary>How the limit works</summary><p>Jog requests stop at the configured software limit. Saving does not move the printer or change firmware endstops. The configurable ceiling is not a verified travel limit.</p></details>
     </div>
     <div class="travel-limit-fields"><label>Maximum Y for motion <select id="travel-limit-value"></select></label>
-      <label class="travel-override-option"><input type="checkbox" id="travel-extended-override"> Enable service override above 240 mm (up to 245 mm).</label>
+      <label class="travel-override-option"><input type="checkbox" id="travel-extended-override"> <span id="travel-override-label">Enable service override above 240 mm (up to 250 mm).</span></label>
       <div id="travel-limit-checks"><label><input type="checkbox" id="travel-firmware-verified"> I verified the installed firmware permits this Y limit.</label>
       <label><input type="checkbox" id="travel-clearance-verified"> I verified unobstructed physical travel, including the brush and clips.</label></div>
       <p id="travel-limit-status" role="status"></p>
@@ -1775,6 +1775,7 @@
           paintTravelLimit(data);
           const select=$('travel-limit-value'),override=$('travel-extended-override');
           const standard=data.standard_service_ceiling_y_mm??240;
+          $('travel-override-label').textContent=`Enable service override above ${standard} mm (up to ${data.configurable_ceiling_y_mm} mm).`;
           override.checked=data.y_max_mm>standard;
           const fillOptions=value=>{
             select.replaceChildren();
